@@ -1,4 +1,4 @@
-#include "krosc/net.hpp"
+#include "krosc/net/net.hpp"
 
 #include <arpa/inet.h>
 #include <netdb.h>
@@ -28,7 +28,7 @@
 #include <vector>
 
 #include "krosc/context.hpp"
-#include "net_codec.hpp"
+#include "krosc/net/rpc_codec.hpp"
 #include "krosc/msgs.hpp"
 #include "krosc/qos.hpp"
 #include "krosc/topic.hpp"

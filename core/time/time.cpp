@@ -1,4 +1,4 @@
-#include "krosc/time.hpp"
+#include "krosc/time/time.hpp"
 
 #include <chrono>
 #include <stdexcept>

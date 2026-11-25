@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "krosc/action_types.hpp"
+#include "krosc/net/rpc_codec.hpp"
 
 namespace krosc::net {
 
@@ -40,12 +41,9 @@ struct RpcEnvelope {
 [[nodiscard]] std::optional<RpcEnvelope> decode_rpc_envelope(
     const std::vector<std::uint8_t>& payload);
 
-// ---- 타입 코덱 ----
+// ---- 타입 코덱 레지스트리 (도메인 코덱은 각 도메인 파일에서 등록) ----
 [[nodiscard]] std::optional<std::string> rpc_type_name(std::type_index type);
 [[nodiscard]] std::vector<std::uint8_t> encode_rpc_value(std::type_index type, const void* value);
-// std::any에서 꺼내 인코딩한다. 타입이 등록되지 않았으면 빈 벡터.
-[[nodiscard]] std::vector<std::uint8_t> encode_rpc_any(std::type_index type,
-                                                       const std::any& value);
 // 서비스 응답 타입이 코덱에 등록됐는지.
 [[nodiscard]] bool rpc_type_registered(std::type_index type);
 [[nodiscard]] std::any decode_rpc_value(const std::string& type_name, const std::uint8_t* data,
@@ -65,7 +63,7 @@ struct RpcEnvelope {
                                            const std::string& type_name,
                                            const std::uint8_t* data, std::size_t size);
 
-// ---- 액션 코덱 ----
+// ---- 액션 코덱 레지스트리 (도메인 액션은 각 도메인 파일에서 등록) ----
 struct ActionCodec {
   std::string name;
   std::function<std::vector<std::uint8_t>(const std::any&)> encode_goal;

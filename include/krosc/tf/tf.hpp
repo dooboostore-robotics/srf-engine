@@ -7,7 +7,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "krosc/math.hpp"
+#include "krosc/tf/math.hpp"
 #include "krosc/msgs.hpp"
 
 namespace krosc {

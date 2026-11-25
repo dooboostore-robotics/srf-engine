@@ -1,4 +1,4 @@
-#include "krosc/log.hpp"
+#include "krosc/log/log.hpp"
 
 #include <algorithm>
 #include <cctype>

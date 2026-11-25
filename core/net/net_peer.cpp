@@ -1,4 +1,4 @@
-#include "krosc/net_peer.hpp"
+#include "krosc/net/net_peer.hpp"
 
 #include <arpa/inet.h>
 #include <netdb.h>
@@ -25,9 +25,9 @@
 #include <vector>
 
 #include "krosc/context.hpp"
-#include "krosc/net.hpp"
+#include "krosc/net/net.hpp"
 #include "krosc/qos.hpp"
-#include "krosc/rpc.hpp"
+#include "krosc/net/rpc.hpp"
 
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
@@ -769,25 +769,27 @@ struct PeerNetwork::Impl {
                        "service request type mismatch: " + task.service);
         continue;
       }
-      std::any response;
-      try {
-        response = context.services().invoke_any(task.service, request);
-      } catch (const std::exception& error) {
-        send_rpc_error(task.peer, task.request_id, task.request_type, error.what());
-        continue;
-      }
-      if (!response.has_value()) {
-        send_rpc_error(task.peer, task.request_id, task.request_type,
-                       "service handler returned no value: " + task.service);
-        continue;
-      }
       const auto response_name = rpc_type_name(types->second);
-      if (!response_name) {
+      if (!response_name || !rpc_type_registered(types->second)) {
         send_rpc_error(task.peer, task.request_id, task.request_type,
                        "service response type is not registered: " + task.service);
         continue;
       }
-      const std::vector<std::uint8_t> payload = encode_rpc_any(types->second, response);
+      std::vector<std::uint8_t> payload;
+      try {
+        payload = context.services().invoke_encoded(
+            task.service, request, [](std::type_index type, const void* value) {
+              return encode_rpc_value(type, value);
+            });
+      } catch (const std::exception& error) {
+        send_rpc_error(task.peer, task.request_id, task.request_type, error.what());
+        continue;
+      }
+      if (payload.empty() && *response_name != "std_msgs/Empty") {
+        send_rpc_error(task.peer, task.request_id, task.request_type,
+                       "service response encoding failed: " + task.service);
+        continue;
+      }
       RpcEnvelope envelope;
       envelope.request_id = task.request_id;
       envelope.status = kRpcOk;

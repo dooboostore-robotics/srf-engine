@@ -9,7 +9,7 @@
 #include <vector>
 
 #include "krosc/executor.hpp"
-#include "krosc/time.hpp"
+#include "krosc/time/time.hpp"
 
 namespace krosc {
 

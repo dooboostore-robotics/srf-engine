@@ -1,4 +1,4 @@
-#include "krosc/net_protocol.hpp"
+#include "krosc/net/net_protocol.hpp"
 
 #include <arpa/inet.h>
 #include <netdb.h>

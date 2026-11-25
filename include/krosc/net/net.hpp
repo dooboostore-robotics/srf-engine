@@ -7,7 +7,7 @@
 #include <typeindex>
 #include <vector>
 
-#include "krosc/net_protocol.hpp"
+#include "krosc/net/net_protocol.hpp"
 
 namespace krosc {
 class Context;
