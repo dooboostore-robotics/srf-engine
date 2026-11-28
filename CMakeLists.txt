@@ -25,6 +25,12 @@ add_library(srf_core STATIC
   core/tf/tf.cpp
   core/tf/tf_ros.cpp
   core/urdf.cpp
+  core/util/args.cpp
+  core/util/base64.cpp
+  core/util/http.cpp
+  core/util/json.cpp
+  core/util/strings.cpp
+  core/util/yaml.cpp
   core/manipulation/arm_chain.cpp
   core/sensor/sensor_manager.cpp
   core/control/control_manager.cpp
@@ -99,6 +105,7 @@ if(SRF_BUILD_TESTS)
     tests/test_map_io.cpp
     tests/test_map_nodes.cpp
     tests/test_map_marker.cpp
+    tests/test_util.cpp
     tests/test_net.cpp
     tests/test_nav2.cpp
     tests/test_control.cpp

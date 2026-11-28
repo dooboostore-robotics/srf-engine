@@ -14,6 +14,8 @@
 #include <vector>
 
 #include "srf/tf/math.hpp"
+#include "srf/util/json.hpp"
+#include "srf/util/yaml.hpp"
 
 namespace srf::nodes {
 
@@ -25,67 +27,27 @@ constexpr int kWallPixel = 0;
 constexpr int kFreePixel = 254;
 constexpr int kUnknownPixel = 205;
 
-std::string trim(std::string text) {
-  const auto not_space = [](unsigned char character) { return std::isspace(character) == 0; };
-  text.erase(text.begin(), std::find_if(text.begin(), text.end(), not_space));
-  text.erase(std::find_if(text.rbegin(), text.rend(), not_space).base(), text.end());
-  return text;
-}
-
-std::map<std::string, std::string> parse_yaml(const std::string& text) {
-  std::map<std::string, std::string> values;
-  std::istringstream stream(text);
-  std::string line;
-  while (std::getline(stream, line)) {
-    const std::size_t comment = line.find('#');
-    if (comment != std::string::npos) {
-      line = line.substr(0, comment);
-    }
-    line = trim(line);
-    if (line.empty()) {
-      continue;
-    }
-    const std::size_t colon = line.find(':');
-    if (colon == std::string::npos) {
-      throw MapIoError("yaml 줄을 읽을 수 없다: " + line);
-    }
-    std::string value = trim(line.substr(colon + 1));
-    if (value.size() >= 2 && ((value.front() == '\'' && value.back() == '\'') ||
-                              (value.front() == '"' && value.back() == '"'))) {
-      value = value.substr(1, value.size() - 2);
-    }
-    values[trim(line.substr(0, colon))] = value;
-  }
-  return values;
-}
-
-double as_double(const std::map<std::string, std::string>& values, const std::string& key, double fallback) {
-  const auto found = values.find(key);
-  if (found == values.end()) {
+// map.yaml 값 읽기 (srf::yaml 트리)
+double number(const Json& values, const std::string& key, double fallback) {
+  if (!values.contains(key)) {
     return fallback;
   }
-  try {
-    return std::stod(found->second);
-  } catch (...) {
-    throw MapIoError("yaml 값이 숫자가 아니다: " + key + "=" + found->second);
+  if (!values[key].is_number()) {
+    throw MapIoError("yaml 값이 숫자가 아니다: " + key + "=" + values[key].dump());
   }
+  return values[key].as_double();
 }
 
-std::vector<double> as_list(const std::map<std::string, std::string>& values, const std::string& key) {
-  const auto found = values.find(key);
-  if (found == values.end() || found->second.size() < 2 || found->second.front() != '[' || found->second.back() != ']') {
+std::vector<double> number_list(const Json& values, const std::string& key) {
+  if (!values.contains(key) || !values[key].is_array()) {
     throw MapIoError("yaml 리스트가 아니다: " + key);
   }
-  std::string inner = found->second.substr(1, found->second.size() - 2);
   std::vector<double> items;
-  std::istringstream stream(inner);
-  std::string item;
-  while (std::getline(stream, item, ',')) {
-    try {
-      items.push_back(std::stod(trim(item)));
-    } catch (...) {
+  for (const auto& item : values[key].as_array()) {
+    if (!item.is_number()) {
       throw MapIoError("yaml 리스트 값이 숫자가 아니다: " + key);
     }
+    items.push_back(item.as_double());
   }
   return items;
 }
@@ -154,27 +116,32 @@ Pgm read_pgm(const std::filesystem::path& path) {
 
 msgs::OccupancyGrid load_map(const std::string& yaml_path, const std::string& frame_id, double stamp) {
   const std::filesystem::path yaml_file(yaml_path);
-  const auto values = parse_yaml(read_file(yaml_file));
-  const auto image_it = values.find("image");
-  if (image_it == values.end()) {
+  Json values;
+  try {
+    values = srf::yaml::parse(read_file(yaml_file));
+  } catch (const srf::yaml::Error& error) {
+    throw MapIoError(std::string(error.what()) + ": " + yaml_path);
+  }
+  if (!values.is_object() || !values.contains("image") || !values["image"].is_string()) {
     throw MapIoError("yaml에 image가 없다: " + yaml_path);
   }
-  const std::string mode = values.count("mode") != 0 ? values.at("mode") : "trinary";
+  const std::string image = values["image"].as_string();
+  const std::string mode = values.contains("mode") ? values["mode"].as_string() : "trinary";
   if (mode != "trinary") {
     throw MapIoError("mode는 trinary만 지원한다: " + mode);
   }
-  const double resolution = as_double(values, "resolution", 0.0);
+  const double resolution = number(values, "resolution", 0.0);
   if (!(resolution > 0.0)) {
     throw MapIoError("resolution이 0 이하다: " + yaml_path);
   }
-  const std::vector<double> origin = as_list(values, "origin");
+  const std::vector<double> origin = number_list(values, "origin");
   if (origin.size() != 3) {
     throw MapIoError("origin은 [x, y, yaw]여야 한다: " + yaml_path);
   }
-  const int negate = static_cast<int>(as_double(values, "negate", 0.0));
-  const double free_thresh = as_double(values, "free_thresh", kFreeThresh);
-  const double occupied_thresh = as_double(values, "occupied_thresh", kOccupiedThresh);
-  const Pgm pgm = read_pgm(yaml_file.parent_path() / image_it->second);
+  const int negate = static_cast<int>(number(values, "negate", 0.0));
+  const double free_thresh = number(values, "free_thresh", kFreeThresh);
+  const double occupied_thresh = number(values, "occupied_thresh", kOccupiedThresh);
+  const Pgm pgm = read_pgm(yaml_file.parent_path() / image);
 
   msgs::OccupancyGrid grid;
   grid.header.stamp = stamp;

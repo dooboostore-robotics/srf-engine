@@ -1,0 +1,106 @@
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "srf/util/args.hpp"
+#include "srf/util/base64.hpp"
+#include "srf/util/json.hpp"
+#include "srf/util/strings.hpp"
+#include "srf/util/yaml.hpp"
+#include "test_framework.hpp"
+
+SRF_TEST(util_base64_round_trip) {
+  CHECK_EQ(std::string("TWFu"), srf::base64::encode(std::vector<std::uint8_t>{'M', 'a', 'n'}));
+  CHECK_EQ(std::string("TWE="), srf::base64::encode(std::vector<std::uint8_t>{'M', 'a'}));
+  for (std::size_t n = 0; n < 40; ++n) {
+    std::vector<std::uint8_t> data(n);
+    for (std::size_t i = 0; i < n; ++i) data[i] = static_cast<std::uint8_t>(i * 37 + 11);
+    const auto back = srf::base64::decode(srf::base64::encode(data));
+    CHECK((back.has_value() && *back == data));
+  }
+  CHECK((!srf::base64::decode("ab$c").has_value()));
+}
+
+SRF_TEST(util_strings) {
+  CHECK_EQ(std::string("a b"), srf::strings::trim("  a b \n"));
+  CHECK_EQ(std::string("stop 정지"), srf::strings::lower("STOP 정지"));
+  CHECK_EQ(std::size_t{3}, srf::strings::split("a,,b", ',').size());
+  CHECK_EQ(std::string("x"), srf::strings::unquote("'x'"));
+}
+
+SRF_TEST(util_args) {
+  const char* argv[] = {"prog", "--port", "9100", "--scale=0.5", "--headless", "--name", "robot", "--extra"};
+  srf::Args args(8, argv);
+  CHECK_EQ(9100, args.get("--port", 9000));
+  CHECK_NEAR(0.5, args.get("--scale", 1.0), 1e-12);
+  CHECK(args.flag("--headless"));
+  CHECK(!args.flag("--slam"));
+  CHECK_EQ(std::string("robot"), args.get("--name", "x"));
+  CHECK_EQ(std::string("fallback"), args.get("--missing", "fallback"));
+  CHECK((args.unknown() == std::vector<std::string>{"--extra"}));
+  const srf::Args sub(std::vector<std::string>{"/scan", "-o", "out", "--loop", "/odom"}, {"--loop"});
+  CHECK((sub.positional() == std::vector<std::string>{"/scan", "/odom"}));
+  CHECK(sub.flag("--loop"));
+  CHECK_EQ(std::string("out"), sub.get("-o", ""));
+  const char* bad[] = {"prog", "--port", "abc"};
+  srf::Args wrong(3, bad);
+  bool threw = false;
+  try {
+    (void)wrong.get("--port", 1);
+  } catch (const std::invalid_argument&) {
+    threw = true;
+  }
+  CHECK(threw);
+}
+
+SRF_TEST(util_yaml_map_and_markers_format) {
+  // map.yaml (평평한 맵 + 흐름 목록)
+  const auto map = srf::yaml::parse("image: map.pgm  # 그림\nresolution: 0.05\norigin: [-10.5, -3, 0]\nnegate: 0\nmode: trinary\n");
+  CHECK_EQ(std::string("map.pgm"), map["image"].as_string());
+  CHECK_NEAR(0.05, map["resolution"].as_double(), 1e-12);
+  CHECK_NEAR(-10.5, map["origin"].as_array()[0].as_double(), 1e-12);
+  CHECK_EQ(std::string("trinary"), map["mode"].as_string());
+  // markers.yaml 형식 (목록 안 맵, 흐름 맵, 중첩 흐름 목록)
+  const auto markers = srf::yaml::parse(R"(# 주석
+markers:
+  - name: bin_can
+    kind: drop
+    position: [7.6, 2.9, 0.1]
+    properties: {category: can, capacity: 5, note: "a, b # c"}
+  - name: robot_home
+    kind: home
+zones:
+- name: aisle
+  polygon: [[0, 0], [1, 0], [1, 1]]
+  empty:
+  flag: true
+)");
+  const auto& list = markers["markers"].as_array();
+  CHECK_EQ(std::size_t{2}, list.size());
+  CHECK_EQ(std::string("bin_can"), list[0]["name"].as_string());
+  CHECK_NEAR(2.9, list[0]["position"].as_array()[1].as_double(), 1e-12);
+  CHECK_EQ(std::string("can"), list[0]["properties"]["category"].as_string());
+  CHECK_NEAR(5.0, list[0]["properties"]["capacity"].as_double(), 1e-12);
+  CHECK_EQ(std::string("a, b # c"), list[0]["properties"]["note"].as_string());
+  CHECK_EQ(std::string("home"), list[1]["kind"].as_string());
+  const auto& zone = markers["zones"].as_array()[0];
+  CHECK_EQ(std::size_t{3}, zone["polygon"].as_array().size());
+  CHECK_NEAR(1.0, zone["polygon"].as_array()[2].as_array()[1].as_double(), 1e-12);
+  CHECK(zone["empty"].is_null());
+  CHECK(zone["flag"].as_bool());
+}
+
+SRF_TEST(util_yaml_errors_have_line) {
+  const auto line_of = [](const std::string& text) {
+    try {
+      (void)srf::yaml::parse(text);
+    } catch (const srf::yaml::Error& error) {
+      return error.line();
+    }
+    return 0;
+  };
+  CHECK_EQ(2, line_of("a: 1\nb: [1, 2\n"));
+  CHECK_EQ(3, line_of("a: 1\nb: 2\na: 3\n"));        // 같은 키
+  CHECK_EQ(2, line_of("a: 1\nb: |\n  text\n"));      // 여러 줄 문자열
+  CHECK_EQ(3, line_of("a:\n  b: 1\n    c: 2\n"));    // 들여쓰기
+}

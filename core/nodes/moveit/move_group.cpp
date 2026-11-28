@@ -1,5 +1,7 @@
 #include "srf/nodes/moveit/move_group.hpp"
 
+#include "srf/util/strings.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -20,17 +22,9 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 
-std::string trim(const std::string& text) {
-  const std::size_t begin = text.find_first_not_of(" \t\r\n");
-  if (begin == std::string::npos) {
-    return {};
-  }
-  const std::size_t end = text.find_last_not_of(" \t\r\n");
-  return text.substr(begin, end - begin + 1);
-}
 
 std::optional<std::array<double, 4>> preset_goal(const std::string& text) {
-  std::string mode = trim(text);
+  std::string mode = srf::strings::trim(text);
   for (char& character : mode) {
     character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
   }
@@ -48,7 +42,7 @@ std::optional<std::array<double, 4>> preset_goal(const std::string& text) {
 bool parse_double(const std::string& text, double& value) {
   try {
     std::size_t used = 0;
-    const double parsed = std::stod(trim(text), &used);
+    const double parsed = std::stod(srf::strings::trim(text), &used);
     if (!std::isfinite(parsed)) {
       return false;
     }
@@ -265,7 +259,7 @@ void MoveGroup::on_arm_status(const msgs::String& message) {
   std::array<int, 5> errors{{-1, -1, -1, -1, -1}};
   std::size_t index = 0;
   while (std::getline(stream, token, ',') && index < errors.size()) {
-    token = trim(token);
+    token = srf::strings::trim(token);
     if (token == "x" || token.empty()) {
       errors[index] = -1;
     } else {
@@ -291,7 +285,7 @@ bool MoveGroup::parse_target(const std::string& text, Target& target, std::strin
   std::stringstream stream(text);
   std::string token;
   while (std::getline(stream, token, ',')) {
-    fields.push_back(trim(token));
+    fields.push_back(srf::strings::trim(token));
   }
   if (fields.size() < 5) {
     error = "moveit_target 형식: x,y,z,pitch_deg,grip_mm[,cartesian]";
@@ -814,7 +808,7 @@ bool MoveGroup::on_scrub(const msgs::String& message) {
   }
   int index = 0;
   try {
-    index = std::stoi(trim(message.data));
+    index = std::stoi(srf::strings::trim(message.data));
   } catch (...) {
     publish_status_locked("Preview: index를 읽을 수 없다");
     return false;

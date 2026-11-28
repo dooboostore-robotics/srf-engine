@@ -1,0 +1,303 @@
+#include "srf/util/yaml.hpp"
+
+#include <cctype>
+#include <cstdlib>
+#include <fstream>
+#include <sstream>
+#include <vector>
+
+#include "srf/util/strings.hpp"
+
+namespace srf::yaml {
+
+namespace {
+
+struct Line {
+  int number = 0;
+  int indent = 0;
+  std::string content;  // 들여쓰기·주석을 뺀 내용
+};
+
+// 따옴표 밖의 주석(# 줄 처음 또는 공백 뒤)을 자른다
+std::string strip_comment(const std::string& line) {
+  char quote = 0;
+  for (std::size_t i = 0; i < line.size(); ++i) {
+    const char c = line[i];
+    if (quote) {
+      if (c == '\\' && quote == '"') ++i;
+      else if (c == quote) quote = 0;
+      continue;
+    }
+    if (c == '"' || c == '\'') quote = c;
+    else if (c == '#' && (i == 0 || line[i - 1] == ' ' || line[i - 1] == '\t')) return line.substr(0, i);
+  }
+  return line;
+}
+
+Json scalar(const std::string& raw, int line) {
+  const std::string text = srf::strings::trim(raw);
+  if (text.empty() || text == "~" || text == "null" || text == "Null" || text == "NULL") return Json();
+  if (text == "true" || text == "True" || text == "TRUE") return Json(true);
+  if (text == "false" || text == "False" || text == "FALSE") return Json(false);
+  if (text.front() == '"') {
+    if (text.size() < 2 || text.back() != '"') throw Error(line, "닫히지 않은 문자열: " + text);
+    std::string out;
+    for (std::size_t i = 1; i + 1 < text.size(); ++i) {
+      char c = text[i];
+      if (c == '\\' && i + 2 < text.size()) {
+        c = text[++i];
+        out += c == 'n' ? '\n' : c == 't' ? '\t' : c;
+      } else {
+        out += c;
+      }
+    }
+    return Json(out);
+  }
+  if (text.front() == '\'') {
+    if (text.size() < 2 || text.back() != '\'') throw Error(line, "닫히지 않은 문자열: " + text);
+    return Json(text.substr(1, text.size() - 2));
+  }
+  if (text[0] == '|' || text[0] == '>') throw Error(line, "여러 줄 문자열은 지원하지 않는다");
+  if (text[0] == '&' || text[0] == '*' || text.rfind("!!", 0) == 0) throw Error(line, "앵커·별칭·태그는 지원하지 않는다");
+  // 숫자 (정수·소수·지수)
+  char* end = nullptr;
+  const double number = std::strtod(text.c_str(), &end);
+  if (end != text.c_str() && *end == '\0' && (std::isdigit(static_cast<unsigned char>(text.back())) || text.back() == '.')) {
+    return Json(number);
+  }
+  return Json(text);
+}
+
+// 흐름 표기 [..] {..} 와 그 안의 값
+class Flow {
+ public:
+  Flow(const std::string& text, int line) : s_(text), line_(line) {}
+
+  Json value() {
+    skip();
+    if (at('[')) return list();
+    if (at('{')) return map();
+    return plain();
+  }
+
+  void finish() {
+    skip();
+    if (i_ != s_.size()) throw Error(line_, "흐름 표기 뒤에 남은 글자: " + s_.substr(i_));
+  }
+
+ private:
+  bool at(char c) const { return i_ < s_.size() && s_[i_] == c; }
+  void skip() {
+    while (i_ < s_.size() && (s_[i_] == ' ' || s_[i_] == '\t')) ++i_;
+  }
+  void expect(char c) {
+    skip();
+    if (!at(c)) throw Error(line_, std::string("'") + c + "' 가 와야 한다: " + s_);
+    ++i_;
+  }
+
+  // 쉼표·닫는 괄호·콜론(맵 키)까지의 값
+  Json plain(bool key = false) {
+    skip();
+    const std::size_t start = i_;
+    if (at('"') || at('\'')) {
+      const char q = s_[i_++];
+      while (i_ < s_.size() && s_[i_] != q) i_ += s_[i_] == '\\' && q == '"' ? 2 : 1;
+      if (i_ >= s_.size()) throw Error(line_, "닫히지 않은 문자열");
+      ++i_;
+      return scalar(s_.substr(start, i_ - start), line_);
+    }
+    while (i_ < s_.size() && s_[i_] != ',' && s_[i_] != ']' && s_[i_] != '}' &&
+           !(key && s_[i_] == ':' && (i_ + 1 == s_.size() || s_[i_ + 1] == ' ')))
+      ++i_;
+    return scalar(s_.substr(start, i_ - start), line_);
+  }
+
+  Json list() {
+    expect('[');
+    Json out = Json::array();
+    skip();
+    if (at(']')) {
+      ++i_;
+      return out;
+    }
+    while (true) {
+      out.push(value());
+      skip();
+      if (at(',')) {
+        ++i_;
+        continue;
+      }
+      expect(']');
+      return out;
+    }
+  }
+
+  Json map() {
+    expect('{');
+    Json out = Json::object();
+    skip();
+    if (at('}')) {
+      ++i_;
+      return out;
+    }
+    while (true) {
+      const std::string key = plain(true).as_string();
+      expect(':');
+      out[key] = value();
+      skip();
+      if (at(',')) {
+        ++i_;
+        continue;
+      }
+      expect('}');
+      return out;
+    }
+  }
+
+  std::string s_;
+  int line_;
+  std::size_t i_ = 0;
+};
+
+Json inline_value(const std::string& text, int line) {
+  const std::string t = srf::strings::trim(text);
+  if (!t.empty() && (t[0] == '[' || t[0] == '{')) {
+    Flow flow(t, line);
+    Json out = flow.value();
+    flow.finish();
+    return out;
+  }
+  return scalar(t, line);
+}
+
+bool is_item(const std::string& content) { return content == "-" || content.rfind("- ", 0) == 0; }
+
+// "key: rest" 의 콜론 위치 (따옴표·괄호 밖, 뒤가 공백이거나 줄 끝). 없으면 npos
+std::size_t key_colon(const std::string& content) {
+  char quote = 0;
+  int depth = 0;
+  for (std::size_t i = 0; i < content.size(); ++i) {
+    const char c = content[i];
+    if (quote) {
+      if (c == '\\' && quote == '"') ++i;
+      else if (c == quote) quote = 0;
+      continue;
+    }
+    if (c == '"' || c == '\'') quote = c;
+    else if (c == '[' || c == '{') ++depth;
+    else if (c == ']' || c == '}') --depth;
+    else if (c == ':' && depth == 0 && (i + 1 == content.size() || content[i + 1] == ' ')) return i;
+  }
+  return std::string::npos;
+}
+
+class Parser {
+ public:
+  explicit Parser(std::vector<Line> lines) : lines_(std::move(lines)) {}
+
+  Json document() {
+    if (lines_.empty()) return Json();
+    Json out = node(lines_[0].indent);
+    if (i_ < lines_.size()) throw Error(lines_[i_].number, "들여쓰기가 맞지 않는다");
+    return out;
+  }
+
+ private:
+  Json node(int indent) {
+    const Line& line = lines_[i_];
+    if (is_item(line.content)) return sequence(indent);
+    if (key_colon(line.content) != std::string::npos) return mapping(indent);
+    ++i_;
+    return inline_value(line.content, line.number);  // 문서 전체가 값 하나
+  }
+
+  // key: 뒤가 비었을 때 오는 값: 더 깊은 블록, 같은 깊이의 목록, 없으면 null
+  Json block_after(int indent) {
+    if (i_ < lines_.size() && (lines_[i_].indent > indent || (lines_[i_].indent == indent && is_item(lines_[i_].content)))) {
+      return node(lines_[i_].indent);
+    }
+    return Json();
+  }
+
+  Json mapping(int indent) {
+    Json out = Json::object();
+    while (i_ < lines_.size() && lines_[i_].indent == indent && !is_item(lines_[i_].content)) {
+      const Line line = lines_[i_];
+      const auto colon = key_colon(line.content);
+      if (colon == std::string::npos) throw Error(line.number, "key: value 형식이 아니다: " + line.content);
+      const std::string key = scalar(line.content.substr(0, colon), line.number).as_string();
+      if (out.contains(key)) throw Error(line.number, "같은 키가 두 번: " + key);
+      const std::string rest = srf::strings::trim(line.content.substr(colon + 1));
+      ++i_;
+      out[key] = rest.empty() ? block_after(indent) : inline_value(rest, line.number);
+    }
+    if (i_ < lines_.size() && lines_[i_].indent > indent) throw Error(lines_[i_].number, "들여쓰기가 맞지 않는다");
+    return out;
+  }
+
+  Json sequence(int indent) {
+    Json out = Json::array();
+    while (i_ < lines_.size() && lines_[i_].indent == indent && is_item(lines_[i_].content)) {
+      Line& line = lines_[i_];
+      const std::string rest = line.content == "-" ? std::string() : line.content.substr(2);
+      const std::string body = srf::strings::trim(rest);
+      if (body.empty()) {
+        ++i_;
+        out.push(block_after(indent));
+      } else if (body[0] != '[' && body[0] != '{' && body[0] != '"' && body[0] != '\'' &&
+                 key_colon(body) != std::string::npos) {
+        // "- key: v" → 이 줄을 항목 안쪽 깊이의 맵 첫 줄로 바꿔 읽는다
+        line.indent = indent + static_cast<int>(line.content.find_first_not_of(" \t", 1));  // '-' 뒤 첫 글자 위치
+        line.content = body;
+        out.push(mapping(line.indent));
+      } else {
+        ++i_;
+        out.push(inline_value(body, line.number));
+      }
+    }
+    return out;
+  }
+
+  std::vector<Line> lines_;
+  std::size_t i_ = 0;
+};
+
+}  // namespace
+
+Json parse(std::string_view text) {
+  std::vector<Line> lines;
+  std::istringstream stream{std::string(text)};
+  std::string raw;
+  int number = 0;
+  while (std::getline(stream, raw)) {
+    ++number;
+    if (!raw.empty() && raw.back() == '\r') raw.pop_back();
+    if (raw.rfind("---", 0) == 0 || raw.rfind("...", 0) == 0) {
+      if (lines.empty()) continue;  // 문서 시작 표시는 허용
+      throw Error(number, "여러 문서는 지원하지 않는다");
+    }
+    if (raw.find('\t') != std::string::npos && raw.find_first_not_of(" \t") != std::string::npos &&
+        raw.find('\t') < raw.find_first_not_of(" \t")) {
+      throw Error(number, "들여쓰기에 탭을 쓸 수 없다");
+    }
+    const std::string body = strip_comment(raw);
+    const auto first = body.find_first_not_of(' ');
+    if (first == std::string::npos) continue;
+    std::string content = body.substr(first);
+    content.erase(content.find_last_not_of(" \t") + 1);
+    if (content.empty()) continue;
+    lines.push_back({number, static_cast<int>(first), content});
+  }
+  return Parser(std::move(lines)).document();
+}
+
+Json load(const std::string& path) {
+  std::ifstream file(path);
+  if (!file) throw std::runtime_error("yaml 을 열 수 없다: " + path);
+  std::stringstream text;
+  text << file.rdbuf();
+  return parse(text.str());
+}
+
+}  // namespace srf::yaml

@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <filesystem>
+#include <iomanip>
 #include <fstream>
 #include <limits>
 #include <sstream>
@@ -12,87 +13,42 @@
 
 #include "srf/qos.hpp"
 #include "srf/tf/math.hpp"
+#include "srf/util/json.hpp"
+#include "srf/util/strings.hpp"
+#include "srf/util/yaml.hpp"
 
 namespace srf::nodes {
 
 namespace {
 
-std::string trim(std::string s) {
-  const auto not_space = [](unsigned char c) { return !std::isspace(c); };
-  s.erase(s.begin(), std::find_if(s.begin(), s.end(), not_space));
-  s.erase(std::find_if(s.rbegin(), s.rend(), not_space).base(), s.end());
-  return s;
-}
-
-std::string unquote(std::string s) {
-  s = trim(std::move(s));
-  if (s.size() >= 2 && ((s.front() == '"' && s.back() == '"') || (s.front() == '\'' && s.back() == '\''))) {
-    std::string out;
-    for (std::size_t i = 1; i + 1 < s.size(); ++i) {
-      if (s[i] == '\\' && i + 2 < s.size()) {
-        ++i;
-      }
-      out += s[i];
-    }
-    return out;
+// YAML 스칼라 → 문자열 (properties 값, 이름). 숫자는 쓴 그대로에 가깝게.
+std::string scalar_text(const Json& value) {
+  if (value.is_string()) return value.as_string();
+  if (value.is_bool()) return value.as_bool() ? "true" : "false";
+  if (value.is_number()) {
+    std::ostringstream out;
+    out << std::setprecision(15) << value.as_double();
+    return out.str();
   }
-  return s;
+  if (value.is_null()) return {};
+  throw std::runtime_error("문자열·숫자가 와야 한다: " + value.dump());
 }
 
-// 쉼표로 나눈다 (따옴표·괄호 안의 쉼표는 무시).
-std::vector<std::string> split_top(const std::string& s) {
-  std::vector<std::string> out;
-  std::string cur;
-  int depth = 0;
-  char quote = 0;
-  for (const char c : s) {
-    if (quote != 0) {
-      cur += c;
-      if (c == quote) quote = 0;
-      continue;
-    }
-    if (c == '"' || c == '\'') {
-      quote = c;
-    } else if (c == '[' || c == '{') {
-      ++depth;
-    } else if (c == ']' || c == '}') {
-      --depth;
-    } else if (c == ',' && depth == 0) {
-      out.push_back(trim(cur));
-      cur.clear();
-      continue;
-    }
-    cur += c;
-  }
-  if (!trim(cur).empty()) out.push_back(trim(cur));
-  return out;
-}
-
-std::string strip_brackets(std::string s, char open, char close) {
-  s = trim(std::move(s));
-  if (s.size() >= 2 && s.front() == open && s.back() == close) {
-    return s.substr(1, s.size() - 2);
-  }
-  throw std::runtime_error(std::string("'") + open + "...' 형식이 아니다: " + s);
-}
-
-std::vector<double> numbers(const std::string& s) {
+std::vector<double> numbers(const Json& value, std::size_t min_size) {
+  if (!value.is_array()) throw std::runtime_error("[숫자, ...] 가 와야 한다: " + value.dump());
   std::vector<double> out;
-  for (const auto& part : split_top(strip_brackets(s, '[', ']'))) {
-    out.push_back(std::stod(part));
+  for (const auto& item : value.as_array()) {
+    if (!item.is_number()) throw std::runtime_error("숫자가 와야 한다: " + item.dump());
+    out.push_back(item.as_double());
   }
+  if (out.size() < min_size) throw std::runtime_error("숫자가 " + std::to_string(min_size) + "개 이상이어야 한다: " + value.dump());
   return out;
 }
 
-std::vector<msgs::KeyValue> properties_from(const std::string& s) {
+std::vector<msgs::KeyValue> properties_from(const Json& value) {
+  if (!value.is_object()) throw std::runtime_error("properties 는 {키: 값, ...} 이다: " + value.dump());
   std::vector<msgs::KeyValue> out;
-  for (const auto& part : split_top(strip_brackets(s, '{', '}'))) {
-    const auto colon = part.find(':');
-    if (colon == std::string::npos) {
-      throw std::runtime_error("properties 항목은 키: 값 이다: " + part);
-    }
-    out.push_back({unquote(part.substr(0, colon)), unquote(part.substr(colon + 1))});
-  }
+  for (const auto& [key, item] : value.as_object()) out.push_back({key, scalar_text(item)});
   return out;
 }
 
@@ -305,97 +261,93 @@ std::string markers_to_yaml(const msgs::MapMarkers& markers) {
 }
 
 msgs::MapMarkers markers_from_yaml(const std::string& text) {
+  const Json doc = srf::yaml::parse(text);  // 문법 오류는 srf::yaml::Error (줄 번호)
   msgs::MapMarkers result;
-  enum class Section { None, Markers, Zones } section = Section::None;
-  msgs::MapMarker* marker = nullptr;
-  msgs::MapZone* zone = nullptr;
-  std::istringstream lines(text);
-  std::string line;
-  int number = 0;
-  while (std::getline(lines, line)) {
-    ++number;
-    std::string body = line;
-    if (const auto hash = body.find(" #"); hash != std::string::npos) body = body.substr(0, hash);
-    if (trim(body).empty() || trim(body)[0] == '#') continue;
+  if (doc.is_null()) return result;
+  if (!doc.is_object()) throw std::runtime_error("markers.yaml: 최상위는 markers / zones 맵이다");
+  for (const auto& [key, value] : doc.as_object()) {
+    if (key != "markers" && key != "zones") throw std::runtime_error("markers.yaml: 알 수 없는 최상위 키: " + key);
+    if (!value.is_null() && !value.is_array()) throw std::runtime_error("markers.yaml: " + key + " 는 목록(- ...)이다");
+  }
+  const auto items = [&](const char* section) {
+    static const Json::Array kEmpty;
+    return doc.contains(section) && doc[section].is_array() ? doc[section].as_array() : kEmpty;
+  };
+  std::size_t index = 0;
+  for (const auto& item : items("markers")) {
+    ++index;
     try {
-      if (body[0] != ' ' && body[0] != '-') {  // 최상위 키
-        const std::string key = trim(body.substr(0, body.find(':')));
-        section = key == "markers" ? Section::Markers : key == "zones" ? Section::Zones : Section::None;
-        if (section == Section::None) throw std::runtime_error("알 수 없는 최상위 키: " + key);
-        continue;
-      }
-      std::string item = trim(body);
-      if (item.rfind("- ", 0) == 0) {  // 새 항목
-        item = trim(item.substr(2));
-        if (section == Section::Markers) {
-          result.markers.emplace_back();
-          marker = &result.markers.back();
-          marker->pose.orientation.w = 1.0;
-          zone = nullptr;
-        } else if (section == Section::Zones) {
-          result.zones.emplace_back();
-          zone = &result.zones.back();
-          zone->pose.orientation.w = 1.0;
-          marker = nullptr;
-        }
-      }
-      const auto colon = item.find(':');
-      if (colon == std::string::npos) throw std::runtime_error("키: 값 형식이 아니다");
-      const std::string key = trim(item.substr(0, colon));
-      const std::string value = trim(item.substr(colon + 1));
-      if (marker != nullptr) {
-        if (key == "name") marker->name = unquote(value);
-        else if (key == "kind") marker->kind = unquote(value);
-        else if (key == "frame_id") marker->frame_id = unquote(value);
+      if (!item.is_object()) throw std::runtime_error("항목은 - name: ... 맵이다");
+      msgs::MapMarker marker;
+      marker.pose.orientation.w = 1.0;
+      for (const auto& [key, value] : item.as_object()) {
+        if (key == "name") marker.name = scalar_text(value);
+        else if (key == "kind") marker.kind = scalar_text(value);
+        else if (key == "frame_id") marker.frame_id = scalar_text(value);
         else if (key == "position") {
-          const auto v = numbers(value);
-          marker->pose.position = {v.at(0), v.at(1), v.size() > 2 ? v[2] : 0.0};
+          const auto v = numbers(value, 2);
+          marker.pose.position = {v[0], v[1], v.size() > 2 ? v[2] : 0.0};
         } else if (key == "orientation") {
-          const auto v = numbers(value);
-          marker->pose.orientation = {v.at(0), v.at(1), v.at(2), v.at(3)};
+          const auto v = numbers(value, 4);
+          marker.pose.orientation = {v[0], v[1], v[2], v[3]};
         } else if (key == "yaw") {
-          marker->pose.orientation = srf::tfmath::from_yaw(std::stod(value));
+          if (!value.is_number()) throw std::runtime_error("yaw 는 숫자다");
+          marker.pose.orientation = srf::tfmath::from_yaw(value.as_double());
         } else if (key == "scale") {
-          const auto v = numbers(value);
-          marker->scale = {v.at(0), v.at(1), v.size() > 2 ? v[2] : 0.0};
-        } else if (key == "properties") marker->properties = properties_from(value);
+          const auto v = numbers(value, 2);
+          marker.scale = {v[0], v[1], v.size() > 2 ? v[2] : 0.0};
+        } else if (key == "properties") marker.properties = properties_from(value);
         else throw std::runtime_error("마커에 모르는 키: " + key);
-      } else if (zone != nullptr) {
-        if (key == "name") zone->name = unquote(value);
-        else if (key == "kind") zone->kind = unquote(value);
-        else if (key == "frame_id") zone->frame_id = unquote(value);
+      }
+      result.markers.push_back(std::move(marker));
+    } catch (const std::exception& error) {
+      throw std::runtime_error("markers.yaml markers " + std::to_string(index) + "번째 항목: " + error.what());
+    }
+  }
+  index = 0;
+  for (const auto& item : items("zones")) {
+    ++index;
+    try {
+      if (!item.is_object()) throw std::runtime_error("항목은 - name: ... 맵이다");
+      msgs::MapZone zone;
+      zone.pose.orientation.w = 1.0;
+      for (const auto& [key, value] : item.as_object()) {
+        if (key == "name") zone.name = scalar_text(value);
+        else if (key == "kind") zone.kind = scalar_text(value);
+        else if (key == "frame_id") zone.frame_id = scalar_text(value);
         else if (key == "polygon") {
-          for (const auto& point : split_top(strip_brackets(value, '[', ']'))) {
-            const auto v = numbers(point);
-            zone->polygon.push_back({v.at(0), v.at(1), 0.0});
+          if (!value.is_array()) throw std::runtime_error("polygon 은 [[x, y], ...] 이다");
+          for (const auto& point : value.as_array()) {
+            const auto v = numbers(point, 2);
+            zone.polygon.push_back({v[0], v[1], 0.0});
           }
         } else if (key == "z") {
-          const auto v = numbers(value);
-          zone->min_z = v.at(0);
-          zone->max_z = v.at(1);
+          const auto v = numbers(value, 2);
+          zone.min_z = v[0];
+          zone.max_z = v[1];
         } else if (key == "shape") {
-          zone->shape = unquote(value);
-          if (zone->shape != "polygon" && zone->shape != "box" && zone->shape != "sphere") {
-            throw std::runtime_error("shape은 polygon | box | sphere: " + zone->shape);
+          zone.shape = scalar_text(value);
+          if (zone.shape != "polygon" && zone.shape != "box" && zone.shape != "sphere") {
+            throw std::runtime_error("shape은 polygon | box | sphere: " + zone.shape);
           }
         } else if (key == "position") {
-          const auto v = numbers(value);
-          zone->pose.position = {v.at(0), v.at(1), v.size() > 2 ? v[2] : 0.0};
+          const auto v = numbers(value, 2);
+          zone.pose.position = {v[0], v[1], v.size() > 2 ? v[2] : 0.0};
         } else if (key == "orientation") {
-          const auto v = numbers(value);
-          zone->pose.orientation = {v.at(0), v.at(1), v.at(2), v.at(3)};
+          const auto v = numbers(value, 4);
+          zone.pose.orientation = {v[0], v[1], v[2], v[3]};
         } else if (key == "yaw") {
-          zone->pose.orientation = srf::tfmath::from_yaw(std::stod(value));
+          if (!value.is_number()) throw std::runtime_error("yaw 는 숫자다");
+          zone.pose.orientation = srf::tfmath::from_yaw(value.as_double());
         } else if (key == "size") {
-          const auto v = numbers(value);
-          zone->size = {v.at(0), v.size() > 1 ? v[1] : 0.0, v.size() > 2 ? v[2] : 0.0};
-        } else if (key == "properties") zone->properties = properties_from(value);
+          const auto v = numbers(value, 1);
+          zone.size = {v[0], v.size() > 1 ? v[1] : 0.0, v.size() > 2 ? v[2] : 0.0};
+        } else if (key == "properties") zone.properties = properties_from(value);
         else throw std::runtime_error("구역에 모르는 키: " + key);
-      } else {
-        throw std::runtime_error("항목(- name: ...) 밖의 값");
       }
+      result.zones.push_back(std::move(zone));
     } catch (const std::exception& error) {
-      throw std::runtime_error("markers.yaml " + std::to_string(number) + "번째 줄: " + error.what());
+      throw std::runtime_error("markers.yaml zones " + std::to_string(index) + "번째 항목: " + error.what());
     }
   }
   return result;
@@ -448,7 +400,7 @@ MapMarker::MapMarker(Context& context, std::string name, std::map<std::string, P
     while (std::getline(stream, name, ',')) {
       std::istringstream inner(name);
       for (std::string part; std::getline(inner, part);) {
-        if (!trim(part).empty()) names.push_back(trim(part));
+        if (!srf::strings::trim(part).empty()) names.push_back(srf::strings::trim(part));
       }
     }
     return msgs::Bool{remove(names)};
