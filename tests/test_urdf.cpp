@@ -1,3 +1,4 @@
+#include <cmath>
 #include <string>
 
 #include "srf/urdf.hpp"
@@ -70,6 +71,22 @@ SRF_TEST(urdf_parses_tree_and_geometry) {
     }
   }
   CHECK(found_movable);
+}
+
+SRF_TEST(urdf_inline_visual_material_color) {
+  // visual 안에 색을 직접 적은 재질도 읽고, 같은 이름의 최상위 재질이 우선한다.
+  const auto robot = srf::parse_urdf(R"(
+<robot name="m">
+  <material name="grey"><color rgba="0.5 0.5 0.5 1"/></material>
+  <link name="a">
+    <visual><geometry><box size="1 1 1"/></geometry><material name="teal"><color rgba="0.1 0.5 0.55 1"/></material></visual>
+    <visual><geometry><box size="1 1 1"/></geometry><material name="grey"><color rgba="0 0 0 1"/></material></visual>
+    <visual><geometry><box size="1 1 1"/></geometry><material name="grey"/></visual>
+  </link>
+</robot>)");
+  CHECK_EQ(2u, robot.materials.size());
+  CHECK(std::abs(robot.materials.at("teal")[1] - 0.5) < 1e-9);
+  CHECK(std::abs(robot.materials.at("grey")[0] - 0.5) < 1e-9);
 }
 
 SRF_TEST(urdf_xacro_namespace_substitution) {

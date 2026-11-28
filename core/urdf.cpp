@@ -314,20 +314,36 @@ UrdfRobot parse_urdf(std::string_view text, const std::map<std::string, std::str
   UrdfRobot robot;
   robot.name = attribute(root, "name");
 
-  for (const XmlNode* material : children(root, "material")) {
-    const std::string name = attribute(*material, "name");
-    if (name.empty()) {
-      continue;
+  // 재질: 최상위 <material>과, visual 안에 색을 직접 적은 <material>(URDF 규격상 허용). 같은 이름이면 최상위가 우선.
+  const auto read_material = [&robot](const XmlNode& material, bool overwrite) {
+    const std::string name = attribute(material, "name");
+    const XmlNode* color = child(material, "color");
+    if (name.empty() || (color == nullptr && !overwrite)) {
+      return;
     }
     std::array<double, 4> rgba{1.0, 1.0, 1.0, 1.0};
-    if (const XmlNode* color = child(*material, "color"); color != nullptr) {
+    if (color != nullptr) {
       const std::string text_value = attribute(*color, "rgba");
       std::istringstream stream(text_value);
       if (!(stream >> rgba[0] >> rgba[1] >> rgba[2] >> rgba[3])) {
         throw UrdfError("material " + name + "의 color rgba를 읽을 수 없다: " + text_value);
       }
     }
-    robot.materials[name] = rgba;
+    if (overwrite) {
+      robot.materials[name] = rgba;
+    } else {
+      robot.materials.emplace(name, rgba);
+    }
+  };
+  for (const XmlNode* material : children(root, "material")) {
+    read_material(*material, true);
+  }
+  for (const XmlNode* link : children(root, "link")) {
+    for (const XmlNode* visual : children(*link, "visual")) {
+      if (const XmlNode* material = child(*visual, "material"); material != nullptr) {
+        read_material(*material, false);
+      }
+    }
   }
 
   for (const XmlNode* link : children(root, "link")) {
