@@ -6,6 +6,8 @@
 #include <utility>
 
 #include "srf/tf/math.hpp"
+#include "srf/msgs/nav2_msgs.hpp"
+#include "srf/nodes/map/map_marker.hpp"
 #include "srf/qos.hpp"
 
 namespace srf::nodes::nav2 {
@@ -13,7 +15,8 @@ namespace srf::nodes::nav2 {
 namespace {
 
 bool valid_layer(const std::string& name) {
-  return name == "static_layer" || name == "obstacle_layer" || name == "inflation_layer";
+  return name == "static_layer" || name == "obstacle_layer" || name == "inflation_layer" ||
+         name == "keepout_filter" || name == "speed_filter";
 }
 
 void line_cell(int x, int y, int x1, int y1, std::vector<std::pair<int, int>>& out) {
@@ -65,11 +68,27 @@ Costmap2DROS::Costmap2DROS(Context& context, std::string name, std::map<std::str
       obstacle_max_range_(declare_parameter<double>("obstacle_max_range", 2.5,
                                                     [](double value) { return value > 0.0; })),
       raytrace_max_range_(declare_parameter<double>("raytrace_max_range", 3.0,
-                                                   [](double value) { return value > 0.0; })) {
+                                                   [](double value) { return value > 0.0; })),
+      markers_topic_(declare_parameter<std::string>("markers_topic", "map_markers")),
+      speed_limit_topic_(declare_parameter<std::string>("speed_limit_topic", "speed_limit")) {
   listener_ = std::make_unique<TransformListener>(buffer_, *this);
   if (has_layer("static_layer")) {
     map_subscription_ = subscribe<msgs::OccupancyGrid>(
         map_topic_.value(), [this](const msgs::OccupancyGrid& map) { on_map(map); }, QOS_LATCHED);
+  }
+  if (has_layer("keepout_filter") || has_layer("speed_filter")) {
+    markers_subscription_ = subscribe<msgs::MapMarkers>(
+        markers_topic_.value(),
+        [this](const msgs::MapMarkers& markers) {
+          {
+            std::lock_guard<std::mutex> lock(mutex_);
+            markers_ = markers;
+          }
+          if (has_layer("keepout_filter")) {
+            rebuild();  // 구역이 바뀌면 바로 칠한다
+          }
+        },
+        QOS_LATCHED);
   }
   if (has_layer("obstacle_layer")) {
     for (const auto& source : observation_sources_.value()) {
@@ -80,6 +99,18 @@ Costmap2DROS::Costmap2DROS(Context& context, std::string name, std::map<std::str
   }
   if (rolling_window_.value() || has_layer("obstacle_layer")) {
     update_timer_ = create_timer(1.0 / update_frequency_.value(), [this] { rebuild(); });
+  }
+  if (has_layer("speed_filter")) {  // 로봇이 움직이면 들어간 구역이 바뀐다 → 주기적으로
+    speed_timer_ = create_timer(1.0 / update_frequency_.value(), [this] {
+      std::optional<msgs::MapMarkers> markers;
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        markers = markers_;
+      }
+      if (markers) {
+        update_speed_limit(*markers);
+      }
+    });
   }
   logger().info("costmap '%s': frame=%s plugins=%zu rolling=%s", this->name().c_str(),
                 global_frame_.value().c_str(), plugins_.value().size(),
@@ -247,14 +278,109 @@ void Costmap2DROS::rebuild() {
       }
     }
   }
+  std::optional<msgs::MapMarkers> markers;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    markers = markers_;
+  }
+  if (markers && has_layer("keepout_filter")) {
+    apply_keepout(*costmap, *markers);
+  }
   if (has_layer("inflation_layer")) {
     costmap->inflate(robot_radius_.value(), inflation_radius_.value(), cost_scaling_factor_.value());
   }
+
   {
     std::lock_guard<std::mutex> lock(mutex_);
     costmap_ = std::move(costmap);
   }
   publish_costmap();
+}
+
+namespace {
+
+// 구역 바닥 다각형을 global 프레임으로 (같은 프레임이면 그대로, 아니면 TF).
+std::optional<std::vector<msgs::Point>> footprint_in(const Buffer& buffer, const msgs::MapZone& zone,
+                                                     const std::string& frame) {
+  auto points = zone_footprint(zone);
+  if (zone.frame_id.empty() || zone.frame_id == frame) {
+    return points;
+  }
+  try {
+    const auto t = buffer.lookup_transform(frame, zone.frame_id).transform;
+    for (auto& p : points) {
+      p = tfmath::apply(t, p);
+    }
+    return points;
+  } catch (const std::exception&) {
+    return std::nullopt;  // 아직 TF가 없다
+  }
+}
+
+bool inside(const std::vector<msgs::Point>& p, double x, double y) {
+  bool in = false;
+  for (std::size_t i = 0, j = p.size() - 1; i < p.size(); j = i++) {
+    if (((p[i].y > y) != (p[j].y > y)) && (x < (p[j].x - p[i].x) * (y - p[i].y) / (p[j].y - p[i].y) + p[i].x)) {
+      in = !in;
+    }
+  }
+  return in;
+}
+
+}  // namespace
+
+void Costmap2DROS::apply_keepout(Costmap& costmap, const msgs::MapMarkers& markers) {
+  for (const auto& zone : markers.zones) {
+    if (zone.kind != "keepout") {
+      continue;
+    }
+    const auto polygon = footprint_in(buffer_, zone, global_frame_.value());
+    if (!polygon || polygon->size() < 3) {
+      continue;
+    }
+    double min_x = 1e18, min_y = 1e18, max_x = -1e18, max_y = -1e18;
+    for (const auto& p : *polygon) {
+      min_x = std::min(min_x, p.x);
+      min_y = std::min(min_y, p.y);
+      max_x = std::max(max_x, p.x);
+      max_y = std::max(max_y, p.y);
+    }
+    const double r = costmap.resolution;
+    for (double y = min_y + r / 2; y <= max_y; y += r) {  // 칸 중심이 구역 안이면 막는다
+      for (double x = min_x + r / 2; x <= max_x; x += r) {
+        if (const auto cell = costmap.world_to_map(x, y); cell && inside(*polygon, x, y)) {
+          costmap.set_cost(cell->first, cell->second, LETHAL_OBSTACLE);
+        }
+      }
+    }
+  }
+}
+
+void Costmap2DROS::update_speed_limit(const msgs::MapMarkers& markers) {
+  const auto pose = get_robot_pose();
+  if (!pose) {
+    return;
+  }
+  std::optional<double> limit;
+  for (const auto& zone : markers.zones) {
+    if (zone.kind != "speed") {
+      continue;
+    }
+    const auto value = marker_property_number(zone.properties, "speed_limit");
+    const auto polygon = footprint_in(buffer_, zone, global_frame_.value());
+    if (value && polygon && polygon->size() >= 3 && inside(*polygon, pose->x, pose->y)) {
+      limit = limit ? std::min(*limit, *value) : *value;
+    }
+  }
+  const double next = limit.value_or(0.0);  // 0 = 제한 없음 (Nav2 SpeedLimit 규약)
+  if (next == last_speed_limit_) {
+    return;
+  }
+  last_speed_limit_ = next;
+  msgs::nav2::SpeedLimit message;
+  message.header = msgs::Header{now(), global_frame_.value()};
+  message.speed_limit = next;
+  publish(speed_limit_topic_.value(), message, QOS_LATCHED);
 }
 
 void Costmap2DROS::publish_costmap() {

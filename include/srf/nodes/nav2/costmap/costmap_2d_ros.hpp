@@ -24,6 +24,10 @@ namespace srf::nodes::nav2 {
 
 // nav2_costmap_2d::Costmap2DROS 흉내.
 //   플러그인 레이어(static/obstacle/inflation)를 겹쳐 costmap을 만들고 "<name>/costmap"(OccupancyGrid, latch)으로 낸다.
+//   지도 마커(map_marker, srf_msgs/MapMarkers)를 쓰는 필터 (Nav2 costmap filter 대응, 마스크 이미지 대신 구역):
+//     keepout_filter — kind "keepout" 구역을 막힌 칸으로 (팽창 전에)
+//     speed_filter   — 로봇이 kind "speed" 구역 안이면 properties.speed_limit(m/s)을 "speed_limit"으로 낸다
+//   구역이 다른 프레임이면 TF로 바꾼다. 3D 구역(box·sphere)은 바닥 투영으로 본다.
 //   global_costmap은 map 기준 지도 크기, local_costmap은 odom 기준 로봇을 따라다니는 rolling window.
 //   planner/controller는 이 노드의 costmap()을 읽는다 (별도 노드로 분리).
 class Costmap2DROS final : public Node {
@@ -40,6 +44,8 @@ class Costmap2DROS final : public Node {
  private:
   void on_map(const msgs::OccupancyGrid& map);
   void on_scan(const std::string& source, const msgs::LaserScan& scan);
+  void apply_keepout(Costmap& costmap, const msgs::MapMarkers& markers);
+  void update_speed_limit(const msgs::MapMarkers& markers);
   void rebuild();
   void publish_costmap();
   [[nodiscard]] bool has_layer(const std::string& layer) const;
@@ -62,6 +68,8 @@ class Costmap2DROS final : public Node {
   Parameter<std::vector<std::string>> observation_sources_;
   Parameter<double> obstacle_max_range_;
   Parameter<double> raytrace_max_range_;
+  Parameter<std::string> markers_topic_;
+  Parameter<std::string> speed_limit_topic_;
 
   Buffer buffer_;
   std::unique_ptr<TransformListener> listener_;
@@ -72,7 +80,11 @@ class Costmap2DROS final : public Node {
   double last_scan_time_ = -1e18;
   std::vector<Subscription<msgs::LaserScan>> scan_subscriptions_;
   Subscription<msgs::OccupancyGrid> map_subscription_;
+  Subscription<msgs::MapMarkers> markers_subscription_;
+  std::optional<msgs::MapMarkers> markers_;
+  double last_speed_limit_ = -1.0;
   Timer update_timer_;
+  Timer speed_timer_;
 };
 
 }  // namespace srf::nodes::nav2

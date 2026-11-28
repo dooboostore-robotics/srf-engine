@@ -1,4 +1,4 @@
-#include "srf/nodes/map_catalog.hpp"
+#include "srf/nodes/map/map_catalog.hpp"
 
 #include "srf/msgs/nav2_srv.hpp"
 #include "srf/msgs/rcl_interfaces.hpp"
@@ -44,6 +44,7 @@ MapCatalog::MapCatalog(Context& context, std::string name, std::map<std::string,
   map_status_topic_ = declare_parameter<std::string>("map_status_topic", std::string("map_status"));
   cartographer_node_ =
       declare_parameter<std::string>("cartographer_node", std::string("cartographer_node"));
+  map_marker_ = declare_parameter<std::string>("map_marker", std::string("map_marker"));
 
   create_service<msgs::nav2::LoadMapRequest, msgs::nav2::LoadMapResponse>(
       this->name() + "/load_map", [this](const msgs::nav2::LoadMapRequest& request) { return on_load(request); });
@@ -60,6 +61,30 @@ MapCatalog::MapCatalog(Context& context, std::string name, std::map<std::string,
   publish_status("ready");
   publish_map_name();
   logger().info("MapCatalog: maps=%s", directory().string().c_str());
+}
+
+// 지도 마커를 지도와 같이 불러오기·저장·비우기. map_marker 노드가 없으면 한 번만 알리고 넘어간다.
+void MapCatalog::sync_markers(const std::string& action, const std::string& name) {
+  const std::string node = map_marker_.value();
+  if (node.empty()) {
+    return;
+  }
+  try {
+    if (action == "clear") {
+      call_service<msgs::Empty, msgs::Empty>(node + "/clear", msgs::Empty{});
+      return;
+    }
+    const std::string path = (directory() / name / "markers.yaml").string();
+    const auto result = call_service<msgs::String, msgs::Bool>(node + "/" + action, msgs::String{path});
+    if (!result.data) {
+      logger().warn("지도 마커 %s 실패: %s", action.c_str(), path.c_str());
+    }
+  } catch (const std::exception& error) {
+    if (!marker_warned_) {
+      marker_warned_ = true;
+      logger().warn("지도 마커를 묶지 못했다 (%s 노드가 없나?): %s", node.c_str(), error.what());
+    }
+  }
 }
 
 std::filesystem::path MapCatalog::directory() const {
@@ -208,6 +233,7 @@ msgs::nav2::LoadMapResponse MapCatalog::on_load(const msgs::nav2::LoadMapRequest
       loaded_name_ = name;
     }
     set_slam_mode("localization");
+    sync_markers("load", name);
     publish_map_name();
     publish_status("loaded " + name);
     refresh();
@@ -245,6 +271,7 @@ msgs::nav2::SaveMapResponse MapCatalog::on_save(const msgs::nav2::SaveMapRequest
       std::lock_guard<std::mutex> lock(mutex_);
       loaded_name_ = name;
     }
+    sync_markers("save", name);
     publish_map_name();
     publish_status("saved " + name);
     refresh();
@@ -293,6 +320,7 @@ msgs::nav2::DeleteMapResponse MapCatalog::on_delete(const msgs::nav2::DeleteMapR
       logger().warn("map_server unload 실패: %s", exception.what());
     }
     set_slam_mode("idle");
+    sync_markers("clear", name);
     publish_map_name();
   }
   response.result = true;
@@ -313,6 +341,7 @@ msgs::Empty MapCatalog::on_unload(const msgs::Empty&) {
     logger().warn("map_server unload 실패: %s", error.what());
   }
   set_slam_mode("idle");
+  sync_markers("clear", {});
   publish_map_name();
   publish_status("map unloaded");
   refresh();

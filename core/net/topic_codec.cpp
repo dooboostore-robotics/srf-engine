@@ -152,6 +152,48 @@ void encode(Writer& w, const msgs::Path& message) {
   }
 }
 
+void encode_properties(Writer& w, const std::vector<msgs::KeyValue>& properties) {
+  w.u32(static_cast<std::uint32_t>(properties.size()));
+  for (const auto& kv : properties) {
+    w.str(kv.key);
+    w.str(kv.value);
+  }
+}
+
+void encode(Writer& w, const msgs::MapMarkers& message) {
+  encode(w, message.header);
+  w.u32(static_cast<std::uint32_t>(message.markers.size()));
+  for (const auto& m : message.markers) {
+    w.str(m.name);
+    w.str(m.kind);
+    w.str(m.frame_id);
+    encode(w, m.pose);
+    encode(w, m.scale);
+    encode_properties(w, m.properties);
+    w.f64(m.lifetime);
+    w.u8(m.persistent ? 1U : 0U);
+  }
+  w.u32(static_cast<std::uint32_t>(message.zones.size()));
+  for (const auto& z : message.zones) {
+    w.str(z.name);
+    w.str(z.kind);
+    w.str(z.frame_id);
+    w.str(z.shape);
+    w.u32(static_cast<std::uint32_t>(z.polygon.size()));
+    for (const auto& p : z.polygon) {
+      w.f64(p.x);
+      w.f64(p.y);
+    }
+    w.f64(z.min_z);
+    w.f64(z.max_z);
+    encode(w, z.pose);
+    encode(w, z.size);
+    encode_properties(w, z.properties);
+    w.f64(z.lifetime);
+    w.u8(z.persistent ? 1U : 0U);
+  }
+}
+
 void encode(Writer& w, const msgs::DiagnosticArray& message) {
   encode(w, message.header);
   w.u32(static_cast<std::uint32_t>(message.status.size()));
@@ -374,6 +416,59 @@ std::optional<msgs::Path> decode_path(Reader& r) {
     pose.pose = decode_pose(r);
   }
   return r.ok() ? std::optional<msgs::Path>(std::move(message)) : std::nullopt;
+}
+
+bool decode_properties(Reader& r, std::vector<msgs::KeyValue>& out) {
+  const std::uint32_t count = r.u32();
+  if (count > 10000) return false;
+  out.resize(count);
+  for (auto& kv : out) {
+    kv.key = r.str();
+    kv.value = r.str();
+  }
+  return r.ok();
+}
+
+std::optional<msgs::MapMarkers> decode_map_markers(Reader& r) {
+  msgs::MapMarkers message;
+  message.header = decode_header(r);
+  const std::uint32_t markers = r.u32();
+  if (markers > 100000) return std::nullopt;
+  message.markers.resize(markers);
+  for (auto& m : message.markers) {
+    m.name = r.str();
+    m.kind = r.str();
+    m.frame_id = r.str();
+    m.pose = decode_pose(r);
+    m.scale = decode_vector3(r);
+    if (!decode_properties(r, m.properties)) return std::nullopt;
+    m.lifetime = r.f64();
+    m.persistent = r.u8() != 0;
+  }
+  const std::uint32_t zones = r.u32();
+  if (zones > 100000) return std::nullopt;
+  message.zones.resize(zones);
+  for (auto& z : message.zones) {
+    z.name = r.str();
+    z.kind = r.str();
+    z.frame_id = r.str();
+    z.shape = r.str();
+    const std::uint32_t points = r.u32();
+    if (points > 100000) return std::nullopt;
+    z.polygon.resize(points);
+    for (auto& p : z.polygon) {
+      p.x = r.f64();
+      p.y = r.f64();
+    }
+    z.min_z = r.f64();
+    z.max_z = r.f64();
+    z.pose = decode_pose(r);
+    z.size = decode_vector3(r);
+    if (!decode_properties(r, z.properties)) return std::nullopt;
+    z.lifetime = r.f64();
+    z.persistent = r.u8() != 0;
+  }
+  return r.ok() ? std::optional<msgs::MapMarkers>(std::move(message)) : std::nullopt;
 }
 
 std::optional<msgs::DiagnosticArray> decode_diagnostics(Reader& r) {
@@ -720,6 +815,42 @@ void json(std::string& o, const msgs::Path& m) {
   json(j.key("header"), m.header);
   jarray(j.key("poses"), m.poses, [](std::string& out, const auto& p) { json(out, p); });
 }
+void json_properties(std::string& o, const std::vector<msgs::KeyValue>& properties) {
+  JObject j(o);
+  for (const auto& kv : properties) {
+    jstr(j.key(kv.key.c_str()), kv.value);
+  }
+}
+void json(std::string& o, const msgs::MapMarkers& m) {
+  JObject j(o);
+  json(j.key("header"), m.header);
+  jarray(j.key("markers"), m.markers, [](std::string& out, const msgs::MapMarker& v) {
+    JObject mj(out);
+    jstr(mj.key("name"), v.name);
+    jstr(mj.key("kind"), v.kind);
+    jstr(mj.key("frame_id"), v.frame_id);
+    json(mj.key("pose"), v.pose);
+    json(mj.key("scale"), v.scale);
+    json_properties(mj.key("properties"), v.properties);
+    jnum(mj.key("lifetime"), v.lifetime);
+    jbool(mj.key("persistent"), v.persistent);
+  });
+  jarray(j.key("zones"), m.zones, [](std::string& out, const msgs::MapZone& v) {
+    JObject zj(out);
+    jstr(zj.key("name"), v.name);
+    jstr(zj.key("kind"), v.kind);
+    jstr(zj.key("frame_id"), v.frame_id);
+    jstr(zj.key("shape"), v.shape);
+    jarray(zj.key("polygon"), v.polygon, [](std::string& po, const msgs::Point& p) { json(po, p); });
+    jnum(zj.key("min_z"), v.min_z);
+    jnum(zj.key("max_z"), v.max_z);
+    json(zj.key("pose"), v.pose);
+    json(zj.key("size"), v.size);
+    json_properties(zj.key("properties"), v.properties);
+    jnum(zj.key("lifetime"), v.lifetime);
+    jbool(zj.key("persistent"), v.persistent);
+  });
+}
 void json(std::string& o, const msgs::DiagnosticArray& m) {
   JObject j(o);
   json(j.key("header"), m.header);
@@ -803,6 +934,7 @@ struct Registry {
              entry<msgs::Bool>(Kind::Bool, [](Reader& r) { return decode_bool(r); }),
              entry<msgs::Image>(Kind::Image, [](Reader& r) { return decode_image(r); }),
              entry<ParameterEvent>(Kind::ParameterEvent, [](Reader& r) { return decode_parameter_event(r); }),
+             entry<msgs::MapMarkers>(Kind::MapMarkers, [](Reader& r) { return decode_map_markers(r); }),
          }) {
       add_locked(type);
     }

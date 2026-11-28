@@ -32,10 +32,11 @@ add_library(srf_core STATIC
   core/nodes/collision_monitor.cpp
   core/nodes/velocity_smoother.cpp
   core/nodes/navigator.cpp
-  core/nodes/map_catalog.cpp
-  core/nodes/map_saver.cpp
-  core/nodes/map_server.cpp
-  core/nodes/map_io.cpp
+  core/nodes/map/map_catalog.cpp
+  core/nodes/map/map_saver.cpp
+  core/nodes/map/map_server.cpp
+  core/nodes/map/map_marker.cpp
+  core/nodes/map/map_io.cpp
   core/nodes/diff_drive_odometry.cpp
   core/nodes/ekf.cpp
   core/nodes/robot_state_publisher.cpp
@@ -97,6 +98,7 @@ if(SRF_BUILD_TESTS)
     tests/test_cartographer.cpp
     tests/test_map_io.cpp
     tests/test_map_nodes.cpp
+    tests/test_map_marker.cpp
     tests/test_net.cpp
     tests/test_nav2.cpp
     tests/test_control.cpp

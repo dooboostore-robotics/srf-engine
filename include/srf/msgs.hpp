@@ -184,6 +184,47 @@ struct KeyValue {
   std::string value;
 };
 
+// 지도 마커·구역 (srf 전용, map_marker 노드가 맡는다). ROS 2에서는 RViz Marker(표시)·Nav2 costmap filter(마스크)·
+// collision_monitor(다각형)·waypoint(YAML)로 흩어진 것을 한 메시지로 모은다.
+//   marker: 이름 붙은 3D 자세 + 크기 (작업 위치, 바구니 앞, 검출된 물품 …)
+//   zone:   3D 영역. shape "polygon" = 다각형 기둥 (min_z == max_z == 0이면 높이 제한 없는 2D 영역),
+//           "box" = 중심 자세(방향 포함) + size(x,y,z), "sphere" = 중심 + size.x(반지름)
+//   properties: 사용자가 아무 정보나 담는 키-값 (예: speed_limit=0.15, category=can, capacity=5)
+//   kind는 자유 문자열. 엔진이 아는 것: zone "keepout"(못 들어감), "speed"(properties.speed_limit m/s)
+//   lifetime > 0이면 그 시간 뒤 사라진다 (검출 결과처럼). persistent == false면 파일에 저장하지 않는다.
+struct MapMarker {
+  std::string name;  // 고유 이름 (같은 이름으로 다시 넣으면 갱신)
+  std::string kind;
+  std::string frame_id = "map";
+  Pose pose;
+  Vector3 scale;     // 크기 (표시·부피용, 0이면 점)
+  std::vector<KeyValue> properties;
+  double lifetime = 0.0;
+  bool persistent = true;
+};
+
+struct MapZone {
+  std::string name;
+  std::string kind;
+  std::string frame_id = "map";
+  std::string shape = "polygon";  // "polygon" | "box" | "sphere"
+  std::vector<Point> polygon;     // polygon: 바닥 다각형 3점 이상 (x, y)
+  double min_z = 0.0;             // polygon: 높이 범위
+  double max_z = 0.0;
+  Pose pose;                      // box·sphere: 중심 자세
+  Vector3 size;                   // box: 변 길이, sphere: x = 반지름
+  std::vector<KeyValue> properties;
+  double lifetime = 0.0;
+  bool persistent = true;
+};
+
+struct MapMarkers {
+  Header header;
+  std::vector<MapMarker> markers;
+  std::vector<MapZone> zones;
+};
+
+
 struct DiagnosticStatus {
   // 0 OK, 1 WARN, 2 ERROR, 3 STALE
   std::int8_t level = 0;
@@ -283,6 +324,7 @@ SRF_MSG_NAME(Transform, "geometry_msgs/Transform")
 SRF_MSG_NAME(TransformStamped, "geometry_msgs/TransformStamped")
 SRF_MSG_NAME(Odometry, "nav_msgs/Odometry")
 SRF_MSG_NAME(Path, "nav_msgs/Path")
+SRF_MSG_NAME(MapMarkers, "srf_msgs/MapMarkers")
 SRF_MSG_NAME(OccupancyGrid, "nav_msgs/OccupancyGrid")
 SRF_MSG_NAME(LaserScan, "sensor_msgs/LaserScan")
 SRF_MSG_NAME(JointState, "sensor_msgs/JointState")

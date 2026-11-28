@@ -24,6 +24,8 @@ namespace srf::nodes {
 // - map_list (String, latch): maps_directory 아래 지도 이름들 (한 줄에 하나)
 // - map_name (String, latch): 지금 불러온 지도 이름. 없으면 빈 문자열
 // - map_status (String, latch): 마지막 결과
+// - 지도 마커(map_marker 노드)와 묶는다: 불러오면 <지도 폴더>/markers.yaml을 load, 저장하면 save,
+//   내리거나 지우면 clear. 파라미터 map_marker(기본 "map_marker", 빈 문자열이면 묶지 않음).
 class MapCatalog final : public Node {
  public:
   explicit MapCatalog(Context& context, std::string name = "map_catalog",
@@ -48,6 +50,7 @@ class MapCatalog final : public Node {
   void publish_map_name();
   void publish_list();
   bool set_slam_mode(const std::string& mode);
+  void sync_markers(const std::string& action, const std::string& name);
   [[nodiscard]] std::filesystem::path directory() const;
   [[nodiscard]] std::filesystem::path map_path(const std::string& name) const;
   [[nodiscard]] static bool safe_name(const std::string& name);
@@ -61,6 +64,8 @@ class MapCatalog final : public Node {
   Parameter<std::string> map_name_topic_;
   Parameter<std::string> map_status_topic_;
   Parameter<std::string> cartographer_node_;
+  Parameter<std::string> map_marker_;
+  bool marker_warned_ = false;
 
   mutable std::mutex mutex_;
   std::string loaded_name_;

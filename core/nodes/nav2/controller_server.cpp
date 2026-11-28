@@ -87,6 +87,14 @@ ControllerServer::ControllerServer(Context& context, Costmap2DROS& local_costmap
   }
   odom_subscription_ = subscribe<msgs::Odometry>(
       odom_topic_.value(), [this](const msgs::Odometry& odom) { on_odom(odom); }, QOS_SENSOR_DATA);
+  // Nav2처럼 speed_filter가 내는 속도 제한을 따른다 (지도 마커의 "speed" 구역).
+  speed_limit_subscription_ = subscribe<msgs::nav2::SpeedLimit>(
+      declare_parameter<std::string>("speed_limit_topic", "speed_limit").value(),
+      [this](const msgs::nav2::SpeedLimit& limit) {
+        speed_limit_.store(limit.speed_limit);
+        speed_limit_percentage_.store(limit.percentage);
+      },
+      QOS_LATCHED);
   tick_timer_ = create_timer(1.0 / controller_frequency_.value(), [this] {
     {
       std::lock_guard<std::mutex> lock(tick_mutex_);
@@ -299,6 +307,14 @@ void ControllerServer::publish_command(
     ServerGoalHandle<msgs::nav2::FollowPathGoal, msgs::nav2::FollowPathFeedback>* handle,
     std::int64_t tick) {
   const double period = 1.0 / controller_frequency_.value();
+  // 속도 제한 (0 = 없음). percentage면 계산된 속도의 %로 줄인다.
+  if (const double limit = speed_limit_.load(); limit > 0.0) {
+    if (speed_limit_percentage_.load()) {
+      linear *= std::min(1.0, limit / 100.0);
+    } else {
+      linear = std::clamp(linear, -limit, limit);
+    }
+  }
   const double max_dv = max_linear_accel_.value() * period;
   const double max_dw = max_angular_accel_.value() * period;
   if (max_dv > 0.0) {

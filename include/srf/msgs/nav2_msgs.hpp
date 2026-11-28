@@ -9,6 +9,13 @@
 // nav2_msgs/action 흉내: 플래너/컨트롤러/BT가 액션으로 주고받는 Goal/Feedback/Result.
 namespace srf::msgs::nav2 {
 
+// nav2_msgs/SpeedLimit: speed_filter가 내고 controller_server가 따른다. speed_limit 0 = 제한 없음.
+struct SpeedLimit {
+  Header header;
+  bool percentage = false;  // true면 speed_limit은 최대 속도 대비 %
+  double speed_limit = 0.0;
+};
+
 struct ComputePathToPoseGoal {
   PoseStamped goal;
   PoseStamped start;
@@ -189,3 +196,5 @@ inline constexpr const char* BACKUP_ACTION = "backup";
 inline constexpr const char* WAIT_ACTION = "wait";
 
 }  // namespace srf::msgs::nav2
+
+SRF_MESSAGE_NAME(srf::msgs::nav2::SpeedLimit, "nav2_msgs/SpeedLimit")

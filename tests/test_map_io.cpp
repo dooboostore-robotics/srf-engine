@@ -1,7 +1,7 @@
 #include <filesystem>
 #include <string>
 
-#include "srf/nodes/map_io.hpp"
+#include "srf/nodes/map/map_io.hpp"
 
 #include "test_framework.hpp"
 

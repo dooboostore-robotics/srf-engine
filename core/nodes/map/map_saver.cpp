@@ -1,11 +1,11 @@
-#include "srf/nodes/map_saver.hpp"
+#include "srf/nodes/map/map_saver.hpp"
 
 #include <chrono>
 #include <filesystem>
 #include <thread>
 #include <utility>
 
-#include "srf/nodes/map_io.hpp"
+#include "srf/nodes/map/map_io.hpp"
 
 namespace srf::nodes {
 

@@ -1,0 +1,311 @@
+// 지도 마커·구역 (map_marker): 3D 구역 판정, 파일, 노드 서비스·수명, 지도와 묶기, costmap 필터, 코덱.
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <string>
+#include <thread>
+
+#include "srf/context.hpp"
+#include "srf/msgs/nav2_msgs.hpp"
+#include "srf/msgs/nav2_srv.hpp"
+#include "srf/net/topic_codec.hpp"
+#include "srf/node.hpp"
+#include "srf/nodes/map/map_catalog.hpp"
+#include "srf/nodes/map/map_io.hpp"
+#include "srf/nodes/map/map_marker.hpp"
+#include "srf/nodes/map/map_saver.hpp"
+#include "srf/nodes/map/map_server.hpp"
+#include "srf/nodes/nav2/costmap/costmap_2d_ros.hpp"
+#include "srf/qos.hpp"
+#include "srf/tf/math.hpp"
+
+#include "test_framework.hpp"
+
+namespace {
+
+namespace fs = std::filesystem;
+using srf::msgs::MapMarker;
+using srf::msgs::MapMarkers;
+using srf::msgs::MapZone;
+
+MapZone square(const std::string& name, const std::string& kind, double x0, double y0, double x1, double y1) {
+  MapZone zone;
+  zone.name = name;
+  zone.kind = kind;
+  zone.polygon = {{x0, y0, 0}, {x1, y0, 0}, {x1, y1, 0}, {x0, y1, 0}};
+  return zone;
+}
+
+MapMarkers sample() {
+  MapMarkers m;
+  MapMarker bin;
+  bin.name = "bin_can";
+  bin.kind = "drop";
+  bin.pose.position = {7.6, 2.9, 0.1};
+  bin.pose.orientation = srf::tfmath::from_yaw(1.2);
+  bin.scale = {0.24, 0.24, 0.1};
+  bin.properties = {{"category", "can"}, {"capacity", "5"}, {"note", "빨간 바구니, 안쪽"}};
+  m.markers.push_back(bin);
+  MapMarker detected = bin;  // 일시 마커 (저장 안 함)
+  detected.name = "detected_1";
+  detected.persistent = false;
+  m.markers.push_back(detected);
+  MapZone walkway = square("walkway", "keepout", 0, 7.2, 24, 8.2);
+  m.zones.push_back(walkway);
+  MapZone slow = square("near_mat", "speed", 3.0, 3.0, 5.0, 5.0);
+  slow.properties = {{"speed_limit", "0.1"}};
+  m.zones.push_back(slow);
+  MapZone shelf;  // 기운 3D 상자
+  shelf.name = "shelf_slot";
+  shelf.kind = "info";
+  shelf.shape = "box";
+  shelf.pose.position = {10, 5, 1.0};
+  shelf.pose.orientation = srf::tfmath::from_yaw(0.785398);
+  shelf.size = {1.0, 0.5, 0.4};
+  m.zones.push_back(shelf);
+  MapZone reach;
+  reach.name = "arm_reach";
+  reach.kind = "info";
+  reach.shape = "sphere";
+  reach.pose.position = {2, 2, 0.2};
+  reach.size = {0.35, 0, 0};
+  m.zones.push_back(reach);
+  return m;
+}
+
+fs::path temp_dir(const std::string& tag) {
+  const fs::path path = fs::temp_directory_path() / ("srf_map_marker_" + tag);
+  fs::remove_all(path);
+  fs::create_directories(path);
+  return path;
+}
+
+template <class F>
+bool wait_until(F f, double seconds = 3.0) {
+  const auto end = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
+  while (std::chrono::steady_clock::now() < end) {
+    if (f()) return true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  return f();
+}
+
+}  // namespace
+
+SRF_TEST(map_marker_zone_contains_2d_and_3d) {
+  using srf::nodes::zone_contains;
+  const auto m = sample();
+  const MapZone& walkway = m.zones[0];
+  CHECK(zone_contains(walkway, 5, 7.5));
+  CHECK(!zone_contains(walkway, 5, 6.9));
+  MapZone prism = walkway;  // 높이 범위가 있으면 z도 본다
+  prism.min_z = 0.0;
+  prism.max_z = 2.0;
+  CHECK(zone_contains(prism, 5, 7.5, 1.0));
+  CHECK(!zone_contains(prism, 5, 7.5, 2.5));
+  CHECK(zone_contains(prism, 5, 7.5));  // z 없이 = 바닥 투영
+  const MapZone& shelf = m.zones[2];      // 45° 기운 1.0 x 0.5 x 0.4 상자
+  CHECK(zone_contains(shelf, 10.3, 5.3, 1.0));   // 긴 변 방향(대각선)
+  CHECK(!zone_contains(shelf, 10.3, 4.7, 1.0));  // 짧은 변 바깥
+  CHECK(!zone_contains(shelf, 10, 5, 1.3));      // 위로 벗어남
+  CHECK(srf::nodes::zone_footprint(shelf).size() >= 4);
+  const MapZone& reach = m.zones[3];
+  CHECK(zone_contains(reach, 2.2, 2.0, 0.3));
+  CHECK(!zone_contains(reach, 2.2, 2.0, 0.6));
+  CHECK_NEAR(0.1, srf::nodes::speed_limit_at(m, 4, 4).value_or(-1), 1e-9);
+  CHECK(!srf::nodes::speed_limit_at(m, 1, 1).has_value());
+  CHECK(srf::nodes::find_marker(m, "bin_can") != nullptr);
+  CHECK_EQ(std::string("5"), srf::nodes::marker_property(m.markers[0].properties, "capacity").value_or(""));
+  CHECK_EQ(1u, srf::nodes::zones_at(m, 5, 7.5, "keepout").size());
+}
+
+SRF_TEST(map_marker_yaml_round_trip) {
+  const auto original = sample();
+  const std::string text = srf::nodes::markers_to_yaml(original);
+  const auto back = srf::nodes::markers_from_yaml(text);
+  CHECK_EQ(1u, back.markers.size());  // 일시 마커는 저장하지 않는다
+  CHECK_EQ(4u, back.zones.size());
+  CHECK_EQ(std::string("bin_can"), back.markers[0].name);
+  CHECK_NEAR(0.1, back.markers[0].pose.position.z, 1e-9);
+  CHECK_NEAR(1.2, srf::tfmath::yaw_of(back.markers[0].pose.orientation), 1e-6);
+  CHECK_EQ(std::string("빨간 바구니, 안쪽"), srf::nodes::marker_property(back.markers[0].properties, "note").value_or(""));
+  CHECK_EQ(std::string("box"), back.zones[2].shape);
+  CHECK_NEAR(0.4, back.zones[2].size.z, 1e-9);
+  CHECK_EQ(std::string("sphere"), back.zones[3].shape);
+  CHECK_EQ(std::string("0.1"), srf::nodes::marker_property(back.zones[1].properties, "speed_limit").value_or(""));
+  // 사람이 손으로 쓴 형식 (yaw, 주석)
+  const auto hand = srf::nodes::markers_from_yaml(
+      "# 직접 쓴 마커\nmarkers:\n  - name: home\n    kind: home\n    position: [0.5, 1.0]\n    yaw: 1.57  # 북쪽\n"
+      "zones:\n  - name: cell\n    kind: info\n    polygon: [[0,0], [2,0], [2,2]]\n    properties: {owner: robot}\n");
+  CHECK_EQ(1u, hand.markers.size());
+  CHECK_NEAR(1.57, srf::tfmath::yaw_of(hand.markers[0].pose.orientation), 1e-6);
+  CHECK_EQ(3u, hand.zones[0].polygon.size());
+  bool threw = false;
+  try {
+    (void)srf::nodes::markers_from_yaml("markers:\n  - name: x\n    wrong_key: 1\n");
+  } catch (const std::exception&) {
+    threw = true;
+  }
+  CHECK(threw);  // 모르는 키는 조용히 넘기지 않는다
+}
+
+SRF_TEST(map_marker_node_upsert_remove_lifetime) {
+  srf::Context context;
+  srf::nodes::MapMarker server(context, "map_marker");
+  srf::Node client(context, "client");
+  MapMarkers latest;
+  int updates = 0;
+  client.subscribe<MapMarkers>("map_markers", [&](const MapMarkers& m) { latest = m; ++updates; }, srf::QOS_LATCHED);
+  CHECK((client.call_service<MapMarkers, srf::msgs::Bool>("map_marker/upsert", sample()).data));
+  CHECK(wait_until([&] { return latest.markers.size() == 2 && latest.zones.size() == 4; }));
+  MapMarkers update;  // 같은 이름이면 갱신
+  MapMarker moved = sample().markers[0];
+  moved.pose.position.x = 8.0;
+  update.markers.push_back(moved);
+  client.call_service<MapMarkers, srf::msgs::Bool>("map_marker/upsert", update);
+  CHECK(wait_until([&] { return latest.markers.size() == 2 && latest.markers[0].pose.position.x == 8.0; }));
+  CHECK((client.call_service<srf::msgs::String, srf::msgs::Bool>("map_marker/remove", srf::msgs::String{"walkway, arm_reach"}).data));
+  CHECK(wait_until([&] { return latest.zones.size() == 2; }));
+  MapMarkers temporary;  // 수명 0.5초
+  MapMarker blip;
+  blip.name = "blip";
+  blip.lifetime = 0.5;
+  blip.persistent = false;
+  temporary.markers.push_back(blip);
+  server.upsert(temporary);
+  CHECK(srf::nodes::find_marker(server.markers(), "blip") != nullptr);
+  CHECK(wait_until([&] { return srf::nodes::find_marker(server.markers(), "blip") == nullptr; }, 3.0));
+}
+
+SRF_TEST(map_marker_follows_map_catalog) {
+  const fs::path directory = temp_dir("catalog");
+  srf::msgs::OccupancyGrid grid;
+  grid.header = srf::msgs::Header{0.0, "map"};
+  grid.info.resolution = 0.05;
+  grid.info.width = 20;
+  grid.info.height = 10;
+  grid.info.origin.orientation.w = 1.0;
+  grid.data.assign(200, 0);
+  srf::nodes::save_map(grid, (directory / "first" / "map").string());
+
+  srf::Context context;
+  srf::nodes::MapServer server(context, "map_server", {{"maps_directory", directory.string()}});
+  srf::nodes::MapSaver saver(context, "map_saver", {{"maps_directory", directory.string()}});
+  srf::nodes::MapMarker markers(context, "map_marker");
+  srf::nodes::MapCatalog catalog(context, "map_catalog",
+                                 {{"maps_directory", directory.string()}, {"list_period", 10.0}});
+  srf::Node client(context, "client");
+  // 1) 지도를 불러온 뒤 마커를 찍고 그 지도로 저장하면 지도 폴더에 markers.yaml이 생긴다
+  client.call_service<srf::msgs::nav2::LoadMapRequest, srf::msgs::nav2::LoadMapResponse>(
+      "map_catalog/load_map", srf::msgs::nav2::LoadMapRequest{"first"});
+  markers.upsert(sample());
+  srf::msgs::nav2::SaveMapRequest save;
+  save.map_url = "first";
+  save.map_topic = "map";
+  CHECK((client.call_service<srf::msgs::nav2::SaveMapRequest, srf::msgs::nav2::SaveMapResponse>(
+            "map_catalog/save_map", save).result));
+  CHECK(fs::exists(directory / "first" / "markers.yaml"));
+  // 2) 내리면 비워지고, 다시 불러오면 그 지도의 마커가 돌아온다 (저장 안 하는 일시 마커는 빠진다)
+  client.call_service<srf::msgs::Empty, srf::msgs::Empty>("map_catalog/unload_map", srf::msgs::Empty{});
+  CHECK_EQ(0u, markers.markers().markers.size());
+  client.call_service<srf::msgs::nav2::LoadMapRequest, srf::msgs::nav2::LoadMapResponse>(
+      "map_catalog/load_map", srf::msgs::nav2::LoadMapRequest{"first"});
+  CHECK_EQ(1u, markers.markers().markers.size());
+  CHECK_EQ(4u, markers.markers().zones.size());
+  fs::remove_all(directory);
+}
+
+SRF_TEST(map_marker_costmap_keepout_and_speed_filter) {
+  srf::Context context;
+  srf::Node source(context, "source");
+  srf::msgs::OccupancyGrid grid;  // 5 x 5 m 빈 지도
+  grid.header = srf::msgs::Header{0.0, "map"};
+  grid.info.resolution = 0.05;
+  grid.info.width = 100;
+  grid.info.height = 100;
+  grid.info.origin.orientation.w = 1.0;
+  grid.data.assign(10000, 0);
+  source.publish("map", grid, srf::QOS_LATCHED);
+  MapMarkers markers;
+  markers.zones.push_back(square("wall_zone", "keepout", 1.0, 1.0, 2.0, 1.5));
+  MapZone slow = square("slow", "speed", 3.0, 3.0, 4.5, 4.5);
+  slow.properties = {{"speed_limit", "0.12"}};
+  markers.zones.push_back(slow);
+  source.publish("map_markers", markers, srf::QOS_LATCHED);
+  // 로봇이 느린 구역 안 (map → base_footprint)
+  srf::msgs::TFMessage tf;
+  srf::msgs::TransformStamped t;
+  t.header = srf::msgs::Header{0.0, "map"};
+  t.child_frame_id = "base_footprint";
+  t.transform.translation = {3.5, 3.5, 0.0};
+  t.transform.rotation.w = 1.0;
+  tf.transforms.push_back(t);
+  source.publish("tf_static", tf, srf::QOS_LATCHED);
+  double limit = -1.0;
+  source.subscribe<srf::msgs::nav2::SpeedLimit>(
+      "speed_limit", [&](const srf::msgs::nav2::SpeedLimit& m) { limit = m.speed_limit; }, srf::QOS_LATCHED);
+
+  srf::nodes::nav2::Costmap2DROS costmap(
+      context, "global_costmap",
+      {{"plugins", std::vector<std::string>{"static_layer", "keepout_filter", "speed_filter"}},
+       {"update_frequency", 20.0}});
+  CHECK(wait_until([&] {
+    const auto c = costmap.costmap();
+    return c && c->cost_at(1.5, 1.25) == srf::nodes::nav2::LETHAL_OBSTACLE;
+  }));
+  const auto c = costmap.costmap();
+  CHECK(c->cost_at(0.5, 0.5) != srf::nodes::nav2::LETHAL_OBSTACLE);  // 구역 밖은 그대로
+  CHECK(wait_until([&] { return std::abs(limit - 0.12) < 1e-9; }));
+}
+
+SRF_TEST(map_marker_codec_round_trip) {
+  const auto* type = srf::net::find_topic_type("srf_msgs/MapMarkers");
+  CHECK(type != nullptr);
+  if (type == nullptr) return;
+  const auto original = sample();
+  srf::net::RpcWriter writer;
+  type->encode(writer, &original);
+  const auto decoded = type->decode(writer.data.data(), writer.data.size());
+  CHECK(decoded != nullptr);
+  const auto& back = *static_cast<const MapMarkers*>(decoded.get());
+  CHECK_EQ(2u, back.markers.size());
+  CHECK_EQ(4u, back.zones.size());
+  CHECK(!back.markers[1].persistent);
+  CHECK_EQ(std::string("sphere"), back.zones[3].shape);
+  CHECK_NEAR(0.35, back.zones[3].size.x, 1e-12);
+  std::string json;
+  type->to_json(json, &original);
+  CHECK(json.find("\"capacity\":\"5\"") != std::string::npos);
+  CHECK(json.find("\"shape\":\"box\"") != std::string::npos);
+}
+
+SRF_TEST(map_marker_remote_peer_upsert_and_topic) {
+  // 다른 프로세스(웹 Viz 게이트웨이처럼)가 피어로 붙어 마커를 넣고, 토픽으로 받는다.
+  srf::Context::Options server_options;
+  server_options.network.name = "robot";
+  server_options.network.host = "127.0.0.1";
+  server_options.network.port = 0;
+  server_options.network.announce = false;
+  srf::Context robot(server_options);
+  srf::nodes::MapMarker server(robot, "map_marker");
+  srf::Context::Options client_options;
+  client_options.network.name = "viz";
+  client_options.network.servers = {"127.0.0.1:" + std::to_string(robot.peer_network()->port())};
+  srf::Context viz(client_options);
+  srf::Node client(viz, "client");
+  MapMarkers latest;
+  client.subscribe<MapMarkers>("map_markers", [&](const MapMarkers& m) { latest = m; }, srf::QOS_LATCHED);
+  CHECK(wait_until([&] { return !viz.peer_network()->peer_endpoints().empty(); }, 5.0));
+  bool ok = false;
+  for (int attempt = 0; attempt < 50 && !ok; ++attempt) {  // 원격 서비스 목록이 알려질 때까지
+    try {
+      ok = client.call_service<MapMarkers, srf::msgs::Bool>("map_marker/upsert", sample()).data;
+    } catch (const std::exception&) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+  }
+  CHECK(ok);
+  CHECK(wait_until([&] { return latest.markers.size() == 2 && latest.zones.size() == 4; }, 5.0));
+  viz.shutdown();
+  robot.shutdown();
+}

@@ -1,4 +1,4 @@
-#include "srf/nodes/map_io.hpp"
+#include "srf/nodes/map/map_io.hpp"
 
 #include <algorithm>
 #include <cctype>

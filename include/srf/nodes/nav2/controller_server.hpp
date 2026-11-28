@@ -87,6 +87,9 @@ class ControllerServer final : public Node {
   std::condition_variable tick_cv_;
   std::uint64_t tick_seq_ = 0;
   Subscription<msgs::Odometry> odom_subscription_;
+  Subscription<msgs::nav2::SpeedLimit> speed_limit_subscription_;
+  std::atomic<double> speed_limit_{0.0};
+  std::atomic<bool> speed_limit_percentage_{false};
   Timer tick_timer_;
   std::unique_ptr<ActionServer<msgs::nav2::FollowPathGoal, msgs::nav2::FollowPathFeedback,
                                msgs::nav2::FollowPathResult>>

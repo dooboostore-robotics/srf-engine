@@ -735,7 +735,9 @@ SRF_TEST(net_topic_type_json) {
 namespace {
 
 // 토큰을 건 두 Context가 연결되고 String이 전달되는지 (timeout 안에).
-bool token_pair_delivers(const std::string& server_token, const std::string& client_token) {
+// 받으면 바로 끝난다. 받아야 하는 경우는 넉넉히 기다리고(부하가 있어도 연결·핸드셰이크·구독이 끝나게),
+// 거절돼야 하는 경우는 짧게 본다 (오래 기다려도 받을 수 없으므로 결과가 같다).
+bool token_pair_delivers(const std::string& server_token, const std::string& client_token, double seconds) {
   auto server_options = peer_server_options("secure_robot");
   server_options.network.token = server_token;
   srf::Context server(server_options);
@@ -744,7 +746,8 @@ bool token_pair_delivers(const std::string& server_token, const std::string& cli
   srf::Context client(client_options);
   std::atomic<bool> got{false};
   client.topics().subscribe<srf::msgs::String>("secret", [&](const srf::msgs::String&) { got = true; }, srf::QOS_KEEP_ALL);
-  for (int i = 0; i < 20 && !got.load(); ++i) {
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
+  while (!got.load() && std::chrono::steady_clock::now() < deadline) {
     server.topics().publish("secret", srf::msgs::String{"x"});
     std::this_thread::sleep_for(50ms);
   }
@@ -757,11 +760,11 @@ bool token_pair_delivers(const std::string& server_token, const std::string& cli
 }  // namespace
 
 SRF_TEST(net_peer_token_auth_is_optional_and_enforced) {
-  CHECK(token_pair_delivers("", ""));              // 기본: 인증 없음
-  CHECK(token_pair_delivers("s3cret", "s3cret"));  // 같은 토큰
-  CHECK(!token_pair_delivers("s3cret", "wrong"));  // 다른 토큰 → 거절
-  CHECK(!token_pair_delivers("s3cret", ""));       // 한쪽만 토큰 → 거절
-  CHECK(!token_pair_delivers("", "s3cret"));
+  CHECK(token_pair_delivers("", "", 5.0));              // 기본: 인증 없음
+  CHECK(token_pair_delivers("s3cret", "s3cret", 5.0));  // 같은 토큰
+  CHECK(!token_pair_delivers("s3cret", "wrong", 1.0));  // 다른 토큰 → 거절
+  CHECK(!token_pair_delivers("s3cret", "", 1.0));       // 한쪽만 토큰 → 거절
+  CHECK(!token_pair_delivers("", "s3cret", 1.0));
 }
 
 SRF_TEST(net_peer_rejects_peer_without_hello) {
@@ -813,7 +816,8 @@ SRF_TEST(net_peer_large_frames_are_fragmented_and_reassembled) {
   for (std::size_t i = 0; i < image.data.size(); ++i) {
     image.data[i] = static_cast<std::uint8_t>(i * 31);
   }
-  for (int i = 0; i < 40 && !intact.load(); ++i) {
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(6);  // 받으면 바로 끝
+  while ((!intact.load() || commands.load() == 0) && std::chrono::steady_clock::now() < deadline) {
     server.topics().publish("camera", image, srf::QOS_KEEP_ALL);
     server.topics().publish("cmd_vel", srf::msgs::Twist{}, srf::QOS_KEEP_ALL);  // 큰 프레임 사이에 끼어든다
     std::this_thread::sleep_for(50ms);

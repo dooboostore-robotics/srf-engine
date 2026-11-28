@@ -1,9 +1,9 @@
-#include "srf/nodes/map_server.hpp"
+#include "srf/nodes/map/map_server.hpp"
 
 #include <filesystem>
 #include <utility>
 
-#include "srf/nodes/map_io.hpp"
+#include "srf/nodes/map/map_io.hpp"
 #include "srf/qos.hpp"
 
 namespace srf::nodes {

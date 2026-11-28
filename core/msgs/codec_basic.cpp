@@ -1,6 +1,7 @@
 #include "srf/net/rpc_codec.hpp"
 
 #include "srf/msgs.hpp"
+#include "srf/net/topic_codec.hpp"
 
 namespace srf::msgs::codec {
 
@@ -20,6 +21,22 @@ void register_basic_rpc_codecs() {
       [](net::RpcWriter& w, const msgs::Bool& value) { w.u8(value.data ? 1U : 0U); },
       [](net::RpcReader& r, msgs::Bool& value) {
         value.data = r.u8() != 0;
+        return true;
+      });
+
+  // 지도 마커·구역 (map_marker/upsert·set 요청). 토픽 코덱을 그대로 쓴다 (형식 하나).
+  net::register_rpc_codec<msgs::MapMarkers>(
+      "srf_msgs/MapMarkers",
+      [](net::RpcWriter& w, const msgs::MapMarkers& value) {
+        net::find_topic_type("srf_msgs/MapMarkers")->encode(w, &value);
+      },
+      [](net::RpcReader& r, msgs::MapMarkers& value) {
+        const auto decoded = net::find_topic_type("srf_msgs/MapMarkers")->decode(r.rest(), r.remaining());
+        if (!decoded) {
+          return false;
+        }
+        value = *static_cast<const msgs::MapMarkers*>(decoded.get());
+        r.skip(r.remaining());
         return true;
       });
 
