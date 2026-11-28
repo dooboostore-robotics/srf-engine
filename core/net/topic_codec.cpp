@@ -1,5 +1,6 @@
 #include "srf/net/topic_codec.hpp"
 
+#include <cstring>
 #include <optional>
 #include <type_traits>
 #include <unordered_map>

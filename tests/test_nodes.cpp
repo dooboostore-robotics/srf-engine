@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 
+#include "srf/app.hpp"
+#include "srf/bridge.hpp"
 #include "srf/context.hpp"
 #include "srf/tf/math.hpp"
 #include "srf/nodes/diff_drive_odometry.hpp"
@@ -201,4 +203,58 @@ SRF_TEST(twist_mux_priority_timeout_and_forwarding) {
   CHECK(got);
   CHECK_NEAR(0.2, received.linear.x, 1e-12);
   CHECK_NEAR(0.5, received.angular.z, 1e-12);
+}
+
+namespace {
+
+struct RecordingBridge : srf::Bridge {
+  explicit RecordingBridge(std::vector<std::string>& log) : log_(log) {}
+  void start(srf::Context& context) override {
+    log_.push_back("bridge:start");
+    // 노드가 생성 중에 낸 latched 토픽도 받아야 한다 (브리지가 먼저 시작하므로).
+    subscription_ = context.topics().subscribe<srf::msgs::String>(
+        "robot_description", [this](const srf::msgs::String& message) { log_.push_back("bridge:got " + message.data); },
+        srf::QOS_LATCHED);
+  }
+  void shutdown() override {
+    if (!stopped_) {
+      stopped_ = true;
+      subscription_.cancel();
+      log_.push_back("bridge:shutdown");
+    }
+  }
+  std::vector<std::string>& log_;
+  srf::Subscription<srf::msgs::String> subscription_;
+  bool stopped_ = false;
+};
+
+struct LoggingNode : srf::Node {
+  LoggingNode(srf::Context& context, std::vector<std::string>& log) : Node(context, "logging_node"), log_(log) {
+    log_.push_back("node:create");
+    publish("robot_description", srf::msgs::String{"urdf"}, srf::QOS_LATCHED);
+  }
+  ~LoggingNode() override { log_.push_back("node:destroy"); }
+  std::vector<std::string>& log_;
+};
+
+}  // namespace
+
+SRF_TEST(app_starts_bridges_before_nodes_and_stops_them_first) {
+  std::vector<std::string> log;
+  {
+    srf::App app(
+        [&](srf::Context& context) {
+          std::vector<std::unique_ptr<srf::Node>> nodes;
+          nodes.push_back(std::make_unique<LoggingNode>(context, log));
+          return nodes;
+        },
+        {}, srf::bridges(std::make_unique<RecordingBridge>(log)));
+    CHECK_EQ(3u, log.size());
+    CHECK_EQ(std::string("bridge:start"), log[0]);
+    CHECK_EQ(std::string("node:create"), log[1]);
+    CHECK_EQ(std::string("bridge:got urdf"), log[2]);
+  }
+  CHECK_EQ(5u, log.size());
+  CHECK_EQ(std::string("bridge:shutdown"), log[3]);
+  CHECK_EQ(std::string("node:destroy"), log[4]);
 }

@@ -27,14 +27,17 @@ Context::Options network_options(net::PeerNetworkOptions network) {
 
 }  // namespace
 
-App::App(NodeCreate node_create, Context::Options options) : context_(std::make_unique<Context>(std::move(options))) {
-  if (!node_create) {
-    return;
-  }
+App::App(NodeCreate node_create, Context::Options options, Bridges bridges)
+    : context_(std::make_unique<Context>(std::move(options))), bridges_(std::move(bridges)) {
   try {
-    nodes_ = node_create(*context_);
+    for (auto& bridge : bridges_) {
+      bridge->start(*context_);
+    }
+    if (node_create) {
+      nodes_ = node_create(*context_);
+    }
   } catch (...) {
-    context_->shutdown();
+    shutdown();
     throw;
   }
   for (const auto& unused : context_->parameters().unused_overrides()) {
@@ -55,6 +58,9 @@ void App::shutdown() {
     return;
   }
   shutdown_ = true;
+  for (auto it = bridges_.rbegin(); it != bridges_.rend(); ++it) {
+    (*it)->shutdown();
+  }
   if (context_) {
     context_->shutdown();
   }
