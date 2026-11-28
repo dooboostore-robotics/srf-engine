@@ -29,6 +29,12 @@
 #include "srf/node.hpp"
 #include "srf/simulator/worlds/maze_world.hpp"
 #include "srf/tf/tf.hpp"
+#ifdef SRF_PERF_WITH_BAG
+#include <filesystem>
+
+#include "srf/app.hpp"
+#include "srf/bag/recorder.hpp"
+#endif
 
 namespace {
 
@@ -154,6 +160,42 @@ void intra_publish(const Options& options) {
          "4 workers, all delivered (" + std::to_string(received.load()) + ")"});
   }
 }
+
+#ifdef SRF_PERF_WITH_BAG
+// 녹화를 켠 채로 같은 발행→전달을 잰다. 발행 스레드가 내는 추가 비용과, 기록 스레드가 못 따라가 버린 수를 보여 준다.
+void intra_publish_recording(const Options& options) {
+  const int count = options.quick ? 200'000 : 1'000'000;
+  const std::string path = (std::filesystem::temp_directory_path() / "srf_perf_recording.mcap").string();
+  srf::bag::RecorderOptions recorder_options;
+  recorder_options.path = path;
+  recorder_options.quiet = true;
+  recorder_options.max_queue = static_cast<std::size_t>(count);  // 버리지 않게 넉넉히 (비용만 본다)
+  auto recorder = std::make_unique<srf::bag::Recorder>(recorder_options);
+  auto* recorder_ptr = recorder.get();
+  std::uint64_t received = 0;
+  double elapsed = 0.0;
+  srf::bag::Recorder::Stats stats;
+  {
+    srf::App app(nullptr, {}, srf::extensions(std::move(recorder)));
+    srf::Node node(app.context(), "perf_rec");
+    node.subscribe<srf::msgs::Twist>("cmd", [&](const srf::msgs::Twist&) { ++received; }, srf::QOS_KEEP_ALL);
+    auto publisher = node.create_publisher<srf::msgs::Twist>("cmd");
+    const auto message = std::make_shared<const srf::msgs::Twist>();
+    const auto start = Clock::now();
+    for (int i = 0; i < count; ++i) {
+      publisher.publish(message);
+    }
+    elapsed = seconds_since(start);
+    node.shutdown();
+    app.shutdown();  // 쌓인 것을 다 쓰고 닫는다
+    stats = recorder_ptr->stats();
+  }
+  add({"intra.publish_deliver_recording", "ns/msg", elapsed / count * 1e9, -1, -1,
+       "+ bag Recorder: " + std::to_string(stats.recorded) + " recorded, " + std::to_string(stats.dropped) +
+           " dropped (" + std::to_string(received) + " delivered)"});
+  std::filesystem::remove(path);
+}
+#endif
 
 // 두 노드 ping-pong (워커 4개). 한 노드의 콜백은 직렬(Strand)이고 노드끼리는 병렬.
 void intra_latency(const Options& options) {
@@ -503,6 +545,9 @@ int main(int argc, char** argv) {
   // 네트워크는 fork를 쓰므로 스레드를 만들기 전에 먼저 돌린다.
   run("net.", [&] { network(options); });
   run("intra.publish", [&] { intra_publish(options); });
+#ifdef SRF_PERF_WITH_BAG
+  run("intra.publish", [&] { intra_publish_recording(options); });
+#endif
   run("intra.rtt", [&] { intra_latency(options); });
   run("intra.fanout", [&] { intra_fanout(options); });
   run("timer.", [&] {

@@ -66,6 +66,11 @@ class PeerNetwork {
   // 네트워크에서 받은 토픽을 로컬로 발행하는 중인지 (재브로드캐스트 방지).
   [[nodiscard]] static bool receiving();
 
+  // 원격 피어가 알린 토픽 → 타입 이름 (예: "scan" → "sensor_msgs/LaserScan"). 연결할 때 받고,
+  // request_remote_topics()로 다시 요청하면 잠시 뒤 갱신된다 (srf topic list, srf bag record -a).
+  [[nodiscard]] std::map<std::string, std::string> remote_topics() const;
+  void request_remote_topics();
+
   // 원격 피어가 광고한 서비스 이름 (디버깅/진단용).
   [[nodiscard]] std::vector<std::string> remote_services() const;
 

@@ -507,6 +507,15 @@ const TopicType* find_topic_type(Kind kind) {
   return nullptr;
 }
 
+const TopicType* find_topic_type(std::string_view name) {
+  for (const auto& type : table()) {
+    if (type.name == name) {
+      return &type;
+    }
+  }
+  return nullptr;
+}
+
 const TopicType* find_topic_type(std::type_index type) {
   static const auto by_type = [] {
     std::unordered_map<std::type_index, const TopicType*> result;

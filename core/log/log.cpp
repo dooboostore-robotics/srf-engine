@@ -2,7 +2,12 @@
 
 #include <algorithm>
 #include <cctype>
+#include <condition_variable>
 #include <cstdio>
+#include <deque>
+#include <mutex>
+#include <string>
+#include <thread>
 #include <utility>
 
 namespace srf {
@@ -44,14 +49,134 @@ std::optional<LogLevel> parse_log_level(std::string_view text) {
   return std::nullopt;
 }
 
+namespace {
+
+// 콘솔 출력 스레드. 프로세스에 하나. 줄을 모아 fwrite 한 번으로 쓴다.
+class ConsoleWriter {
+ public:
+  ConsoleWriter() : thread_([this] { run(); }) {}
+  ~ConsoleWriter() {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      stopping_ = true;
+    }
+    cv_.notify_one();
+    thread_.join();
+  }
+
+  void push(std::string line) {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (lines_.size() >= kMaxLines) {
+        ++dropped_;
+        return;
+      }
+      lines_.push_back(std::move(line));
+    }
+    cv_.notify_one();
+  }
+
+  void write_now(const std::string& line) {
+    flush();
+    std::fwrite(line.data(), 1, line.size(), stderr);
+    std::fflush(stderr);
+  }
+
+ private:
+  static constexpr std::size_t kMaxLines = 8192;
+
+  void flush() {
+    std::deque<std::string> lines;
+    std::uint64_t dropped = 0;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      lines.swap(lines_);
+      dropped = std::exchange(dropped_, 0);
+    }
+    std::string out;
+    for (auto& line : lines) {
+      out += line;
+    }
+    if (dropped > 0) {
+      out += "[WARN] [srf.log]: 콘솔 출력이 밀려 " + std::to_string(dropped) + "줄을 버렸다\n";
+    }
+    if (!out.empty()) {
+      std::fwrite(out.data(), 1, out.size(), stderr);
+      std::fflush(stderr);
+    }
+  }
+
+  void run() {
+    for (;;) {
+      {
+        std::unique_lock<std::mutex> lock(mutex_);
+        cv_.wait(lock, [this] { return stopping_ || !lines_.empty(); });
+        if (stopping_ && lines_.empty()) {
+          return;
+        }
+      }
+      flush();
+    }
+  }
+
+  std::mutex mutex_;
+  std::condition_variable cv_;
+  std::deque<std::string> lines_;
+  std::uint64_t dropped_ = 0;
+  bool stopping_ = false;
+  std::thread thread_;
+};
+
+ConsoleWriter& console() {
+  static ConsoleWriter writer;
+  return writer;
+}
+
+}  // namespace
+
+void write_console(LogLevel level, std::string_view name, std::string_view message) {
+  std::string line;
+  line.reserve(name.size() + message.size() + 16);
+  line += '[';
+  line += log_level_name(level);
+  line += "] [";
+  line += name;
+  line += "]: ";
+  line += message;
+  line += '\n';
+  if (level >= LogLevel::Fatal) {
+    console().write_now(line);  // 곧 죽을 수 있으니 바로 쓴다
+  } else {
+    console().push(std::move(line));
+  }
+}
+
 NodeLogger::NodeLogger(std::string name, Publish publish, Now now, LevelFn level)
     : name_(std::move(name)), publish_(std::move(publish)), now_(std::move(now)), level_(std::move(level)) {}
+
+bool NodeLogger::allow(const std::source_location& location, double seconds) {
+  std::string key = location.file_name();
+  key += ':';
+  key += std::to_string(location.line());
+  const double now = now_ ? now_() : 0.0;
+  std::lock_guard<std::mutex> lock(throttle_mutex_);
+  const auto found = last_logged_.find(key);
+  if (found == last_logged_.end()) {
+    last_logged_.emplace(std::move(key), now);
+    return true;
+  }
+  if (seconds < 0.0 || now - found->second < seconds) {
+    return false;
+  }
+  found->second = now;
+  return true;
+}
 
 void NodeLogger::write(LogLevel level, std::string message, const std::source_location& location) {
   if (!enabled_for(level)) {
     return;
   }
-  std::fprintf(stderr, "[%s] [%s]: %s\n", std::string(log_level_name(level)).c_str(), name_.c_str(), message.c_str());
+  write_console(level, name_, message);
   if (publish_) {
     msgs::Log log;
     log.stamp = now_ ? now_() : 0.0;

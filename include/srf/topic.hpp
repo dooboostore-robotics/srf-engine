@@ -159,11 +159,14 @@ struct Channel final : ChannelBase {
 using PublishHook = std::function<void(const std::string&, std::type_index,
                                       const std::shared_ptr<const void>&, QoS)>;
 using SubscriptionHook = std::function<void()>;
+// 발행을 엿보는 훅 목록 (탭). 발행할 때마다 스냅샷 포인터만 복사한다 (등록/해제 때만 목록을 새로 만든다).
+using PublishHooks = std::vector<std::pair<std::uint64_t, PublishHook>>;
 
 struct TopicState {
   mutable std::mutex mutex;
   std::unordered_map<std::string, std::shared_ptr<ChannelBase>> channels;
-  PublishHook publish_hook;
+  std::shared_ptr<const PublishHooks> publish_hooks = std::make_shared<const PublishHooks>();
+  std::uint64_t next_hook_id = 1;
   SubscriptionHook subscription_hook;
   bool stopping = false;
 };
@@ -182,13 +185,17 @@ void publish_locked(TopicState& state, std::unique_lock<std::mutex>& lock, Chann
     }
   }
   const std::shared_ptr<const SubscriberList> subscribers = channel.subscribers;
-  PublishHook publish_hook = state.publish_hook;
+  const std::shared_ptr<const PublishHooks> hooks = state.publish_hooks;
   lock.unlock();
   for (const auto& subscriber : *subscribers) {
     subscriber->push(message);
   }
-  if (publish_hook) {
-    publish_hook(topic, std::type_index(typeid(T)), std::shared_ptr<const void>(message), qos);
+  if (!hooks->empty()) {
+    const std::shared_ptr<const void> erased(message);
+    for (const auto& [id, hook] : *hooks) {
+      (void)id;
+      hook(topic, std::type_index(typeid(T)), erased, qos);
+    }
   }
 }
 
@@ -325,9 +332,22 @@ class TopicRegistry {
     return Publisher<T>(state_, get_or_create_channel_locked<T>(state_, topic), topic, qos);
   }
 
-  void set_publish_hook(detail::PublishHook hook) {
+  // 모든 발행을 엿보는 훅을 단다 (PeerNetwork, bag 녹화 등). 발행한 스레드에서 동기로 불리므로
+  // 훅은 짧아야 한다 (무거운 일은 자기 스레드로 넘긴다). 돌려준 id로 뗀다.
+  std::uint64_t add_publish_hook(detail::PublishHook hook) {
     std::lock_guard<std::mutex> lock(state_->mutex);
-    state_->publish_hook = std::move(hook);
+    auto hooks = std::make_shared<detail::PublishHooks>(*state_->publish_hooks);
+    const std::uint64_t id = state_->next_hook_id++;
+    hooks->emplace_back(id, std::move(hook));
+    state_->publish_hooks = std::move(hooks);
+    return id;
+  }
+
+  void remove_publish_hook(std::uint64_t id) {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    auto hooks = std::make_shared<detail::PublishHooks>(*state_->publish_hooks);
+    std::erase_if(*hooks, [id](const auto& item) { return item.first == id; });
+    state_->publish_hooks = std::move(hooks);
   }
 
   void set_subscription_hook(detail::SubscriptionHook hook) {

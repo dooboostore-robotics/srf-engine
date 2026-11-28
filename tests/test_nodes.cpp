@@ -5,7 +5,7 @@
 #include <vector>
 
 #include "srf/app.hpp"
-#include "srf/bridge.hpp"
+#include "srf/extension.hpp"
 #include "srf/context.hpp"
 #include "srf/tf/math.hpp"
 #include "srf/nodes/diff_drive_odometry.hpp"
@@ -207,7 +207,7 @@ SRF_TEST(twist_mux_priority_timeout_and_forwarding) {
 
 namespace {
 
-struct RecordingBridge : srf::Bridge {
+struct RecordingBridge : srf::Extension {
   explicit RecordingBridge(std::vector<std::string>& log) : log_(log) {}
   void start(srf::Context& context) override {
     log_.push_back("bridge:start");
@@ -248,7 +248,7 @@ SRF_TEST(app_starts_bridges_before_nodes_and_stops_them_first) {
           nodes.push_back(std::make_unique<LoggingNode>(context, log));
           return nodes;
         },
-        {}, srf::bridges(std::make_unique<RecordingBridge>(log)));
+        {}, srf::extensions(std::make_unique<RecordingBridge>(log)));
     CHECK_EQ(3u, log.size());
     CHECK_EQ(std::string("bridge:start"), log[0]);
     CHECK_EQ(std::string("node:create"), log[1]);
@@ -257,4 +257,35 @@ SRF_TEST(app_starts_bridges_before_nodes_and_stops_them_first) {
   CHECK_EQ(5u, log.size());
   CHECK_EQ(std::string("bridge:shutdown"), log[3]);
   CHECK_EQ(std::string("node:destroy"), log[4]);
+}
+
+SRF_TEST(log_records_caller_location_and_throttles) {
+  auto clock = std::make_shared<srf::SimulatedTimeSource>(0.0);
+  srf::Context::Options options;
+  options.time_source = clock;
+  srf::Context context(options);
+  srf::Node node(context, "log_node");
+  std::vector<srf::msgs::Log> logs;
+  node.subscribe<srf::msgs::Log>("rosout", [&](const srf::msgs::Log& log) { logs.push_back(log); }, srf::QOS_KEEP_ALL);
+
+  const std::uint32_t line = __LINE__ + 1;
+  node.logger().info("hello %d", 7);
+  CHECK_EQ(1u, logs.size());
+  CHECK_EQ(std::string("hello 7"), logs[0].msg);
+  CHECK_EQ(line, logs[0].line);  // log.hpp가 아니라 부른 줄
+  CHECK(std::string(logs[0].file).find("test_nodes.cpp") != std::string::npos);
+
+  for (int i = 0; i < 3; ++i) {
+    node.logger().info_once("once");
+  }
+  CHECK_EQ(2u, logs.size());
+
+  for (int i = 0; i < 10; ++i) {  // 0.0 ~ 0.9초 사이 10번 → 1초 간격이면 1번
+    clock->set(0.1 * i);
+    node.logger().warn_throttle(1.0, "throttled");
+  }
+  CHECK_EQ(3u, logs.size());
+  clock->set(1.5);
+  node.logger().warn_throttle(1.0, "throttled");
+  CHECK_EQ(4u, logs.size());
 }

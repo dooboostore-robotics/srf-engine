@@ -252,7 +252,7 @@ struct PeerNetwork::Impl {
   // tf_static처럼 발행자마다 메시지가 따로인 토픽도 depth 안에서 모두 남는다.
   std::map<std::string, std::deque<std::shared_ptr<const Frame>>> latched;
   std::set<std::string> missing_codecs;  // 코덱 없는 타입 경고는 한 번만
-  std::set<std::string> remote_topics;
+  std::map<std::string, std::string> remote_topics;  // 원격이 알린 토픽 → 타입 이름 (latched_mutex)
   std::mutex active_mutex;
   std::condition_variable active_cv;
   int active_threads = 0;
@@ -296,13 +296,14 @@ struct PeerNetwork::Impl {
 
   bool enabled() const { return options.enabled(); }
   bool started = false;
+  std::uint64_t publish_hook_id = 0;
 
   void start() {
     if (started || !enabled()) {
       return;
     }
     started = true;
-    context.topics().set_publish_hook([this](const std::string& topic, std::type_index type,
+    publish_hook_id = context.topics().add_publish_hook([this](const std::string& topic, std::type_index type,
                                              const std::shared_ptr<const void>& message, QoS qos) {
       on_publish(topic, type, message, qos);
     });
@@ -364,7 +365,10 @@ struct PeerNetwork::Impl {
     if (stopping.exchange(true)) {
       return;
     }
-    context.topics().set_publish_hook({});
+    if (publish_hook_id != 0) {
+      context.topics().remove_publish_hook(publish_hook_id);
+      publish_hook_id = 0;
+    }
     context.topics().set_subscription_hook({});
     context.services().set_remote_call({});
     context.services().set_change_hook({});
@@ -449,6 +453,24 @@ struct PeerNetwork::Impl {
       }
     }
     return result;
+  }
+
+  std::map<std::string, std::string> remote_topic_types() {
+    std::lock_guard<std::mutex> lock(latched_mutex);
+    return remote_topics;
+  }
+
+  void request_remote_topics() {
+    std::vector<std::shared_ptr<Peer>> snapshot;
+    {
+      std::lock_guard<std::mutex> lock(peers_mutex);
+      snapshot = peers;
+    }
+    for (const auto& peer : snapshot) {
+      if (peer && peer->alive.load()) {
+        send_control(*peer, "__discover_request", "");
+      }
+    }
   }
 
   std::vector<std::string> remote_services() const {
@@ -1005,9 +1027,11 @@ struct PeerNetwork::Impl {
           const std::string name = line.substr(0, tab);
           if (!name.empty()) {
             std::lock_guard<std::mutex> lock(latched_mutex);
-            remote_topics.insert(name);
+            remote_topics[name] = tab == std::string::npos ? std::string{} : line.substr(tab + 1);
           }
         }
+      } else if (frame.topic == "__discover_request") {
+        send_discover(peer);  // 상대가 최신 토픽 목록을 달라고 했다
       } else if (frame.topic == "__services") {
         const std::string text(frame.payload.begin(), frame.payload.end());
         std::set<std::string> services;
@@ -1256,6 +1280,16 @@ void PeerNetwork::shutdown() {
 }
 
 bool PeerNetwork::running() const { return impl_ && impl_->running(); }
+
+std::map<std::string, std::string> PeerNetwork::remote_topics() const {
+  return impl_ ? impl_->remote_topic_types() : std::map<std::string, std::string>{};
+}
+
+void PeerNetwork::request_remote_topics() {
+  if (impl_) {
+    impl_->request_remote_topics();
+  }
+}
 
 std::vector<std::string> PeerNetwork::remote_services() const {
   return impl_ ? impl_->remote_services() : std::vector<std::string>{};

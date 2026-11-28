@@ -35,5 +35,6 @@ struct TopicType {
 // 등록되지 않은 타입이면 nullptr.
 [[nodiscard]] const TopicType* find_topic_type(Kind kind);
 [[nodiscard]] const TopicType* find_topic_type(std::type_index type);
+[[nodiscard]] const TopicType* find_topic_type(std::string_view name);  // 예: "sensor_msgs/LaserScan"
 
 }  // namespace srf::net
