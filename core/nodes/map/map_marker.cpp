@@ -427,7 +427,8 @@ MapMarker::MapMarker(Context& context, std::string name, std::map<std::string, P
     : Node(context, std::move(name), std::move(parameters)),
       file_(declare_parameter<std::string>("file", std::string(""))),
       topic_name_(declare_parameter<std::string>("topic_name", std::string("map_markers"))),
-      frame_id_(declare_parameter<std::string>("frame_id", std::string("map"))) {
+      frame_id_(declare_parameter<std::string>("frame_id", std::string("map"))),
+      autosave_(declare_parameter<bool>("autosave", true)) {
   if (!file_.value().empty()) {
     current_file_ = file_.value();
     if (std::filesystem::exists(current_file_)) {
@@ -459,6 +460,7 @@ MapMarker::MapMarker(Context& context, std::string name, std::map<std::string, P
       expires_.clear();
     }
     upsert(request);
+    autosave();  // 비운 것도 파일에 (upsert는 persistent가 없으면 저장하지 않으므로)
     return msgs::Bool{true};
   });
   create_service<msgs::Empty, msgs::Empty>(base + "/clear", [this](const msgs::Empty&) {
@@ -520,6 +522,9 @@ msgs::MapMarkers MapMarker::markers() const {
 }
 
 void MapMarker::upsert(const msgs::MapMarkers& incoming) {
+  const bool persistent =
+      std::any_of(incoming.markers.begin(), incoming.markers.end(), [](const auto& m) { return m.persistent; }) ||
+      std::any_of(incoming.zones.begin(), incoming.zones.end(), [](const auto& z) { return z.persistent; });
   {
     std::lock_guard<std::mutex> lock(mutex_);
     const double t = now();
@@ -541,13 +546,40 @@ void MapMarker::upsert(const msgs::MapMarkers& incoming) {
     }
   }
   publish();
+  if (persistent) {
+    autosave();
+  }
+}
+
+void MapMarker::autosave() {
+  if (!autosave_.value()) {
+    return;
+  }
+  std::string path;
+  msgs::MapMarkers copy;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    path = current_file_;
+    copy = markers_;
+  }
+  if (path.empty()) {
+    return;  // 지도를 아직 불러오지 않았다 (지도를 저장하면 그때 같이 저장된다)
+  }
+  try {
+    save_markers(copy, path);
+  } catch (const std::exception& error) {
+    logger().error("마커 자동 저장 실패: %s", error.what());
+  }
 }
 
 bool MapMarker::remove(const std::vector<std::string>& names) {
   bool removed = false;
+  bool persistent = false;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     for (const auto& name : names) {
+      for (const auto& m : markers_.markers) persistent = persistent || (m.name == name && m.persistent);
+      for (const auto& z : markers_.zones) persistent = persistent || (z.name == name && z.persistent);
       const auto before = markers_.markers.size() + markers_.zones.size();
       std::erase_if(markers_.markers, [&](const msgs::MapMarker& m) { return m.name == name; });
       std::erase_if(markers_.zones, [&](const msgs::MapZone& z) { return z.name == name; });
@@ -557,6 +589,7 @@ bool MapMarker::remove(const std::vector<std::string>& names) {
     }
   }
   if (removed) publish();
+  if (removed && persistent) autosave();
   return removed;
 }
 

@@ -309,3 +309,27 @@ SRF_TEST(map_marker_remote_peer_upsert_and_topic) {
   viz.shutdown();
   robot.shutdown();
 }
+
+SRF_TEST(map_marker_autosaves_into_current_map_file) {
+  const fs::path directory = temp_dir("autosave");
+  const std::string file = (directory / "facility" / "markers.yaml").string();
+  srf::Context context;
+  srf::nodes::MapMarker server(context, "map_marker");
+  srf::Node client(context, "client");
+  CHECK((client.call_service<srf::msgs::String, srf::msgs::Bool>("map_marker/load", srf::msgs::String{file}).data));
+  server.upsert(sample());  // 지도(파일)를 불러온 뒤 넣으면 바로 그 파일에 쓴다
+  CHECK(fs::exists(file));
+  CHECK_EQ(1u, srf::nodes::load_markers(file).markers.size());  // 일시 마커는 빠진다
+  server.remove({"walkway"});
+  CHECK_EQ(3u, srf::nodes::load_markers(file).zones.size());
+  MapMarkers blip;  // 일시 마커만 넣으면 파일을 다시 쓰지 않는다
+  MapMarker temporary;
+  temporary.name = "detected";
+  temporary.persistent = false;
+  blip.markers.push_back(temporary);
+  const auto before = fs::last_write_time(file);
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  server.upsert(blip);
+  CHECK(fs::last_write_time(file) == before);
+  fs::remove_all(directory);
+}

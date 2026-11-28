@@ -15,7 +15,8 @@
 //   지도와 묶기: map_catalog가 지도를 불러오면 <지도 폴더>/markers.yaml을 load, 저장하면 save, 내리면 clear를 부른다.
 //   lifetime > 0인 것은 그 시간이 지나면 사라진다 (검출 결과 같은 일시 마커).
 //
-//   파라미터: file (시작할 때 읽을 markers.yaml, 선택), topic_name ("map_markers"), frame_id ("map")
+//   파라미터: file (시작할 때 읽을 markers.yaml, 선택), topic_name ("map_markers"), frame_id ("map"),
+//            autosave (true: persistent인 것을 넣고·고치고·지우면 지금 파일(불러온 지도의 markers.yaml)에 바로 쓴다)
 #include <map>
 #include <mutex>
 #include <optional>
@@ -62,10 +63,12 @@ class MapMarker final : public Node {
  private:
   void publish();
   void expire();
+  void autosave();
 
   Parameter<std::string> file_;
   Parameter<std::string> topic_name_;
   Parameter<std::string> frame_id_;
+  Parameter<bool> autosave_;
 
   mutable std::mutex mutex_;
   msgs::MapMarkers markers_;
