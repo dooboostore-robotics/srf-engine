@@ -44,7 +44,16 @@ namespace {
 constexpr std::uint8_t kPeerTopic = 3;
 constexpr std::size_t kQosHeaderSize = 3;
 constexpr std::uint8_t kPeerControl = 4;
-constexpr std::size_t kMaxQueue = 512;
+// 피어 하나의 보내기 큐 상한. 넘치면 KEEP_LAST 토픽 프레임부터 버리고,
+// 버릴 수 없는 프레임(KEEP_ALL 토픽, RPC, 제어)은 자리가 날 때까지 발행자를 잠깐 기다리게 한다.
+constexpr std::size_t kMaxQueue = 4096;
+constexpr std::size_t kMaxQueueBytes = 64u * 1024u * 1024u;
+constexpr auto kBackpressureTimeout = std::chrono::seconds(2);
+constexpr std::size_t kWriteBatch = 256;
+// 큐가 비어 있으면 이 크기 이하 프레임은 발행 스레드가 논블로킹으로 직접 보낸다 (쓰기 스레드를 깨우는 지연 제거).
+constexpr std::size_t kDirectWriteMax = 64u * 1024u;
+// 직전 직접 쓰기 후 이 시간 안에 다음 프레임이 오면 몰아 보내는 중이다: 큐에 넣어 쓰기 스레드가 묶어 보내게 한다.
+constexpr auto kDirectWriteGap = std::chrono::microseconds(20);
 
 bool peer_debug() {
   static const bool enabled = std::getenv("SRF_PEER_DEBUG") != nullptr;
@@ -196,8 +205,21 @@ struct Peer : public std::enable_shared_from_this<Peer> {
   std::thread reader;
   std::thread writer;
   std::mutex queue_mutex;
-  std::condition_variable queue_cv;
+  std::condition_variable queue_cv;   // 쓰기 스레드: 보낼 것이 생겼다
+  std::condition_variable space_cv;   // 발행자: 큐에 자리가 났다
   std::deque<std::shared_ptr<const Frame>> queue;
+  std::size_t queued_bytes = 0;
+  std::unordered_map<std::string, std::size_t> queued_per_topic;  // KEEP_LAST 토픽별 대기 프레임 수
+  std::uint64_t dropped = 0;
+  bool warned_backpressure = false;
+  bool writing = false;                 // 누군가(발행 스레드 또는 쓰기 스레드) 소켓에 쓰는 중
+  std::chrono::steady_clock::time_point last_direct_write{};
+  std::vector<std::uint8_t> pending;    // 직접 쓰기에서 소켓 버퍼가 차 못 보낸 나머지 (가장 먼저 보낸다)
+
+  // queue_mutex를 잡은 채로 부른다.
+  void erase_locked(std::deque<std::shared_ptr<const Frame>>::iterator it);
+  void push_locked(std::shared_ptr<const Frame> frame);
+  [[nodiscard]] bool full_locked() const { return queue.size() >= kMaxQueue || queued_bytes >= kMaxQueueBytes; }
   std::mutex subscription_mutex;
   std::set<std::string> subscriptions;
   std::mutex services_mutex;
@@ -1069,32 +1091,93 @@ void Peer::send(const Frame& frame) {
   send(std::make_shared<const Frame>(frame));
 }
 
+void Peer::push_locked(std::shared_ptr<const Frame> frame) {
+  queued_bytes += frame->payload.size();
+  if (queue_keep(*frame) > 0) {
+    ++queued_per_topic[frame->topic];
+  }
+  queue.push_back(std::move(frame));
+}
+
+void Peer::erase_locked(std::deque<std::shared_ptr<const Frame>>::iterator it) {
+  queued_bytes -= (*it)->payload.size();
+  if (queue_keep(**it) > 0) {
+    if (auto count = queued_per_topic.find((*it)->topic); count != queued_per_topic.end() && --count->second == 0) {
+      queued_per_topic.erase(count);
+    }
+  }
+  queue.erase(it);
+}
+
 void Peer::send(std::shared_ptr<const Frame> frame) {
   if (!frame || !alive.load()) {
     return;
   }
   {
-    std::lock_guard<std::mutex> lock(queue_mutex);
+    std::unique_lock<std::mutex> lock(queue_mutex);
     if (!alive.load()) {
       return;
     }
+    const std::size_t keep = queue_keep(*frame);
     // KEEP_LAST: 아직 안 나간 같은 토픽 프레임이 발행자 depth만큼 있으면 가장 오래된 것을 버린다.
-    if (const std::size_t keep = queue_keep(*frame); keep > 0) {
-      std::size_t same = 0;
-      auto oldest = queue.end();
-      for (auto it = queue.begin(); it != queue.end(); ++it) {
-        if ((*it)->type == kPeerTopic && (*it)->topic == frame->topic && same++ == 0) {
-          oldest = it;
+    if (keep > 0) {
+      const auto count = queued_per_topic.find(frame->topic);
+      if (count != queued_per_topic.end() && count->second >= keep) {
+        const auto oldest = std::find_if(queue.begin(), queue.end(), [&](const auto& queued) {
+          return queued->type == kPeerTopic && queued->topic == frame->topic;
+        });
+        if (oldest != queue.end()) {
+          erase_locked(oldest);
+          ++dropped;
         }
       }
-      if (same >= keep) {
-        queue.erase(oldest);
+    }
+    if (full_locked()) {
+      // 버릴 수 있는 프레임(KEEP_LAST 토픽)을 오래된 것부터 버린다.
+      const auto victim = std::find_if(queue.begin(), queue.end(), [](const auto& queued) { return queue_keep(*queued) > 0; });
+      if (victim != queue.end()) {
+        erase_locked(victim);
+        ++dropped;
+      } else if (keep > 0) {
+        ++dropped;  // 큐가 버릴 수 없는 프레임으로만 찼다: 새 KEEP_LAST 프레임을 버린다
+        return;
+      } else if (!space_cv.wait_for(lock, kBackpressureTimeout, [&] { return !alive.load() || !full_locked(); })) {
+        // ROS의 reliable KEEP_ALL처럼 발행자를 기다리게 했지만 상대가 너무 느리다.
+        ++dropped;
+        if (!warned_backpressure) {
+          warned_backpressure = true;
+          std::fprintf(stderr, "[srf] PeerNetwork: %s 보내기 큐가 가득 차 KEEP_ALL 프레임을 버린다\n", endpoint.c_str());
+        }
+        return;
+      }
+      if (!alive.load()) {
+        return;
       }
     }
-    if (queue.size() >= kMaxQueue) {
-      queue.pop_front();
+    const auto now = std::chrono::steady_clock::now();
+    if (queue.empty() && pending.empty() && !writing && frame->payload.size() <= kDirectWriteMax &&
+        now - last_direct_write >= kDirectWriteGap) {
+      writing = true;
+      last_direct_write = now;
+      lock.unlock();
+      std::vector<std::uint8_t> rest;
+      const TryWrite result = try_write_frame(fd, frame, rest);
+      lock.lock();
+      writing = false;
+      if (result == TryWrite::Error) {
+        lock.unlock();
+        close();
+        return;
+      }
+      if (result == TryWrite::Partial) {
+        pending = std::move(rest);
+      }
+      if (pending.empty() && queue.empty()) {
+        return;
+      }
+    } else {
+      push_locked(std::move(frame));
     }
-    queue.push_back(std::move(frame));
   }
   queue_cv.notify_one();
 }
@@ -1107,12 +1190,14 @@ void Peer::close() {
   ::close(fd);
   fd = -1;
   queue_cv.notify_all();
+  space_cv.notify_all();
 }
 
 void Peer::read_loop() {
+  FrameReader reader(fd);
+  Frame frame;
   while (alive.load()) {
-    Frame frame;
-    if (!read_frame(fd, frame)) {
+    if (!reader.read(frame)) {
       break;
     }
     owner.on_frame(*this, frame);
@@ -1122,18 +1207,33 @@ void Peer::read_loop() {
 }
 
 void Peer::write_loop() {
+  std::vector<std::shared_ptr<const Frame>> batch;
+  std::vector<std::uint8_t> rest;
+  batch.reserve(kWriteBatch);
   while (alive.load()) {
-    std::shared_ptr<const Frame> frame;
+    batch.clear();
     {
       std::unique_lock<std::mutex> lock(queue_mutex);
-      queue_cv.wait(lock, [this] { return !alive.load() || !queue.empty(); });
+      queue_cv.wait(lock, [this] { return !alive.load() || ((!queue.empty() || !pending.empty()) && !writing); });
       if (!alive.load()) {
         return;
       }
-      frame = std::move(queue.front());
-      queue.pop_front();
+      rest = std::move(pending);
+      pending.clear();
+      // 쌓인 만큼 한 번에 꺼내 sendmsg 한 번으로 보낸다.
+      while (!queue.empty() && batch.size() < kWriteBatch) {
+        batch.push_back(queue.front());
+        erase_locked(queue.begin());
+      }
+      writing = true;
     }
-    if (!frame || !write_frame(fd, *frame)) {
+    space_cv.notify_all();
+    const bool ok = write_bytes(fd, rest) && (batch.empty() || write_frames(fd, batch));
+    {
+      std::lock_guard<std::mutex> lock(queue_mutex);
+      writing = false;
+    }
+    if (!ok) {
       close();
       return;
     }

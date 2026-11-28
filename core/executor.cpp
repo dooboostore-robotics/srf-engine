@@ -126,6 +126,37 @@ void Strand::post(std::function<void()> task) {
   }
 }
 
+bool Strand::try_run(const std::function<void()>& task) {
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (running_) {
+      return false;
+    }
+    running_ = true;
+  }
+  try {
+    task();
+  } catch (const std::exception& error) {
+    std::fprintf(stderr, "[srf] strand task failed: %s\n", error.what());
+  } catch (...) {
+    std::fprintf(stderr, "[srf] strand task failed: unknown exception\n");
+  }
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (queue_.empty()) {
+      running_ = false;
+      return true;
+    }
+  }
+  // 도는 동안 쌓인 작업은 원래대로 실행기에서 이어서 처리한다.
+  if (executor_.inline_mode()) {
+    drain();
+  } else {
+    executor_.post([self = shared_from_this()] { self->drain(); });
+  }
+  return true;
+}
+
 void Strand::drain() {
   for (;;) {
     std::function<void()> task;

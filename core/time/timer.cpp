@@ -25,7 +25,12 @@ struct TimerState {
   std::atomic<bool> canceled{false};
   std::atomic<std::uint64_t> calls{0};
   std::atomic<std::uint64_t> missed{0};
+  std::atomic<std::int64_t> last_runtime_us{0};  // 지난 콜백 실행 시간 (스케줄러에서 바로 돌릴지 판단)
 };
+
+// 지난 실행이 이보다 짧은 타이머는 워커로 넘기지 않고 스케줄러 스레드에서 바로 돌린다
+// (넘기는 지연이 주기 지터의 대부분이다). 긴 콜백은 워커로 가서 다른 타이머를 막지 않는다.
+constexpr std::int64_t kInlineBudgetUs = 200;
 
 struct HeapItem {
   double due = 0.0;
@@ -53,6 +58,7 @@ struct TimerManagerState {
 namespace {
 
 constexpr double kEpsilon = 1e-9;
+constexpr double kNearWindow = 0.002;  // 마감 2 ms 전에 한 번 깨어 남은 구간을 짧게 기다린다
 
 void finish_task(const std::shared_ptr<TimerManagerState>& state, const std::shared_ptr<TimerState>& timer) {
   std::lock_guard<std::mutex> lock(state->mutex);
@@ -68,6 +74,7 @@ void run_timer(const std::shared_ptr<TimerManagerState>& state, const std::share
     finish_task(state, timer);
     return;
   }
+  const auto started = std::chrono::steady_clock::now();
   try {
     timer->callback();
     timer->calls.fetch_add(1, std::memory_order_relaxed);
@@ -76,6 +83,9 @@ void run_timer(const std::shared_ptr<TimerManagerState>& state, const std::share
   } catch (...) {
     std::fprintf(stderr, "[srf] timer '%s' callback failed: unknown exception\n", timer->name.c_str());
   }
+  timer->last_runtime_us.store(
+      std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started).count(),
+      std::memory_order_relaxed);
   finish_task(state, timer);
 }
 
@@ -121,8 +131,19 @@ void fire_due(const std::shared_ptr<TimerManagerState>& state) {
     }
   }
   for (const auto& timer : due) {
+    const auto task = [state, timer] { run_timer(state, timer); };
+    const bool fast = timer->last_runtime_us.load(std::memory_order_relaxed) < kInlineBudgetUs;
+    if (!state->executor->inline_mode() && fast) {
+      if (!timer->strand) {
+        task();
+        continue;
+      }
+      if (timer->strand->try_run(task)) {
+        continue;  // 노드 줄이 비어 있었다: 스케줄러 스레드에서 바로 돌렸다
+      }
+    }
     if (timer->strand) {
-      timer->strand->post([state, timer] { run_timer(state, timer); });
+      timer->strand->post(task);
     } else if (state->executor->inline_mode()) {
       run_timer(state, timer);
     } else {
@@ -142,7 +163,10 @@ void scheduler_loop(const std::shared_ptr<TimerManagerState>& state) {
     const double now = state->time_source->monotonic();
     const double due = state->heap.top().due;
     if (due > now + kEpsilon) {
-      state->cv.wait_for(lock, std::chrono::duration<double>(due - now));
+      // OS는 긴 대기일수록 깨우는 시각을 더 늦춰 묶는다. 마감 직전까지 길게 자고, 남은 짧은 구간을 다시 기다린다.
+      const double remaining = due - now;
+      const double wait = remaining > kNearWindow ? remaining - kNearWindow : remaining;
+      state->cv.wait_for(lock, std::chrono::duration<double>(wait));
       continue;
     }
     lock.unlock();

@@ -65,6 +65,10 @@ class Strand : public std::enable_shared_from_this<Strand> {
 
   void post(std::function<void()> task);
 
+  // 줄이 비어 있으면 부른 스레드에서 task를 바로 돌리고 true. 이미 실행 중이면 아무것도 안 하고 false.
+  // (타이머 스케줄러가 워커로 넘기는 지연 없이 짧은 콜백을 돌릴 때 쓴다.)
+  bool try_run(const std::function<void()>& task);
+
  private:
   void drain();
 

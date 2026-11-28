@@ -8,6 +8,7 @@
 #include <sys/uio.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstring>
@@ -20,30 +21,6 @@
 #endif
 
 namespace srf::net {
-
-namespace {
-
-bool read_exact(int fd, std::uint8_t* buffer, std::size_t size) {
-  std::size_t offset = 0;
-  while (offset < size) {
-    const ssize_t received = ::recv(fd, buffer + offset, size - offset, 0);
-    if (received == 0) {
-      return false;
-    }
-    if (received < 0) {
-      if (errno == EINTR) {
-        continue;
-      }
-      return false;
-    }
-    offset += static_cast<std::size_t>(received);
-  }
-  return true;
-}
-
-
-
-}  // namespace
 
 std::vector<std::uint8_t> encode_body(const Frame& frame) {
   if (frame.topic.size() > 0xFFFFu) {
@@ -98,64 +75,91 @@ std::vector<std::uint8_t> encode_frame(const Frame& frame) {
   return encoded;
 }
 
-bool read_frame(int fd, Frame& frame) {
-  std::uint8_t length_buffer[4] = {};
-  if (!read_exact(fd, length_buffer, sizeof(length_buffer))) {
+// ---- 읽기: 버퍼 하나로 작은 프레임 여러 개를 recv 한 번에, 큰 페이로드는 버퍼 없이 바로 ----
+
+FrameReader::FrameReader(int fd, std::size_t buffer_size) : fd_(fd), buffer_(buffer_size) {}
+
+bool FrameReader::fill() {
+  if (begin_ == end_) {
+    begin_ = end_ = 0;
+  } else if (begin_ > 0) {
+    std::memmove(buffer_.data(), buffer_.data() + begin_, end_ - begin_);
+    end_ -= begin_;
+    begin_ = 0;
+  }
+  for (;;) {
+    const ssize_t received = ::recv(fd_, buffer_.data() + end_, buffer_.size() - end_, 0);
+    if (received > 0) {
+      end_ += static_cast<std::size_t>(received);
+      return true;
+    }
+    if (received < 0 && errno == EINTR) {
+      continue;
+    }
     return false;
   }
-  const std::uint32_t length = static_cast<std::uint32_t>(length_buffer[0]) |
-                               (static_cast<std::uint32_t>(length_buffer[1]) << 8) |
-                               (static_cast<std::uint32_t>(length_buffer[2]) << 16) |
-                               (static_cast<std::uint32_t>(length_buffer[3]) << 24);
-  if (length == 0 || length > kMaxFrame) {
-    return false;
+}
+
+bool FrameReader::take(std::uint8_t* out, std::size_t size) {
+  while (size > 0) {
+    if (begin_ == end_) {
+      if (size >= buffer_.size() / 2) {
+        // 큰 덩어리는 버퍼를 거치지 않고 최종 위치로 바로 읽는다 (복사 1번 절약).
+        const ssize_t received = ::recv(fd_, out, size, 0);
+        if (received > 0) {
+          out += received;
+          size -= static_cast<std::size_t>(received);
+          continue;
+        }
+        if (received < 0 && errno == EINTR) {
+          continue;
+        }
+        return false;
+      }
+      if (!fill()) {
+        return false;
+      }
+    }
+    const std::size_t chunk = std::min(size, end_ - begin_);
+    std::memcpy(out, buffer_.data() + begin_, chunk);
+    begin_ += chunk;
+    out += chunk;
+    size -= chunk;
   }
-  std::vector<std::uint8_t> body(length);
-  if (!read_exact(fd, body.data(), body.size())) {
-    return false;
-  }
-  auto decoded = decode_body(body);
-  if (!decoded) {
-    return false;
-  }
-  frame = std::move(*decoded);
   return true;
 }
 
-bool write_frame(int fd, const Frame& frame) {
-  if (frame.topic.size() > 0xFFFFu || frame.payload.size() > kMaxFrame) {
+bool FrameReader::read(Frame& frame) {
+  std::uint8_t header[7];  // [u32 length][u8 type][u16 topic_len]
+  if (!take(header, sizeof(header))) {
     return false;
   }
-  const std::size_t body_size = 3 + frame.topic.size() + 1 + frame.payload.size();
-  if (body_size > kMaxFrame) {
+  const std::uint32_t length = static_cast<std::uint32_t>(header[0]) | (static_cast<std::uint32_t>(header[1]) << 8) |
+                               (static_cast<std::uint32_t>(header[2]) << 16) |
+                               (static_cast<std::uint32_t>(header[3]) << 24);
+  const std::size_t topic_size = static_cast<std::size_t>(header[5]) | (static_cast<std::size_t>(header[6]) << 8);
+  if (length > kMaxFrame || length < 4 + topic_size) {
     return false;
   }
-  std::array<std::uint8_t, 512> stack_header{};
-  std::vector<std::uint8_t> heap_header;
-  const std::size_t header_size = 4 + 3 + frame.topic.size() + 1;
-  std::uint8_t* header = stack_header.data();
-  if (header_size > stack_header.size()) {
-    heap_header.resize(header_size);
-    header = heap_header.data();
+  frame.type = header[4];
+  frame.topic.resize(topic_size);
+  std::uint8_t kind = 0;
+  if (!take(reinterpret_cast<std::uint8_t*>(frame.topic.data()), topic_size) || !take(&kind, 1)) {
+    return false;
   }
-  const std::uint32_t length = static_cast<std::uint32_t>(body_size);
-  header[0] = static_cast<std::uint8_t>(length & 0xFF);
-  header[1] = static_cast<std::uint8_t>((length >> 8) & 0xFF);
-  header[2] = static_cast<std::uint8_t>((length >> 16) & 0xFF);
-  header[3] = static_cast<std::uint8_t>((length >> 24) & 0xFF);
-  header[4] = frame.type;
-  const std::uint16_t topic_size = static_cast<std::uint16_t>(frame.topic.size());
-  header[5] = static_cast<std::uint8_t>(topic_size & 0xFF);
-  header[6] = static_cast<std::uint8_t>((topic_size >> 8) & 0xFF);
-  std::memcpy(header + 7, frame.topic.data(), frame.topic.size());
-  header[7 + frame.topic.size()] = static_cast<std::uint8_t>(frame.kind);
-  iovec vectors[2] = {
-      {header, header_size},
-      {const_cast<std::uint8_t*>(frame.payload.data()), frame.payload.size()},
-  };
+  frame.kind = static_cast<Kind>(kind);
+  frame.payload.resize(length - 4 - topic_size);
+  return take(frame.payload.data(), frame.payload.size());
+}
+
+// ---- 쓰기: 쌓인 프레임을 sendmsg 한 번에 ----
+
+namespace {
+
+bool send_all(int fd, iovec* vectors, std::size_t count) {
   msghdr message{};
   message.msg_iov = vectors;
-  message.msg_iovlen = frame.payload.empty() ? 1 : 2;
+  message.msg_iovlen = static_cast<decltype(message.msg_iovlen)>(count);
   while (message.msg_iovlen > 0) {
     const ssize_t sent = ::sendmsg(fd, &message, MSG_NOSIGNAL);
     if (sent < 0) {
@@ -182,6 +186,128 @@ bool write_frame(int fd, const Frame& frame) {
     }
   }
   return true;
+}
+
+}  // namespace
+
+namespace {
+
+// [u32 length][u8 type][u16 topic_len][topic][u8 kind] 를 header에 쓰고 크기를 돌려준다.
+std::size_t write_header(std::uint8_t* header, const Frame& frame) {
+  const auto length = static_cast<std::uint32_t>(4 + frame.topic.size() + frame.payload.size());
+  const auto topic_size = static_cast<std::uint16_t>(frame.topic.size());
+  header[0] = static_cast<std::uint8_t>(length & 0xFF);
+  header[1] = static_cast<std::uint8_t>((length >> 8) & 0xFF);
+  header[2] = static_cast<std::uint8_t>((length >> 16) & 0xFF);
+  header[3] = static_cast<std::uint8_t>((length >> 24) & 0xFF);
+  header[4] = frame.type;
+  header[5] = static_cast<std::uint8_t>(topic_size & 0xFF);
+  header[6] = static_cast<std::uint8_t>((topic_size >> 8) & 0xFF);
+  std::memcpy(header + 7, frame.topic.data(), frame.topic.size());
+  header[7 + frame.topic.size()] = static_cast<std::uint8_t>(frame.kind);
+  return 8 + frame.topic.size();
+}
+
+bool valid(const Frame& frame) {
+  return frame.topic.size() <= 0xFFFFu && 4 + frame.topic.size() + frame.payload.size() <= kMaxFrame;
+}
+
+// 헤더는 한 버퍼에 이어 붙이고, 페이로드는 복사하지 않고 iovec으로 가리킨다.
+bool build_vectors(const std::vector<std::shared_ptr<const Frame>>& frames, std::vector<std::uint8_t>& headers,
+                   std::vector<iovec>& vectors) {
+  std::size_t header_bytes = 0;
+  for (const auto& frame : frames) {
+    if (!valid(*frame)) {
+      return false;
+    }
+    header_bytes += 8 + frame->topic.size();
+  }
+  headers.resize(header_bytes);
+  vectors.clear();
+  vectors.reserve(frames.size() * 2);
+  std::uint8_t* cursor = headers.data();
+  for (const auto& frame : frames) {
+    const std::size_t size = write_header(cursor, *frame);
+    vectors.push_back({cursor, size});
+    cursor += size;
+    if (!frame->payload.empty()) {
+      vectors.push_back({const_cast<std::uint8_t*>(frame->payload.data()), frame->payload.size()});
+    }
+  }
+  return true;
+}
+
+}  // namespace
+
+bool write_frames(int fd, const std::vector<std::shared_ptr<const Frame>>& frames) {
+  std::vector<std::uint8_t> headers;
+  std::vector<iovec> vectors;
+  if (!build_vectors(frames, headers, vectors)) {
+    return false;
+  }
+  // IOV_MAX(보통 1024)를 넘지 않게 나눠 보낸다.
+  constexpr std::size_t kMaxVectors = 512;
+  for (std::size_t offset = 0; offset < vectors.size(); offset += kMaxVectors) {
+    if (!send_all(fd, vectors.data() + offset, std::min(kMaxVectors, vectors.size() - offset))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+TryWrite try_write_frame(int fd, const std::shared_ptr<const Frame>& frame, std::vector<std::uint8_t>& rest) {
+  if (!valid(*frame)) {
+    return TryWrite::Error;
+  }
+  // 흔한 경우(짧은 토픽 이름)는 힙 할당 없이 스택에 헤더를 쓴다.
+  std::array<std::uint8_t, 8 + 256> stack{};
+  std::vector<std::uint8_t> heap;
+  std::uint8_t* header = stack.data();
+  if (frame->topic.size() > 256) {
+    heap.resize(8 + frame->topic.size());
+    header = heap.data();
+  }
+  std::array<iovec, 2> vectors{};
+  vectors[0] = {header, write_header(header, *frame)};
+  std::size_t count = 1;
+  if (!frame->payload.empty()) {
+    vectors[1] = {const_cast<std::uint8_t*>(frame->payload.data()), frame->payload.size()};
+    count = 2;
+  }
+  const std::size_t total = vectors[0].iov_len + (count == 2 ? vectors[1].iov_len : 0);
+  msghdr message{};
+  message.msg_iov = vectors.data();
+  message.msg_iovlen = static_cast<decltype(message.msg_iovlen)>(count);
+  ssize_t sent = -1;
+  do {
+    sent = ::sendmsg(fd, &message, MSG_NOSIGNAL | MSG_DONTWAIT);
+  } while (sent < 0 && errno == EINTR);
+  if (sent < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+    return TryWrite::Error;
+  }
+  std::size_t done = sent > 0 ? static_cast<std::size_t>(sent) : 0;
+  if (done == total) {
+    return TryWrite::Sent;
+  }
+  // 소켓 버퍼가 찼다: 못 보낸 나머지를 복사해 쓰기 스레드에 넘긴다 (드문 경우).
+  rest.clear();
+  rest.reserve(total - done);
+  for (std::size_t i = 0; i < count; ++i) {
+    const auto& vector = vectors[i];
+    const auto* bytes = static_cast<const std::uint8_t*>(vector.iov_base);
+    if (done >= vector.iov_len) {
+      done -= vector.iov_len;
+      continue;
+    }
+    rest.insert(rest.end(), bytes + done, bytes + vector.iov_len);
+    done = 0;
+  }
+  return TryWrite::Partial;
+}
+
+bool write_bytes(int fd, const std::vector<std::uint8_t>& bytes) {
+  iovec vector{const_cast<std::uint8_t*>(bytes.data()), bytes.size()};
+  return bytes.empty() || send_all(fd, &vector, 1);
 }
 
 std::optional<std::string> frame_topic(const std::vector<std::uint8_t>& body) {

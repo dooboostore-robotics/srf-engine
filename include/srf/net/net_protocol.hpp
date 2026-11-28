@@ -51,10 +51,33 @@ struct Frame {
 [[nodiscard]] std::vector<std::uint8_t> encode_body(const Frame& frame);
 [[nodiscard]] std::optional<Frame> decode_body(const std::vector<std::uint8_t>& body);
 
-// length prefix 포함. TCP 소켓에 그대로 쓰거나 읽는다.
+// length prefix 포함. TCP 소켓에 그대로 쓰는 단위다.
 [[nodiscard]] std::vector<std::uint8_t> encode_frame(const Frame& frame);
-[[nodiscard]] bool read_frame(int fd, Frame& frame);
-[[nodiscard]] bool write_frame(int fd, const Frame& frame);
+
+// 쌓인 프레임을 sendmsg 한 번에 보낸다 (헤더만 모으고 페이로드는 복사하지 않는다).
+[[nodiscard]] bool write_frames(int fd, const std::vector<std::shared_ptr<const Frame>>& frames);
+
+// 프레임 하나를 논블로킹으로 보내 본다. 소켓 버퍼가 차서 다 못 보냈으면 나머지 바이트를 rest에 담는다.
+enum class TryWrite { Sent, Partial, Error };
+[[nodiscard]] TryWrite try_write_frame(int fd, const std::shared_ptr<const Frame>& frame, std::vector<std::uint8_t>& rest);
+[[nodiscard]] bool write_bytes(int fd, const std::vector<std::uint8_t>& bytes);
+
+// 소켓에서 프레임을 읽는다. 작은 프레임 여러 개는 recv 한 번으로 받고,
+// 큰 페이로드는 버퍼를 거치지 않고 Frame::payload로 바로 읽는다.
+class FrameReader {
+ public:
+  explicit FrameReader(int fd, std::size_t buffer_size = 64 * 1024);
+  [[nodiscard]] bool read(Frame& frame);
+
+ private:
+  bool fill();
+  bool take(std::uint8_t* out, std::size_t size);
+
+  int fd_;
+  std::vector<std::uint8_t> buffer_;
+  std::size_t begin_ = 0;
+  std::size_t end_ = 0;
+};
 
 // 캐시 키 등에 쓰는 topic 이름만 빠르게 꺼낸다.
 [[nodiscard]] std::optional<std::string> frame_topic(const std::vector<std::uint8_t>& body);

@@ -92,8 +92,7 @@ srf::msgs::TransformStamped transform(const std::string& parent, const std::stri
 }  // namespace
 
 // TSan/동시성 스트레스 전용. 일반 테스트에서는 SRF_STRESS가 없으면 건너뛴다.
-//   SRF_STRESS=1 TSAN_OPTIONS=halt_on_error=0 \
-//     ./srf_core_tests
+//   SRF_STRESS=1 TSAN_OPTIONS=halt_on_error=0 ./srf_core_tests
 SRF_TEST(concurrency_nav2_stack_executor_10) {
   if (std::getenv("SRF_STRESS") == nullptr) {
     return;
