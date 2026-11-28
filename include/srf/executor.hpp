@@ -46,6 +46,7 @@ class Executor {
   std::queue<std::function<void()>> tasks_;
   std::vector<std::thread> workers_;
   std::size_t running_ = 0;
+  std::size_t sleeping_ = 0;  // 조건 변수에서 기다리는 워커 수 (있을 때만 깨운다)
   bool stopping_ = false;
 };
 

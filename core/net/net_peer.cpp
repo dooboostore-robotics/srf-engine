@@ -6,6 +6,7 @@
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -17,6 +18,7 @@
 #include <cstdlib>
 #include <deque>
 #include <map>
+#include <random>
 #include <mutex>
 #include <set>
 #include <sstream>
@@ -29,6 +31,8 @@
 
 #include "srf/context.hpp"
 #include "srf/net/topic_codec.hpp"
+#include "sha256.hpp"
+#include "srf/log/log.hpp"
 #include "srf/qos.hpp"
 #include "srf/net/rpc.hpp"
 #include "srf/net/rpc_codec.hpp"
@@ -43,15 +47,22 @@ namespace {
 
 // 피어 토픽 프레임. payload = [u16 depth (0 = KEEP_ALL)][u8 durability][메시지].
 // 발행자의 QoS를 그대로 실어 보내, 받는 쪽이 토픽 이름으로 QoS를 추측하지 않게 한다.
-constexpr std::uint8_t kPeerTopic = 3;
+constexpr std::uint8_t kPeerTopic = kFramePeerTopic;
 constexpr std::size_t kQosHeaderSize = 3;
-constexpr std::uint8_t kPeerControl = 4;
+constexpr std::uint8_t kPeerControl = kFramePeerControl;
+// 피어 프로토콜 버전. 프레임 형식이 바뀌면 올린다. 다르면 연결 직후 분명한 오류와 함께 끊는다.
+// (1: 버전 없던 시절, 2: QoS 헤더 + hello/토큰 핸드셰이크)
+constexpr int kPeerProtocolVersion = 2;
 // 피어 하나의 보내기 큐 상한. 넘치면 KEEP_LAST 토픽 프레임부터 버리고,
 // 버릴 수 없는 프레임(KEEP_ALL 토픽, RPC, 제어)은 자리가 날 때까지 발행자를 잠깐 기다리게 한다.
 constexpr std::size_t kMaxQueue = 4096;
 constexpr std::size_t kMaxQueueBytes = 64u * 1024u * 1024u;
 constexpr auto kBackpressureTimeout = std::chrono::seconds(2);
 constexpr std::size_t kWriteBatch = 256;
+// 큰 프레임(PeerNetworkOptions::fragment_threshold 초과)은 64 KiB 조각으로 나눠, 루프마다 "작은 프레임 전부 → 조각 하나" 순서로 보낸다.
+// 그래서 1 MiB 이미지를 보내는 중에도 명령(cmd_vel 등)은 조각 하나만큼만 기다린다.
+constexpr std::uint8_t kPeerFragment = kFramePeerFragment;
+constexpr std::size_t kFragmentSize = 64u * 1024u;
 // 큐가 비어 있으면 이 크기 이하 프레임은 발행 스레드가 논블로킹으로 직접 보낸다 (쓰기 스레드를 깨우는 지연 제거).
 constexpr std::size_t kDirectWriteMax = 64u * 1024u;
 // 직전 직접 쓰기 후 이 시간 안에 다음 프레임이 오면 몰아 보내는 중이다: 큐에 넣어 쓰기 스레드가 묶어 보내게 한다.
@@ -191,8 +202,16 @@ std::size_t queue_keep(const Frame& frame) {
 struct Peer : public std::enable_shared_from_this<Peer> {
   Peer(PeerNetwork::Impl& owner_value, int fd_value, std::string endpoint_value)
       : owner(owner_value), fd(fd_value), endpoint(std::move(endpoint_value)) {}
+  // fd는 읽기·쓰기 스레드가 모두 끝난 뒤(마지막 참조가 사라질 때) 닫는다.
+  // close()는 shutdown만 해서, 아직 쓰는 중인 스레드가 재사용된 fd 번호에 쓰는 일이 없게 한다.
+  ~Peer() {
+    if (fd >= 0) {
+      ::close(fd);
+    }
+  }
 
   void start();
+  void join_threads();  // 읽기·쓰기 스레드를 기다린다 (start와 겹쳐도 안전)
   void send(const Frame& frame);
   void send(std::shared_ptr<const Frame> frame);
   void close();
@@ -200,16 +219,28 @@ struct Peer : public std::enable_shared_from_this<Peer> {
   void write_loop();
 
   PeerNetwork::Impl& owner;
-  int fd = -1;
+  const int fd;
   std::string endpoint;
   std::atomic<bool> alive{true};
   std::atomic<bool> retired{false};
+  std::mutex threads_mutex;  // reader/writer 핸들 (start의 대입과 reaper의 join이 겹치지 않게)
   std::thread reader;
   std::thread writer;
   std::mutex queue_mutex;
   std::condition_variable queue_cv;   // 쓰기 스레드: 보낼 것이 생겼다
   std::condition_variable space_cv;   // 발행자: 큐에 자리가 났다
-  std::deque<std::shared_ptr<const Frame>> queue;
+  std::deque<std::shared_ptr<const Frame>> queue;  // 작은 프레임 (먼저 나간다)
+  std::deque<std::shared_ptr<const Frame>> bulk;   // 큰 프레임 (조각으로 나간다)
+  std::unordered_map<std::string, std::size_t> bulk_per_topic;  // bulk(+보내는 중)에 있는 토픽별 수: 같은 토픽은 순서를 지키려고 뒤에 선다
+  std::shared_ptr<const Frame> sending;  // 지금 조각으로 보내는 큰 프레임
+  std::size_t sending_offset = 0;
+  std::uint32_t sending_id = 0;
+  std::uint32_t next_fragment_id = 1;
+  struct Assembly {
+    Frame frame;
+    std::size_t total = 0;
+  };
+  std::unordered_map<std::uint32_t, Assembly> assembling;  // 받는 조각 (읽기 스레드만)
   std::size_t queued_bytes = 0;
   std::unordered_map<std::string, std::size_t> queued_per_topic;  // KEEP_LAST 토픽별 대기 프레임 수
   std::uint64_t dropped = 0;
@@ -219,14 +250,27 @@ struct Peer : public std::enable_shared_from_this<Peer> {
   std::vector<std::uint8_t> pending;    // 직접 쓰기에서 소켓 버퍼가 차 못 보낸 나머지 (가장 먼저 보낸다)
 
   // queue_mutex를 잡은 채로 부른다.
-  void erase_locked(std::deque<std::shared_ptr<const Frame>>::iterator it);
+  void erase_locked(std::deque<std::shared_ptr<const Frame>>& from, std::deque<std::shared_ptr<const Frame>>::iterator it);
   void push_locked(std::shared_ptr<const Frame> frame);
-  [[nodiscard]] bool full_locked() const { return queue.size() >= kMaxQueue || queued_bytes >= kMaxQueueBytes; }
+  void finished_locked(const Frame& frame);  // 큐에서 빠진 프레임의 집계를 내린다
+  [[nodiscard]] bool full_locked() const {
+    return queue.size() + bulk.size() >= kMaxQueue || queued_bytes >= kMaxQueueBytes;
+  }
+  [[nodiscard]] bool has_work_locked() const {
+    return !queue.empty() || !bulk.empty() || !pending.empty() || sending != nullptr;
+  }
   std::mutex subscription_mutex;
   std::set<std::string> subscriptions;
   std::mutex services_mutex;
   std::set<std::string> services;
   bool discovered = false;
+
+  // 핸드셰이크 (읽기 스레드만 쓴다). ready가 되기 전에는 토픽·구독·서비스를 주고받지 않는다.
+  std::atomic<bool> ready{false};
+  std::string nonce;        // 이쪽이 보낸 챌린지
+  bool hello_ok = false;    // 상대 hello를 받았고 버전이 맞다
+  bool auth_ok = false;     // 상대가 토큰을 안다 (토큰을 쓸 때)
+  [[nodiscard]] bool usable() const { return alive.load() && ready.load(); }
 };
 
 struct PeerNetwork::Impl {
@@ -242,6 +286,9 @@ struct PeerNetwork::Impl {
   std::thread accept_thread;
   std::vector<std::thread> connect_threads;
   std::thread reaper_thread;
+  std::thread announce_thread;
+  std::mutex announce_mutex;
+  std::condition_variable announce_cv;
   mutable std::mutex peers_mutex;
   std::vector<std::shared_ptr<Peer>> peers;
   std::mutex retired_mutex;
@@ -355,6 +402,11 @@ struct PeerNetwork::Impl {
         bound_port = options.port;
       }
       accept_thread = std::thread([this] { accept_loop(); });
+      if (options.announce) {
+        announce_thread = std::thread([this] { announce_loop(); });
+        system_log(LogLevel::Info, "srf.net", "UDP %u로 위치를 알린다 (srf discover로 보인다, 끄려면 announce=false)",
+                   static_cast<unsigned>(options.discovery_port));
+      }
     }
 
     for (const auto& peer : options.servers) {
@@ -392,13 +444,17 @@ struct PeerNetwork::Impl {
     if (rpc_worker.joinable()) {
       rpc_worker.join();
     }
-    if (listen_fd >= 0) {
-      ::shutdown(listen_fd, SHUT_RDWR);
-      ::close(listen_fd);
-      listen_fd = -1;
-    }
+    // accept 스레드는 poll 주기(200 ms) 안에 stopping을 보고 끝난다. 끝난 뒤에 소켓을 닫는다 (fd를 읽는 중에 바꾸지 않는다).
     if (accept_thread.joinable()) {
       accept_thread.join();
+    }
+    announce_cv.notify_all();
+    if (announce_thread.joinable()) {
+      announce_thread.join();
+    }
+    if (listen_fd >= 0) {
+      ::close(listen_fd);
+      listen_fd = -1;
     }
     {
       std::lock_guard<std::mutex> lock(peers_mutex);
@@ -433,12 +489,7 @@ struct PeerNetwork::Impl {
     {
       std::lock_guard<std::mutex> lock(retired_mutex);
       for (const auto& peer : retired) {
-        if (peer->reader.joinable()) {
-          peer->reader.join();
-        }
-        if (peer->writer.joinable()) {
-          peer->writer.join();
-        }
+        peer->join_threads();
       }
       retired.clear();
     }
@@ -450,7 +501,7 @@ struct PeerNetwork::Impl {
     std::vector<std::string> result;
     std::lock_guard<std::mutex> lock(peers_mutex);
     for (const auto& peer : peers) {
-      if (peer && peer->alive.load()) {
+      if (peer && peer->usable()) {
         result.push_back(peer->endpoint);
       }
     }
@@ -469,7 +520,7 @@ struct PeerNetwork::Impl {
       snapshot = peers;
     }
     for (const auto& peer : snapshot) {
-      if (peer && peer->alive.load()) {
+      if (peer && peer->usable()) {
         send_control(*peer, "__discover_request", "");
       }
     }
@@ -479,7 +530,7 @@ struct PeerNetwork::Impl {
     std::set<std::string> names;
     std::lock_guard<std::mutex> lock(peers_mutex);
     for (const auto& peer : peers) {
-      if (!peer || !peer->alive.load()) {
+      if (!peer || !peer->usable()) {
         continue;
       }
       std::lock_guard<std::mutex> service_lock(peer->services_mutex);
@@ -490,6 +541,12 @@ struct PeerNetwork::Impl {
 
   void accept_loop() {
     while (!stopping.load()) {
+      // poll로 기다려 종료 플래그를 스스로 본다 (macOS는 리슨 소켓 shutdown으로 accept가 깨지 않는다).
+      pollfd waiting{listen_fd, POLLIN, 0};
+      const int ready = ::poll(&waiting, 1, 200);
+      if (ready <= 0 || (waiting.revents & POLLIN) == 0) {
+        continue;
+      }
       sockaddr_in address{};
       socklen_t length = sizeof(address);
       const int fd = ::accept(listen_fd, reinterpret_cast<sockaddr*>(&address), &length);
@@ -504,12 +561,14 @@ struct PeerNetwork::Impl {
         return;
       }
       configure_socket(fd);
+      if (options.socket_send_buffer > 0) {
+        const int send_buffer = static_cast<int>(options.socket_send_buffer);
+        (void)::setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &send_buffer, sizeof(send_buffer));
+      }
       auto peer = std::make_shared<Peer>(*this, fd, endpoint_text(::inet_ntoa(address.sin_addr), ntohs(address.sin_port)));
       add_peer(peer);
       peer->start();
-      send_discover(*peer);
-      send_subscribe(*peer);
-      send_services(*peer);
+      send_hello(*peer);
     }
   }
 
@@ -527,12 +586,14 @@ struct PeerNetwork::Impl {
         continue;
       }
       configure_socket(fd);
+      if (options.socket_send_buffer > 0) {
+        const int send_buffer = static_cast<int>(options.socket_send_buffer);
+        (void)::setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &send_buffer, sizeof(send_buffer));
+      }
       auto peer = std::make_shared<Peer>(*this, fd, endpoint_text(host, port));
       add_peer(peer);
       peer->start();
-      send_discover(*peer);
-      send_subscribe(*peer);
-      send_services(*peer);
+      send_hello(*peer);
       while (!stopping.load() && peer->alive.load()) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
       }
@@ -574,12 +635,7 @@ struct PeerNetwork::Impl {
         peer = retired.front();
         retired.pop_front();
       }
-      if (peer->reader.joinable()) {
-        peer->reader.join();
-      }
-      if (peer->writer.joinable()) {
-        peer->writer.join();
-      }
+      peer->join_threads();
       std::lock_guard<std::mutex> lock(peers_mutex);
       peers.erase(std::remove(peers.begin(), peers.end(), peer), peers.end());
     }
@@ -592,6 +648,152 @@ struct PeerNetwork::Impl {
     frame.kind = Kind::String;
     frame.payload.assign(text.begin(), text.end());
     peer.send(frame);
+  }
+
+  // 1초마다 브로드캐스트(+같은 기계용 loopback)로 비콘을 보낸다.
+  void announce_loop() {
+    const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) {
+      return;
+    }
+    int enabled = 1;
+    (void)::setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &enabled, sizeof(enabled));
+    const std::string beacon = "srf-beacon\nversion=" + std::to_string(kPeerProtocolVersion) + "\nname=" + options.name +
+                               "\nport=" + std::to_string(bound_port) + "\nauth=" + (options.token.empty() ? "0" : "1");
+    sockaddr_in broadcast{};
+    broadcast.sin_family = AF_INET;
+    broadcast.sin_port = htons(options.discovery_port);
+    broadcast.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+    sockaddr_in loopback = broadcast;
+    loopback.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    std::unique_lock<std::mutex> lock(announce_mutex);
+    while (!stopping.load()) {
+      (void)::sendto(fd, beacon.data(), beacon.size(), 0, reinterpret_cast<sockaddr*>(&broadcast), sizeof(broadcast));
+      (void)::sendto(fd, beacon.data(), beacon.size(), 0, reinterpret_cast<sockaddr*>(&loopback), sizeof(loopback));
+      announce_cv.wait_for(lock, std::chrono::seconds(1), [this] { return stopping.load(); });
+    }
+    ::close(fd);
+  }
+
+  // ---- 핸드셰이크: hello(버전, nonce, 인증 여부) → (토큰을 쓰면) auth → ready ----
+  void send_hello(Peer& peer) {
+    std::random_device random;
+    std::uniform_int_distribution<int> digit(0, 15);
+    static constexpr char kHex[] = "0123456789abcdef";
+    peer.nonce.clear();
+    for (int i = 0; i < 32; ++i) {
+      peer.nonce.push_back(kHex[digit(random)]);
+    }
+    send_control(peer, "__hello",
+                 "srf\nversion=" + std::to_string(kPeerProtocolVersion) + "\nnonce=" + peer.nonce +
+                     "\nauth=" + (options.token.empty() ? "0" : "1") + "\nname=" + options.name);
+  }
+
+  void reject(Peer& peer, const std::string& reason) {
+    system_log(LogLevel::Error, "srf.net", "%s 연결 거절: %s", peer.endpoint.c_str(), reason.c_str());
+    peer.close();
+  }
+
+  void become_ready(Peer& peer) {
+    if (!peer.hello_ok || (!options.token.empty() && !peer.auth_ok) || peer.ready.load()) {
+      return;
+    }
+    peer.ready = true;
+    system_log(LogLevel::Info, "srf.net", "%s 연결됨%s", peer.endpoint.c_str(),
+               options.token.empty() ? "" : " (토큰 인증)");
+    send_discover(peer);
+    send_subscribe(peer);
+    send_services(peer);
+  }
+
+  void handshake(Peer& peer, const Frame& frame) {
+    if (frame.type != kPeerControl || (frame.topic != "__hello" && frame.topic != "__auth")) {
+      reject(peer, peer.hello_ok ? "인증 전에 데이터를 보냈다"
+                                 : "프로토콜 버전을 알리지 않았다 (예전 srf 빌드인가? 양쪽을 같은 버전으로 빌드하라)");
+      return;
+    }
+    const std::string text(frame.payload.begin(), frame.payload.end());
+    if (frame.topic == "__hello") {
+      std::map<std::string, std::string> fields;
+      for (const auto& line : split_lines(text)) {
+        if (const auto eq = line.find('='); eq != std::string::npos) {
+          fields[line.substr(0, eq)] = line.substr(eq + 1);
+        }
+      }
+      const int version = fields.count("version") != 0 ? std::atoi(fields["version"].c_str()) : 0;
+      if (version != kPeerProtocolVersion) {
+        reject(peer, "프로토콜 버전이 다르다 (상대 v" + std::to_string(version) + ", 이쪽 v" +
+                         std::to_string(kPeerProtocolVersion) + ") — 양쪽을 같은 srf 버전으로 빌드하라");
+        return;
+      }
+      const bool remote_auth = fields["auth"] == "1";
+      if (options.token.empty() && remote_auth) {
+        reject(peer, "상대가 토큰을 요구한다 (이쪽도 같은 토큰을 설정하라)");
+        return;
+      }
+      if (!options.token.empty() && !remote_auth) {
+        reject(peer, "상대에 토큰이 설정되어 있지 않다");
+        return;
+      }
+      peer.hello_ok = true;
+      if (!options.token.empty()) {
+        // 토큰 자체는 보내지 않는다: SHA-256(토큰 + 상대 nonce)로 안다는 것만 보인다.
+        send_control(peer, "__auth", detail::sha256_hex(options.token + fields["nonce"]));
+      }
+      become_ready(peer);
+      return;
+    }
+    if (!peer.hello_ok || options.token.empty()) {
+      reject(peer, "예상하지 못한 인증 응답");
+      return;
+    }
+    if (text != detail::sha256_hex(options.token + peer.nonce)) {
+      reject(peer, "토큰이 맞지 않는다");
+      return;
+    }
+    peer.auth_ok = true;
+    become_ready(peer);
+  }
+
+  // 조각을 모아 원래 프레임으로 되돌린다 (읽기 스레드만 부른다). 조각은 순서대로 온다 (TCP).
+  void reassemble(Peer& peer, const Frame& fragment) {
+    if (fragment.payload.size() < 13) {
+      return;
+    }
+    const auto read = [&](std::size_t at) {
+      std::uint32_t value = 0;
+      for (int i = 0; i < 4; ++i) {
+        value |= static_cast<std::uint32_t>(fragment.payload[at + static_cast<std::size_t>(i)]) << (8 * i);
+      }
+      return value;
+    };
+    const std::uint32_t id = read(0);
+    const std::size_t offset = read(4);
+    const std::size_t total = read(8);
+    if (total > kMaxFrame) {
+      return;
+    }
+    if (offset == 0) {
+      Peer::Assembly assembly;
+      assembly.frame.type = fragment.payload[12];
+      assembly.frame.topic = fragment.topic;
+      assembly.frame.kind = fragment.kind;
+      assembly.frame.payload.reserve(total);
+      assembly.total = total;
+      peer.assembling[id] = std::move(assembly);
+    }
+    const auto found = peer.assembling.find(id);
+    if (found == peer.assembling.end() || found->second.frame.payload.size() != offset) {
+      peer.assembling.erase(id);  // 순서가 어긋났다: 버린다
+      return;
+    }
+    auto& payload = found->second.frame.payload;
+    payload.insert(payload.end(), fragment.payload.begin() + 13, fragment.payload.end());
+    if (payload.size() >= found->second.total) {
+      const Frame complete = std::move(found->second.frame);
+      peer.assembling.erase(found);
+      on_frame(peer, complete);
+    }
   }
 
   void send_discover(Peer& peer) {
@@ -622,7 +824,7 @@ struct PeerNetwork::Impl {
       snapshot = peers;
     }
     for (const auto& peer : snapshot) {
-      if (peer && peer->alive.load()) {
+      if (peer && peer->usable()) {
         send_services(*peer);
       }
     }
@@ -669,7 +871,7 @@ struct PeerNetwork::Impl {
       snapshot = peers;
     }
     for (const auto& peer : snapshot) {
-      if (peer && peer->alive.load()) {
+      if (peer && peer->usable()) {
         send_subscribe(*peer);
       }
     }
@@ -677,7 +879,7 @@ struct PeerNetwork::Impl {
 
   void send_rpc_error(const std::shared_ptr<Peer>& peer, std::uint32_t request_id,
                       const std::string& request_type, const std::string& error) {
-    if (!peer || !peer->alive.load()) {
+    if (!peer || !peer->usable()) {
       return;
     }
     RpcEnvelope response;
@@ -729,7 +931,7 @@ struct PeerNetwork::Impl {
     std::vector<std::shared_ptr<Peer>> targets;
     std::vector<std::shared_ptr<Peer>> unknown;
     for (const auto& peer : all) {
-      if (!peer || !peer->alive.load()) {
+      if (!peer || !peer->usable()) {
         continue;
       }
       bool advertised = false;
@@ -892,7 +1094,7 @@ struct PeerNetwork::Impl {
       auto frame = std::make_shared<const Frame>(
           Frame{kFrameActionEvent, topic, Kind::Rpc, payload});
       for (const auto& peer : snapshot) {
-        if (peer && peer->alive.load()) {
+        if (peer && peer->usable()) {
           peer->send(frame);
         }
       }
@@ -910,7 +1112,7 @@ struct PeerNetwork::Impl {
     targets.reserve(snapshot.size());
     bool requested = false;  // 원격이 이 토픽을 명시적으로 구독했는지 (코덱 경고용)
     for (const auto& peer : snapshot) {
-      if (!peer || !peer->alive.load()) {
+      if (!peer || !peer->usable()) {
         continue;
       }
       if (t_origin_peer == static_cast<const void*>(peer.get()) && t_origin_topic == topic) {
@@ -966,6 +1168,14 @@ struct PeerNetwork::Impl {
   }
 
   void on_frame(Peer& peer, const Frame& frame) {
+    if (!peer.ready.load()) {
+      handshake(peer, frame);
+      return;
+    }
+    if (frame.type == kPeerFragment) {
+      reassemble(peer, frame);
+      return;
+    }
     if (frame.type == kFrameRpcResponse) {
       const auto envelope = decode_rpc_envelope(frame.payload);
       if (!envelope) {
@@ -1103,6 +1313,9 @@ void Peer::start() {
   // Impl을 지우는 경쟁을 막는다.
   owner.thread_started();
   owner.thread_started();
+  // 잠근 채로 두 핸들을 대입한다: 읽기 스레드가 바로 끝나(예: 인증 거절) reaper가 join하러 와도
+  // 대입이 끝날 때까지 기다린다.
+  std::lock_guard<std::mutex> lock(threads_mutex);
   reader = std::thread([self = shared_from_this()] {
     self->read_loop();
     self->owner.thread_finished();
@@ -1111,6 +1324,22 @@ void Peer::start() {
     self->write_loop();
     self->owner.thread_finished();
   });
+}
+
+void Peer::join_threads() {
+  std::thread read_thread;
+  std::thread write_thread;
+  {
+    std::lock_guard<std::mutex> lock(threads_mutex);
+    read_thread = std::move(reader);
+    write_thread = std::move(writer);
+  }
+  if (read_thread.joinable()) {
+    read_thread.join();
+  }
+  if (write_thread.joinable()) {
+    write_thread.join();
+  }
 }
 
 void Peer::send(const Frame& frame) {
@@ -1122,17 +1351,34 @@ void Peer::push_locked(std::shared_ptr<const Frame> frame) {
   if (queue_keep(*frame) > 0) {
     ++queued_per_topic[frame->topic];
   }
-  queue.push_back(std::move(frame));
+  auto in_bulk = bulk_per_topic.find(frame->topic);
+  const std::size_t threshold = owner.options.fragment_threshold;
+  if ((threshold > 0 && frame->payload.size() > threshold) || in_bulk != bulk_per_topic.end()) {
+    ++bulk_per_topic[frame->topic];
+    bulk.push_back(std::move(frame));
+  } else {
+    queue.push_back(std::move(frame));
+  }
 }
 
-void Peer::erase_locked(std::deque<std::shared_ptr<const Frame>>::iterator it) {
-  queued_bytes -= (*it)->payload.size();
-  if (queue_keep(**it) > 0) {
-    if (auto count = queued_per_topic.find((*it)->topic); count != queued_per_topic.end() && --count->second == 0) {
+void Peer::finished_locked(const Frame& frame) {
+  queued_bytes -= frame.payload.size();
+  if (queue_keep(frame) > 0) {
+    if (auto count = queued_per_topic.find(frame.topic); count != queued_per_topic.end() && --count->second == 0) {
       queued_per_topic.erase(count);
     }
   }
-  queue.erase(it);
+}
+
+void Peer::erase_locked(std::deque<std::shared_ptr<const Frame>>& from,
+                        std::deque<std::shared_ptr<const Frame>>::iterator it) {
+  finished_locked(**it);
+  if (&from == &bulk) {
+    if (auto count = bulk_per_topic.find((*it)->topic); count != bulk_per_topic.end() && --count->second == 0) {
+      bulk_per_topic.erase(count);
+    }
+  }
+  from.erase(it);
 }
 
 void Peer::send(std::shared_ptr<const Frame> frame) {
@@ -1149,20 +1395,27 @@ void Peer::send(std::shared_ptr<const Frame> frame) {
     if (keep > 0) {
       const auto count = queued_per_topic.find(frame->topic);
       if (count != queued_per_topic.end() && count->second >= keep) {
-        const auto oldest = std::find_if(queue.begin(), queue.end(), [&](const auto& queued) {
+        auto& lane = bulk_per_topic.count(frame->topic) != 0 ? bulk : queue;
+        const auto oldest = std::find_if(lane.begin(), lane.end(), [&](const auto& queued) {
           return queued->type == kPeerTopic && queued->topic == frame->topic;
         });
-        if (oldest != queue.end()) {
-          erase_locked(oldest);
+        if (oldest != lane.end()) {
+          erase_locked(lane, oldest);
           ++dropped;
         }
       }
     }
     if (full_locked()) {
       // 버릴 수 있는 프레임(KEEP_LAST 토픽)을 오래된 것부터 버린다.
-      const auto victim = std::find_if(queue.begin(), queue.end(), [](const auto& queued) { return queue_keep(*queued) > 0; });
-      if (victim != queue.end()) {
-        erase_locked(victim);
+      const auto droppable = [](const auto& queued) { return queue_keep(*queued) > 0; };
+      auto victim = std::find_if(bulk.begin(), bulk.end(), droppable);  // 큰 것부터 버린다
+      auto* lane = &bulk;
+      if (victim == bulk.end()) {
+        victim = std::find_if(queue.begin(), queue.end(), droppable);
+        lane = &queue;
+      }
+      if (victim != lane->end()) {
+        erase_locked(*lane, victim);
         ++dropped;
       } else if (keep > 0) {
         ++dropped;  // 큐가 버릴 수 없는 프레임으로만 찼다: 새 KEEP_LAST 프레임을 버린다
@@ -1181,7 +1434,7 @@ void Peer::send(std::shared_ptr<const Frame> frame) {
       }
     }
     const auto now = std::chrono::steady_clock::now();
-    if (queue.empty() && pending.empty() && !writing && frame->payload.size() <= kDirectWriteMax &&
+    if (!has_work_locked() && !writing && frame->payload.size() <= kDirectWriteMax &&
         now - last_direct_write >= kDirectWriteGap) {
       writing = true;
       last_direct_write = now;
@@ -1198,7 +1451,7 @@ void Peer::send(std::shared_ptr<const Frame> frame) {
       if (result == TryWrite::Partial) {
         pending = std::move(rest);
       }
-      if (pending.empty() && queue.empty()) {
+      if (!has_work_locked()) {
         return;
       }
     } else {
@@ -1212,9 +1465,7 @@ void Peer::close() {
   if (!alive.exchange(false)) {
     return;
   }
-  ::shutdown(fd, SHUT_RDWR);
-  ::close(fd);
-  fd = -1;
+  ::shutdown(fd, SHUT_RDWR);  // 읽기·쓰기를 깨운다. fd는 ~Peer에서 닫는다.
   queue_cv.notify_all();
   space_cv.notify_all();
 }
@@ -1238,23 +1489,51 @@ void Peer::write_loop() {
   batch.reserve(kWriteBatch);
   while (alive.load()) {
     batch.clear();
+    std::shared_ptr<const Frame> fragment_of;
+    std::size_t fragment_offset = 0;
+    std::size_t fragment_size = 0;
+    std::uint32_t fragment_id = 0;
     {
       std::unique_lock<std::mutex> lock(queue_mutex);
-      queue_cv.wait(lock, [this] { return !alive.load() || ((!queue.empty() || !pending.empty()) && !writing); });
+      queue_cv.wait(lock, [this] { return !alive.load() || (has_work_locked() && !writing); });
       if (!alive.load()) {
         return;
       }
       rest = std::move(pending);
       pending.clear();
-      // 쌓인 만큼 한 번에 꺼내 sendmsg 한 번으로 보낸다.
+      // 작은 프레임은 쌓인 만큼 한 번에.
       while (!queue.empty() && batch.size() < kWriteBatch) {
         batch.push_back(queue.front());
-        erase_locked(queue.begin());
+        queue.pop_front();
+        finished_locked(*batch.back());
+      }
+      // 큰 프레임은 이번 차례에 조각 하나만.
+      if (sending == nullptr && !bulk.empty()) {
+        sending = bulk.front();
+        bulk.pop_front();
+        sending_offset = 0;
+        sending_id = next_fragment_id++;
+      }
+      if (sending != nullptr) {
+        fragment_of = sending;
+        fragment_offset = sending_offset;
+        fragment_size = std::min(kFragmentSize, sending->payload.size() - sending_offset);
+        fragment_id = sending_id;
+        sending_offset += fragment_size;
+        if (sending_offset >= sending->payload.size()) {
+          finished_locked(*sending);
+          if (auto count = bulk_per_topic.find(sending->topic); count != bulk_per_topic.end() && --count->second == 0) {
+            bulk_per_topic.erase(count);
+          }
+          sending.reset();
+        }
       }
       writing = true;
     }
     space_cv.notify_all();
-    const bool ok = write_bytes(fd, rest) && (batch.empty() || write_frames(fd, batch));
+    const bool ok = write_bytes(fd, rest) && (batch.empty() || write_frames(fd, batch)) &&
+                    (fragment_of == nullptr ||
+                     write_fragment(fd, kPeerFragment, *fragment_of, fragment_id, fragment_offset, fragment_size));
     {
       std::lock_guard<std::mutex> lock(queue_mutex);
       writing = false;
@@ -1264,6 +1543,67 @@ void Peer::write_loop() {
       return;
     }
   }
+}
+
+std::vector<DiscoveredPeer> discover(double seconds, std::uint16_t port) {
+  std::vector<DiscoveredPeer> found;
+  const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+  if (fd < 0) {
+    return found;
+  }
+  int enabled = 1;
+  (void)::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &enabled, sizeof(enabled));
+#ifdef SO_REUSEPORT
+  (void)::setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &enabled, sizeof(enabled));
+#endif
+  sockaddr_in address{};
+  address.sin_family = AF_INET;
+  address.sin_port = htons(port);
+  address.sin_addr.s_addr = htonl(INADDR_ANY);
+  if (::bind(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) {
+    ::close(fd);
+    return found;
+  }
+  timeval timeout{0, 100000};
+  (void)::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
+  char buffer[512];
+  while (std::chrono::steady_clock::now() < deadline) {
+    sockaddr_in from{};
+    socklen_t length = sizeof(from);
+    const ssize_t size = ::recvfrom(fd, buffer, sizeof(buffer), 0, reinterpret_cast<sockaddr*>(&from), &length);
+    if (size <= 0) {
+      continue;
+    }
+    const std::string text(buffer, static_cast<std::size_t>(size));
+    if (text.rfind("srf-beacon\n", 0) != 0) {
+      continue;
+    }
+    DiscoveredPeer peer;
+    peer.host = ::inet_ntoa(from.sin_addr);
+    for (const auto& line : split_lines(text)) {
+      const auto eq = line.find('=');
+      if (eq == std::string::npos) {
+        continue;
+      }
+      const std::string key = line.substr(0, eq);
+      const std::string value = line.substr(eq + 1);
+      if (key == "name") peer.name = value;
+      if (key == "port") peer.port = static_cast<std::uint16_t>(std::atoi(value.c_str()));
+      if (key == "version") peer.version = std::atoi(value.c_str());
+      if (key == "auth") peer.auth = value == "1";
+    }
+    // 같은 앱을 브로드캐스트와 loopback으로 두 번 받는다: 이름+포트로 합치고, loopback보다 실제 주소를 남긴다.
+    auto same = std::find_if(found.begin(), found.end(),
+                             [&](const DiscoveredPeer& p) { return p.name == peer.name && p.port == peer.port; });
+    if (same == found.end()) {
+      found.push_back(peer);
+    } else if (same->host == "127.0.0.1" && peer.host != "127.0.0.1") {
+      same->host = peer.host;
+    }
+  }
+  ::close(fd);
+  return found;
 }
 
 PeerNetwork::PeerNetwork(Context& context, PeerNetworkOptions options)

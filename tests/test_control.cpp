@@ -250,9 +250,9 @@ SRF_TEST(control_manager_jsb_jtc_and_switch) {
       "joint_states",
       [&](const srf::msgs::JointState& message) { joint_states.store(static_cast<int>(message.name.size())); });
   CHECK(wait_until([&] { return joint_states.load() >= 6; }, 2.0));
-  srf::msgs::Odometry odom;
+  std::atomic<double> odom_x{0.0};  // 구독 콜백(실행기 스레드)이 쓰고 이 스레드가 읽는다
   monitor.subscribe<srf::msgs::Odometry>(
-      "odom", [&](const srf::msgs::Odometry& message) { odom = message; });
+      "odom", [&](const srf::msgs::Odometry& message) { odom_x = message.pose.pose.position.x; });
   srf::msgs::Twist drive;
   drive.linear.x = 0.2;
   monitor.publish("cmd_vel", drive, srf::QOS_COMMAND);
@@ -262,7 +262,7 @@ SRF_TEST(control_manager_jsb_jtc_and_switch) {
                std::abs(hardware->wheel_command("right") - 4.0) < 1e-6;
       },
       2.0));
-  CHECK(wait_until([&] { return odom.pose.pose.position.x > 0.01; }, 2.0));
+  CHECK(wait_until([&] { return odom_x.load() > 0.01; }, 2.0));
 
   const auto list = context.services().call<srf::control::ListControllersRequest,
                                              srf::control::ListControllersResponse>(

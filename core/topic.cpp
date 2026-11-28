@@ -62,6 +62,7 @@ void SubscriptionBase::cancel() {
   if (state) {
     std::lock_guard<std::mutex> lock(state->mutex);
     if (auto channel = channel_.lock()) {
+      std::lock_guard<std::mutex> channel_lock(channel->mutex);
       auto subscribers = std::make_shared<SubscriberList>(*channel->subscribers);
       subscribers->erase(std::remove_if(subscribers->begin(), subscribers->end(),
                                         [this](const std::shared_ptr<SubscriptionBase>& subscriber) {
@@ -91,12 +92,12 @@ void TopicRegistry::shutdown() {
   std::vector<std::shared_ptr<detail::SubscriptionBase>> subscribers;
   {
     std::lock_guard<std::mutex> lock(state_->mutex);
-    if (state_->stopping) {
+    if (state_->stopping.exchange(true)) {
       return;
     }
-    state_->stopping = true;
     for (auto& [name, channel] : state_->channels) {
       (void)name;
+      std::lock_guard<std::mutex> channel_lock(channel->mutex);
       for (const auto& subscriber : *channel->subscribers) {
         subscribers.push_back(subscriber);
       }
@@ -114,6 +115,7 @@ std::vector<TopicRegistry::TopicInfo> TopicRegistry::topic_info() const {
   std::vector<TopicInfo> result;
   result.reserve(state_->channels.size());
   for (const auto& [name, channel] : state_->channels) {
+    std::lock_guard<std::mutex> channel_lock(channel->mutex);
     result.push_back(TopicInfo{name, channel->type_name, channel->subscribers->size(),
                                channel->messages.load(std::memory_order_relaxed)});
   }

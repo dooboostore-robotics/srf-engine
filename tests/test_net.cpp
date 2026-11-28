@@ -1,4 +1,10 @@
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -724,4 +730,92 @@ SRF_TEST(net_topic_type_json) {
   codec->to_json(json, &odom);
   CHECK(json.find("\"frame_id\":\"odom\"") != std::string::npos);
   CHECK(json.find("\"x\":2") != std::string::npos);
+}
+
+namespace {
+
+// 토큰을 건 두 Context가 연결되고 String이 전달되는지 (timeout 안에).
+bool token_pair_delivers(const std::string& server_token, const std::string& client_token) {
+  auto server_options = peer_server_options("secure_robot");
+  server_options.network.token = server_token;
+  srf::Context server(server_options);
+  auto client_options = peer_client_options("secure_viz", server.peer_network()->port());
+  client_options.network.token = client_token;
+  srf::Context client(client_options);
+  std::atomic<bool> got{false};
+  client.topics().subscribe<srf::msgs::String>("secret", [&](const srf::msgs::String&) { got = true; }, srf::QOS_KEEP_ALL);
+  for (int i = 0; i < 20 && !got.load(); ++i) {
+    server.topics().publish("secret", srf::msgs::String{"x"});
+    std::this_thread::sleep_for(50ms);
+  }
+  const bool connected = !client.peer_network()->peer_endpoints().empty();
+  client.shutdown();
+  server.shutdown();
+  return got.load() && connected;
+}
+
+}  // namespace
+
+SRF_TEST(net_peer_token_auth_is_optional_and_enforced) {
+  CHECK(token_pair_delivers("", ""));              // 기본: 인증 없음
+  CHECK(token_pair_delivers("s3cret", "s3cret"));  // 같은 토큰
+  CHECK(!token_pair_delivers("s3cret", "wrong"));  // 다른 토큰 → 거절
+  CHECK(!token_pair_delivers("s3cret", ""));       // 한쪽만 토큰 → 거절
+  CHECK(!token_pair_delivers("", "s3cret"));
+}
+
+SRF_TEST(net_peer_rejects_peer_without_hello) {
+  // 예전 빌드처럼 hello 없이 바로 데이터를 보내면 연결을 끊는다 (조용히 잘못 해석하지 않는다).
+  srf::Context server(peer_server_options("versioned_robot"));
+  const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+  sockaddr_in address{};
+  address.sin_family = AF_INET;
+  address.sin_port = htons(server.peer_network()->port());
+  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  CHECK(::connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
+  auto frame = std::make_shared<srf::net::Frame>();
+  frame->type = srf::net::kFramePeerControl;
+  frame->topic = "__discover";
+  CHECK(srf::net::write_frames(fd, {frame}));
+  // 서버가 끊으면 recv가 0(EOF) 또는 오류를 돌려준다. 그 전에 서버의 hello가 먼저 올 수 있으니 끝까지 읽는다.
+  timeval timeout{2, 0};
+  ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+  char buffer[512];
+  ssize_t received = 1;
+  while (received > 0) {
+    received = ::recv(fd, buffer, sizeof(buffer), 0);
+  }
+  CHECK(received == 0 || (received < 0 && errno != EAGAIN && errno != EWOULDBLOCK));
+  ::close(fd);
+  server.shutdown();
+}
+
+SRF_TEST(net_peer_large_frames_are_fragmented_and_reassembled) {
+  // 128 KiB를 넘는 프레임은 64 KiB 조각으로 나가고 받는 쪽에서 원래대로 합쳐진다.
+  srf::Context server(peer_server_options("frag_robot"));
+  srf::Context client(peer_client_options("frag_viz", server.peer_network()->port()));
+  std::atomic<bool> intact{false};
+  std::atomic<int> commands{0};
+  client.topics().subscribe<srf::msgs::Image>("camera", [&](const srf::msgs::Image& image) {
+    bool ok = image.data.size() == 1536 * 1024;
+    for (std::size_t i = 0; ok && i < image.data.size(); i += 4093) {
+      ok = image.data[i] == static_cast<std::uint8_t>(i * 31);
+    }
+    intact = ok;
+  }, srf::QOS_KEEP_ALL);
+  client.topics().subscribe<srf::msgs::Twist>("cmd_vel", [&](const srf::msgs::Twist&) { ++commands; }, srf::QOS_KEEP_ALL);
+  srf::msgs::Image image;
+  image.data.resize(1536 * 1024);
+  for (std::size_t i = 0; i < image.data.size(); ++i) {
+    image.data[i] = static_cast<std::uint8_t>(i * 31);
+  }
+  for (int i = 0; i < 40 && !intact.load(); ++i) {
+    server.topics().publish("camera", image, srf::QOS_KEEP_ALL);
+    server.topics().publish("cmd_vel", srf::msgs::Twist{}, srf::QOS_KEEP_ALL);  // 큰 프레임 사이에 끼어든다
+    std::this_thread::sleep_for(50ms);
+  }
+  CHECK(intact.load());
+  CHECK(commands.load() > 0);
+  client.shutdown();
+  server.shutdown();
 }

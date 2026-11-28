@@ -305,6 +305,37 @@ TryWrite try_write_frame(int fd, const std::shared_ptr<const Frame>& frame, std:
   return TryWrite::Partial;
 }
 
+bool write_fragment(int fd, std::uint8_t fragment_type, const Frame& frame, std::uint32_t id, std::size_t offset,
+                    std::size_t size) {
+  if (frame.topic.size() > 256 || offset + size > frame.payload.size()) {
+    return false;
+  }
+  std::array<std::uint8_t, 8 + 256 + 13> header{};
+  Frame shape;  // 헤더만 쓰기 위한 모양: 길이 = 조각 헤더 13바이트 + 조각 크기
+  shape.type = fragment_type;
+  shape.topic = frame.topic;
+  shape.kind = frame.kind;
+  shape.payload.resize(0);
+  const std::size_t base = write_header(header.data(), shape);
+  const auto length = static_cast<std::uint32_t>(4 + frame.topic.size() + 13 + size);
+  for (int i = 0; i < 4; ++i) {
+    header[static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(length >> (8 * i));
+  }
+  std::uint8_t* extra = header.data() + base;
+  const auto put = [&](std::size_t at, std::uint32_t value) {
+    for (int i = 0; i < 4; ++i) {
+      extra[at + static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(value >> (8 * i));
+    }
+  };
+  put(0, id);
+  put(4, static_cast<std::uint32_t>(offset));
+  put(8, static_cast<std::uint32_t>(frame.payload.size()));
+  extra[12] = frame.type;
+  std::array<iovec, 2> vectors{{{header.data(), base + 13},
+                                {const_cast<std::uint8_t*>(frame.payload.data() + offset), size}}};
+  return send_all(fd, vectors.data(), size > 0 ? 2 : 1);
+}
+
 bool write_bytes(int fd, const std::vector<std::uint8_t>& bytes) {
   iovec vector{const_cast<std::uint8_t*>(bytes.data()), bytes.size()};
   return bytes.empty() || send_all(fd, &vector, 1);

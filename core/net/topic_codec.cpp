@@ -63,9 +63,7 @@ void encode(Writer& w, const msgs::PoseStamped& message) {
 void encode(Writer& w, const msgs::PoseWithCovarianceStamped& message) {
   encode(w, message.header);
   encode(w, message.pose.pose);
-  for (const double value : message.pose.covariance) {
-    w.f64(value);
-  }
+  w.f64s(message.pose.covariance.data(), message.pose.covariance.size());
 }
 void encode(Writer& w, const msgs::Bool& message) { w.u8(message.data ? 1U : 0U); }
 void encode(Writer& w, const msgs::Empty&) { (void)w; }
@@ -85,13 +83,9 @@ void encode(Writer& w, const msgs::LaserScan& message) {
   w.f64(message.range_min);
   w.f64(message.range_max);
   w.u32(static_cast<std::uint32_t>(message.ranges.size()));
-  for (float range : message.ranges) {
-    w.f32(range);
-  }
+  w.f32s(message.ranges.data(), message.ranges.size());
   w.u32(static_cast<std::uint32_t>(message.intensities.size()));
-  for (float intensity : message.intensities) {
-    w.f32(intensity);
-  }
+  w.f32s(message.intensities.data(), message.intensities.size());
 }
 
 void encode(Writer& w, const msgs::Image& message) {
@@ -107,30 +101,20 @@ void encode(Writer& w, const msgs::Image& message) {
 void encode(Writer& w, const msgs::Imu& message) {
   encode(w, message.header);
   encode(w, message.orientation);
-  for (double value : message.orientation_covariance) {
-    w.f64(value);
-  }
+  w.f64s(message.orientation_covariance.data(), message.orientation_covariance.size());
   encode(w, message.angular_velocity);
-  for (double value : message.angular_velocity_covariance) {
-    w.f64(value);
-  }
+  w.f64s(message.angular_velocity_covariance.data(), message.angular_velocity_covariance.size());
   encode(w, message.linear_acceleration);
-  for (double value : message.linear_acceleration_covariance) {
-    w.f64(value);
-  }
+  w.f64s(message.linear_acceleration_covariance.data(), message.linear_acceleration_covariance.size());
 }
 
 void encode(Writer& w, const msgs::Odometry& message) {
   encode(w, message.header);
   w.str(message.child_frame_id);
   encode(w, message.pose.pose);
-  for (double value : message.pose.covariance) {
-    w.f64(value);
-  }
+  w.f64s(message.pose.covariance.data(), message.pose.covariance.size());
   encode(w, message.twist.twist);
-  for (double value : message.twist.covariance) {
-    w.f64(value);
-  }
+  w.f64s(message.twist.covariance.data(), message.twist.covariance.size());
 }
 
 void encode(Writer& w, const msgs::JointState& message) {
@@ -141,9 +125,7 @@ void encode(Writer& w, const msgs::JointState& message) {
   }
   const auto write_doubles = [&](const std::vector<double>& values) {
     w.u32(static_cast<std::uint32_t>(values.size()));
-    for (double value : values) {
-      w.f64(value);
-    }
+    w.f64s(values.data(), values.size());
   };
   write_doubles(message.position);
   write_doubles(message.velocity);
@@ -256,9 +238,7 @@ std::optional<msgs::PoseWithCovarianceStamped> decode_pose_covariance(Reader& r)
   msgs::PoseWithCovarianceStamped message;
   message.header = decode_header(r);
   message.pose.pose = decode_pose(r);
-  for (double& value : message.pose.covariance) {
-    value = r.f64();
-  }
+  r.f64s(message.pose.covariance.data(), message.pose.covariance.size());
   return r.ok() ? std::optional<msgs::PoseWithCovarianceStamped>(std::move(message)) : std::nullopt;
 }
 
@@ -280,17 +260,13 @@ std::optional<msgs::LaserScan> decode_scan(Reader& r) {
     return std::nullopt;
   }
   message.ranges.resize(ranges);
-  for (auto& range : message.ranges) {
-    range = r.f32();
-  }
+  r.f32s(message.ranges.data(), message.ranges.size());
   const std::uint32_t intensities = r.u32();
   if (intensities > 1000000) {
     return std::nullopt;
   }
   message.intensities.resize(intensities);
-  for (auto& intensity : message.intensities) {
-    intensity = r.f32();
-  }
+  r.f32s(message.intensities.data(), message.intensities.size());
   return r.ok() ? std::optional<msgs::LaserScan>(std::move(message)) : std::nullopt;
 }
 
@@ -318,17 +294,11 @@ std::optional<msgs::Imu> decode_imu(Reader& r) {
   msgs::Imu message;
   message.header = decode_header(r);
   message.orientation = decode_quaternion(r);
-  for (double& value : message.orientation_covariance) {
-    value = r.f64();
-  }
+  r.f64s(message.orientation_covariance.data(), message.orientation_covariance.size());
   message.angular_velocity = decode_vector3(r);
-  for (double& value : message.angular_velocity_covariance) {
-    value = r.f64();
-  }
+  r.f64s(message.angular_velocity_covariance.data(), message.angular_velocity_covariance.size());
   message.linear_acceleration = decode_vector3(r);
-  for (double& value : message.linear_acceleration_covariance) {
-    value = r.f64();
-  }
+  r.f64s(message.linear_acceleration_covariance.data(), message.linear_acceleration_covariance.size());
   return r.ok() ? std::optional<msgs::Imu>(std::move(message)) : std::nullopt;
 }
 
@@ -337,13 +307,9 @@ std::optional<msgs::Odometry> decode_odometry(Reader& r) {
   message.header = decode_header(r);
   message.child_frame_id = r.str();
   message.pose.pose = decode_pose(r);
-  for (double& value : message.pose.covariance) {
-    value = r.f64();
-  }
+  r.f64s(message.pose.covariance.data(), message.pose.covariance.size());
   message.twist.twist = decode_twist(r);
-  for (double& value : message.twist.covariance) {
-    value = r.f64();
-  }
+  r.f64s(message.twist.covariance.data(), message.twist.covariance.size());
   return r.ok() ? std::optional<msgs::Odometry>(std::move(message)) : std::nullopt;
 }
 
@@ -364,9 +330,7 @@ std::optional<msgs::JointState> decode_joint_state(Reader& r) {
       return false;
     }
     values.resize(count);
-    for (double& value : values) {
-      value = r.f64();
-    }
+    r.f64s(values.data(), values.size());
     return true;
   };
   if (!read_doubles(message.position) || !read_doubles(message.velocity) || !read_doubles(message.effort)) {

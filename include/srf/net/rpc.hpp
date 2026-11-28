@@ -1,5 +1,7 @@
 #pragma once
 
+#include "srf/net/net_protocol.hpp"  // 프레임 타입 번호
+
 // srf RPC: PeerNetwork 위에서 서비스/액션을 타입 소거로 주고받는 코덱.
 //
 // - 서비스 요청/응답은 msgs 타입 이름과 바이트 payload로 오간다.
@@ -20,9 +22,6 @@
 
 namespace srf::net {
 
-constexpr std::uint8_t kFrameRpcRequest = 5;
-constexpr std::uint8_t kFrameRpcResponse = 6;
-constexpr std::uint8_t kFrameActionEvent = 7;
 
 constexpr std::uint8_t kRpcRequest = 0;
 constexpr std::uint8_t kRpcOk = 1;

@@ -32,6 +32,21 @@ struct PeerNetworkOptions {
   // 원격 서비스 호출 타임아웃 (초).
   double rpc_timeout_sec = 5.0;
 
+  // 접근 토큰 (선택). 비우면 인증 없이 붙는다. 설정하면 같은 토큰을 가진 피어만 붙는다
+  // (SHA-256 챌린지-응답이라 토큰 자체는 네트워크로 나가지 않는다). 통신 내용을 암호화하지는 않는다.
+  std::string token;
+
+  // 큰 메시지가 명령을 막지 않게 (느린 링크용 조절값).
+  //   fragment_threshold: 이 크기를 넘는 프레임은 64 KiB 조각으로 나눠 작은 프레임과 번갈아 보낸다 (0 = 끔).
+  //   socket_send_buffer: 커널 송신 버퍼 (0 = OS 기본/자동). 작을수록 이미 커널에 쌓인 큰 데이터 뒤에서
+  //                       명령이 덜 기다린다. 빠른 유선/loopback에서는 OS 기본이 처리량에 유리하다.
+  std::size_t fragment_threshold = 128 * 1024;
+  std::size_t socket_send_buffer = 0;
+
+  // 자동 발견: 대기 중(host 지정)이면 1초마다 UDP로 이름·포트를 알린다 (srf discover, --robot auto).
+  bool announce = true;
+  std::uint16_t discovery_port = 9099;
+
   void add_server(std::string server_host, std::uint16_t server_port) {
     servers.push_back(std::move(server_host) + ":" + std::to_string(server_port));
   }
@@ -39,6 +54,18 @@ struct PeerNetworkOptions {
   [[nodiscard]] bool listen_enabled() const { return !host.empty(); }
   [[nodiscard]] bool enabled() const { return listen_enabled() || !servers.empty(); }
 };
+
+// 같은 네트워크에서 알림(비콘)을 보내는 SRF 앱. net::discover()가 돌려준다.
+struct DiscoveredPeer {
+  std::string name;
+  std::string host;
+  std::uint16_t port = 0;
+  int version = 0;
+  bool auth = false;  // 토큰이 필요하다
+};
+
+// seconds 동안 비콘을 모아 돌려준다 (중복 제거). 같은 기계의 앱도 찾는다.
+[[nodiscard]] std::vector<DiscoveredPeer> discover(double seconds = 1.5, std::uint16_t port = 9099);
 
 // 여러 SRF 프로세스 사이의 토픽 mesh.
 // 로컬 TopicRegistry publish를 가로채 discover/subscribe된 peer에게 보내고,

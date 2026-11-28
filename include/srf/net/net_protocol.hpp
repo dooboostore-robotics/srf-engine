@@ -16,8 +16,15 @@ namespace srf::net {
 // TCP 프레임 프로토콜. 로봇 서버/PC 클라이언트/웹 게이트웨이가 같은 정의를 쓴다.
 //   [u32 length][body]
 //   body = [u8 type][u16 topic_len][topic][u8 kind][payload]
-constexpr std::uint8_t kFrameTopic = 1;    // 서버 -> 클라이언트 토픽
-constexpr std::uint8_t kFramePublish = 2;  // 클라이언트 -> 서버 명령
+// 프레임 타입 번호는 모두 여기서만 정한다 (겹치면 조용히 잘못 해석된다).
+constexpr std::uint8_t kFrameTopic = 1;         // 웹 게이트웨이 → 브라우저 토픽
+constexpr std::uint8_t kFramePublish = 2;       // 브라우저 → 웹 게이트웨이 명령
+constexpr std::uint8_t kFramePeerTopic = 3;     // 피어 토픽 (QoS 헤더 포함)
+constexpr std::uint8_t kFramePeerControl = 4;   // 피어 제어 (hello, auth, discover, subscribe, services)
+constexpr std::uint8_t kFrameRpcRequest = 5;
+constexpr std::uint8_t kFrameRpcResponse = 6;
+constexpr std::uint8_t kFrameActionEvent = 7;
+constexpr std::uint8_t kFramePeerFragment = 8;  // 큰 프레임의 조각
 constexpr std::uint32_t kMaxFrame = 4u * 1024u * 1024u;
 
 enum class Kind : std::uint8_t {
@@ -63,6 +70,11 @@ struct Frame {
 enum class TryWrite { Sent, Partial, Error };
 [[nodiscard]] TryWrite try_write_frame(int fd, const std::shared_ptr<const Frame>& frame, std::vector<std::uint8_t>& rest);
 [[nodiscard]] bool write_bytes(int fd, const std::vector<std::uint8_t>& bytes);
+
+// 큰 프레임의 한 조각을 보낸다 (페이로드는 복사하지 않고 가리킨다).
+// 조각 프레임 payload = [u32 id][u32 offset][u32 total][u8 원래 type] + 원래 payload[offset, offset+size)
+[[nodiscard]] bool write_fragment(int fd, std::uint8_t fragment_type, const Frame& frame, std::uint32_t id,
+                                  std::size_t offset, std::size_t size);
 
 // 소켓에서 프레임을 읽는다. 작은 프레임 여러 개는 recv 한 번으로 받고,
 // 큰 페이로드는 버퍼를 거치지 않고 Frame::payload로 바로 읽는다.

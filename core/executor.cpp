@@ -33,14 +33,18 @@ void Executor::post(std::function<void()> task) {
     }
     return;
   }
+  bool wake = false;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     if (stopping_) {
       return;
     }
     tasks_.push(std::move(task));
+    wake = sleeping_ > 0;  // 깨어 있는 워커는 큐를 다시 보므로 깨울 필요가 없다
   }
-  work_cv_.notify_one();
+  if (wake) {
+    work_cv_.notify_one();
+  }
 }
 
 void Executor::join() {
@@ -81,7 +85,11 @@ void Executor::worker_loop() {
     std::function<void()> task;
     {
       std::unique_lock<std::mutex> lock(mutex_);
-      work_cv_.wait(lock, [this] { return stopping_ || !tasks_.empty(); });
+      if (!stopping_ && tasks_.empty()) {
+        ++sleeping_;
+        work_cv_.wait(lock, [this] { return stopping_ || !tasks_.empty(); });
+        --sleeping_;
+      }
       if (tasks_.empty()) {
         if (stopping_) {
           return;

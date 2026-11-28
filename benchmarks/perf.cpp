@@ -28,6 +28,7 @@
 #include "srf/context.hpp"
 #include "srf/node.hpp"
 #include "srf/simulator/worlds/maze_world.hpp"
+#include "srf/net/topic_codec.hpp"
 #include "srf/tf/tf.hpp"
 #ifdef SRF_PERF_WITH_BAG
 #include <filesystem>
@@ -44,7 +45,18 @@ struct Options {
   std::string filter;
   std::string json;
   bool quick = false;
+  long fragment_threshold = -1;  // -1 = 기본값
+  long send_buffer = -1;
 };
+
+void apply_network(const Options& options, srf::net::PeerNetworkOptions& network) {
+  if (options.fragment_threshold >= 0) {
+    network.fragment_threshold = static_cast<std::size_t>(options.fragment_threshold);
+  }
+  if (options.send_buffer >= 0) {
+    network.socket_send_buffer = static_cast<std::size_t>(options.send_buffer);
+  }
+}
 
 struct Result {
   std::string name;
@@ -197,6 +209,70 @@ void intra_publish_recording(const Options& options) {
 }
 #endif
 
+// 스레드 4개가 각자 다른 토픽에 동시에 발행 (inline: 콜백도 발행 스레드에서). 락 경합이 있으면 여기서 드러난다.
+void intra_publish_parallel(const Options& options) {
+  const int per_thread = options.quick ? 200'000 : 1'000'000;
+  constexpr int kThreads = 4;
+  srf::Context context;
+  srf::Node node(context, "perf_parallel");
+  std::vector<srf::Publisher<srf::msgs::Twist>> publishers;
+  std::vector<std::unique_ptr<std::atomic<std::uint64_t>>> received;
+  for (int t = 0; t < kThreads; ++t) {
+    const std::string topic = "par" + std::to_string(t);
+    received.push_back(std::make_unique<std::atomic<std::uint64_t>>(0));
+    auto* counter = received.back().get();
+    node.subscribe<srf::msgs::Twist>(topic, [counter](const srf::msgs::Twist&) { counter->fetch_add(1, std::memory_order_relaxed); },
+                                     srf::QOS_KEEP_ALL, srf::CallbackGroup::Reentrant);
+    publishers.push_back(node.create_publisher<srf::msgs::Twist>(topic));
+  }
+  const auto start = Clock::now();
+  std::vector<std::thread> threads;
+  for (int t = 0; t < kThreads; ++t) {
+    threads.emplace_back([&, t] {
+      // 스레드마다 자기 메시지 (같은 객체를 여러 스레드가 발행하면 참조 카운트 경합만 재게 된다)
+      const auto message = std::make_shared<const srf::msgs::Twist>();
+      for (int i = 0; i < per_thread; ++i) {
+        publishers[static_cast<std::size_t>(t)].publish(message);
+      }
+    });
+  }
+  for (auto& thread : threads) {
+    thread.join();
+  }
+  const double elapsed = seconds_since(start);
+  add({"intra.publish_parallel4", "Mmsg/s", kThreads * per_thread / elapsed / 1e6, -1, -1,
+       "4 threads, each its own topic, inline delivery"});
+}
+
+void codec_costs(const Options& options) {
+  const int count = options.quick ? 50'000 : 300'000;
+  const auto* scan_codec = srf::net::find_topic_type("sensor_msgs/LaserScan");
+  const auto* odom_codec = srf::net::find_topic_type("nav_msgs/Odometry");
+  srf::msgs::LaserScan scan;
+  scan.ranges.assign(360, 1.5F);
+  scan.intensities.assign(360, 100.0F);
+  srf::msgs::Odometry odom;
+  srf::net::RpcWriter writer;
+  auto start = Clock::now();
+  for (int i = 0; i < count; ++i) {
+    writer.data.clear();
+    scan_codec->encode(writer, &scan);
+  }
+  add({"codec.encode_scan_360", "ns/msg", seconds_since(start) / count * 1e9, -1, -1, "LaserScan 360 ranges + intensities"});
+  const auto bytes = writer.data;
+  start = Clock::now();
+  for (int i = 0; i < count; ++i) {
+    (void)scan_codec->decode(bytes.data(), bytes.size());
+  }
+  add({"codec.decode_scan_360", "ns/msg", seconds_since(start) / count * 1e9, -1, -1, "LaserScan 360 ranges + intensities"});
+  start = Clock::now();
+  for (int i = 0; i < count; ++i) {
+    writer.data.clear();
+    odom_codec->encode(writer, &odom);
+  }
+  add({"codec.encode_odom", "ns/msg", seconds_since(start) / count * 1e9, -1, -1, "Odometry (2 x 36 covariance)"});
+}
+
 // 두 노드 ping-pong (워커 4개). 한 노드의 콜백은 직렬(Strand)이고 노드끼리는 병렬.
 void intra_latency(const Options& options) {
   const int rounds = options.quick ? 2'000 : 20'000;
@@ -342,8 +418,9 @@ void lidar_rays(const Options& options) {
 // ---------------------------------------------------------------------------
 
 // 자식: ping → pong (받은 메시지를 그대로 다시 발행), bulk 개수 세기, rpc.
-[[noreturn]] void echo_peer(int port_pipe) {
+[[noreturn]] void echo_peer(int port_pipe, const Options& perf_options) {
   srf::Context::Options options;
+  apply_network(perf_options, options.network);
   options.network.name = "perf_echo";
   options.network.host = "127.0.0.1";
   options.network.port = 0;
@@ -385,7 +462,7 @@ void network(const Options& options) {
     ::close(port_pipe[0]);
     ::close(stop_pipe[1]);
     ::dup2(stop_pipe[0], STDIN_FILENO);
-    echo_peer(port_pipe[1]);
+    echo_peer(port_pipe[1], options);
   }
   ::close(port_pipe[1]);
   ::close(stop_pipe[0]);
@@ -399,6 +476,7 @@ void network(const Options& options) {
   context_options.network.name = "perf_client";
   context_options.network.servers = {"127.0.0.1:" + std::to_string(port)};
   context_options.network.rpc_timeout_sec = 3.0;
+  apply_network(options, context_options.network);
   srf::Context context(context_options);
   srf::Node node(context, "perf_client");
 
@@ -455,6 +533,47 @@ void network(const Options& options) {
         }
       }
       add(latency("net.rtt_" + size_label(bytes), std::move(samples), "two processes, TCP loopback"));
+    }
+    {
+      // 카메라 10 fps(1 MiB × 10/s)를 보내는 동안 작은 메시지(명령) 왕복 — 큰 메시지가 명령을 막는지.
+      std::atomic<bool> streaming{true};
+      const auto big = std::make_shared<const srf::msgs::Image>(payload(1024 * 1024));
+      auto stream_pub = node.create_publisher<srf::msgs::Image>("bulk", srf::QOS_SENSOR_DATA);
+      std::thread streamer([&] {
+        while (streaming.load()) {
+          stream_pub.publish(big);
+          std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+      });
+      std::this_thread::sleep_for(std::chrono::milliseconds(200));
+      const auto small_message = std::make_shared<const srf::msgs::Image>(payload(64));
+      std::vector<double> samples;
+      const int rounds = options.quick ? 150 : 500;
+      for (int i = 0; i < rounds; ++i) {
+        std::uint64_t target = 0;
+        {
+          std::lock_guard<std::mutex> lock(mutex);
+          target = pongs + 1;
+        }
+        const auto start = Clock::now();
+        ping.publish(small_message);
+        std::unique_lock<std::mutex> lock(mutex);
+        if (!cv.wait_for(lock, std::chrono::seconds(2), [&] { return pongs >= target; })) {
+          break;
+        }
+        samples.push_back(micros(Clock::now() - start));
+        lock.unlock();
+        std::this_thread::sleep_for(std::chrono::milliseconds(7));  // 이미지 주기와 어긋나게
+      }
+      streaming = false;
+      streamer.join();
+      node.publish("bulk_done", srf::msgs::String{"done"}, srf::QOS_KEEP_ALL);  // 에코 쪽 카운터를 비운다
+      {
+        std::unique_lock<std::mutex> lock(mutex);
+        cv.wait_for(lock, std::chrono::seconds(5), [&] { return !ack.empty(); });
+        ack.clear();
+      }
+      add(latency("net.rtt_64B_under_camera", std::move(samples), "command ping while streaming 1 MiB images at 10 fps"));
     }
     for (const std::size_t bytes : {std::size_t{1024}, std::size_t{64 * 1024}}) {
       const int count = bytes >= 64 * 1024 ? (options.quick ? 1'000 : 10'000) : (options.quick ? 20'000 : 200'000);
@@ -530,8 +649,12 @@ int main(int argc, char** argv) {
       options.json = argv[++i];
     } else if (argument == "--quick") {
       options.quick = true;
+    } else if (argument == "--fragment-threshold" && i + 1 < argc) {
+      options.fragment_threshold = std::stol(argv[++i]);
+    } else if (argument == "--sndbuf" && i + 1 < argc) {
+      options.send_buffer = std::stol(argv[++i]);
     } else {
-      std::printf("usage: srf_perf [--filter TEXT] [--quick] [--json FILE]\n");
+      std::printf("usage: srf_perf [--filter TEXT] [--quick] [--json FILE] [--fragment-threshold BYTES] [--sndbuf BYTES]\n");
       return argument == "--help" || argument == "-h" ? 0 : 2;
     }
   }
@@ -548,7 +671,9 @@ int main(int argc, char** argv) {
 #ifdef SRF_PERF_WITH_BAG
   run("intra.publish", [&] { intra_publish_recording(options); });
 #endif
+  run("intra.publish_parallel", [&] { intra_publish_parallel(options); });
   run("intra.rtt", [&] { intra_latency(options); });
+  run("codec.", [&] { codec_costs(options); });
   run("intra.fanout", [&] { intra_fanout(options); });
   run("timer.", [&] {
     timer_jitter(options, 100.0, 0);

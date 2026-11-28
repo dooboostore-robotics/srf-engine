@@ -145,6 +145,8 @@ using SubscriberList = std::vector<std::shared_ptr<SubscriptionBase>>;
 struct ChannelBase {
   std::type_index type{typeid(void)};
   std::string type_name;
+  // 채널마다 자기 락: 구독 목록과 latched 기록을 지킨다. 서로 다른 토픽의 발행은 서로 막지 않는다.
+  mutable std::mutex mutex;
   // 발행은 이 스냅샷의 shared_ptr만 복사한다 (구독 목록을 매 메시지마다 복사하지 않는다).
   std::shared_ptr<const SubscriberList> subscribers = std::make_shared<const SubscriberList>();
   std::atomic<std::uint64_t> messages{0};
@@ -163,30 +165,39 @@ using SubscriptionHook = std::function<void()>;
 using PublishHooks = std::vector<std::pair<std::uint64_t, PublishHook>>;
 
 struct TopicState {
+  // mutex: 채널 표(이름 → 채널), 훅 목록 교체, subscription_hook. 발행 경로에서는 잡지 않는다 (Publisher).
   mutable std::mutex mutex;
   std::unordered_map<std::string, std::shared_ptr<ChannelBase>> channels;
-  std::shared_ptr<const PublishHooks> publish_hooks = std::make_shared<const PublishHooks>();
+  // 발행 훅: 불변 목록을 원자 포인터로 바꿔 끼운다 (발행은 락 없이 읽는다). 예전 목록은 여기서 살려 둔다
+  // (등록은 프로세스당 몇 번이라 쌓여도 작다).
+  std::vector<std::shared_ptr<const PublishHooks>> hook_versions{std::make_shared<const PublishHooks>()};
+  std::atomic<const PublishHooks*> publish_hooks{hook_versions.front().get()};
   std::uint64_t next_hook_id = 1;
   SubscriptionHook subscription_hook;
-  bool stopping = false;
+  std::atomic<bool> stopping{false};
 };
 
-// 발행 본체. 채널을 이미 찾은 상태에서 부른다 (Publisher는 이름 조회 없이 바로 온다).
-// lock은 잡힌 채로 들어오고, 구독자 큐에 넣기 전에 풀린다.
+// 발행 본체. 채널은 이미 찾아 둔 상태다 (Publisher는 이름 조회 없이 바로 온다). 잡는 락은 이 채널의 것뿐이다.
 template <class T>
-void publish_locked(TopicState& state, std::unique_lock<std::mutex>& lock, Channel<T>& channel,
-                    const std::string& topic, const std::shared_ptr<const T>& message, QoS qos) {
-  channel.messages.fetch_add(1, std::memory_order_relaxed);
-  if (qos.latched()) {
-    const std::size_t depth = qos.depth.value_or(1);
-    channel.history.push_back(message);
-    while (channel.history.size() > depth) {
-      channel.history.pop_front();
-    }
+void publish_to(TopicState& state, Channel<T>& channel, const std::string& topic, const std::shared_ptr<const T>& message,
+                QoS qos) {
+  if (state.stopping.load(std::memory_order_acquire)) {
+    return;
   }
-  const std::shared_ptr<const SubscriberList> subscribers = channel.subscribers;
-  const std::shared_ptr<const PublishHooks> hooks = state.publish_hooks;
-  lock.unlock();
+  std::shared_ptr<const SubscriberList> subscribers;
+  {
+    std::lock_guard<std::mutex> lock(channel.mutex);
+    channel.messages.fetch_add(1, std::memory_order_relaxed);
+    if (qos.latched()) {
+      const std::size_t depth = qos.depth.value_or(1);
+      channel.history.push_back(message);
+      while (channel.history.size() > depth) {
+        channel.history.pop_front();
+      }
+    }
+    subscribers = channel.subscribers;
+  }
+  const PublishHooks* hooks = state.publish_hooks.load(std::memory_order_acquire);
   for (const auto& subscriber : *subscribers) {
     subscriber->push(message);
   }
@@ -217,11 +228,7 @@ class Publisher {
     if (!message || !state_) {
       return;
     }
-    std::unique_lock<std::mutex> lock(state_->mutex);
-    if (state_->stopping) {
-      return;
-    }
-    detail::publish_locked<T>(*state_, lock, *channel_, topic_, message, qos_);
+    detail::publish_to<T>(*state_, *channel_, topic_, message, qos_);
   }
 
   [[nodiscard]] bool valid() const { return state_ != nullptr; }
@@ -278,12 +285,13 @@ class TopicRegistry {
     detail::SubscriptionHook subscription_hook;
     {
       std::lock_guard<std::mutex> lock(state->mutex);
-      if (state->stopping) {
+      if (state->stopping.load()) {
         throw std::runtime_error("TopicRegistry가 종료됐다");
       }
       auto channel = get_or_create_channel_locked<T>(state, topic);
       impl = std::make_shared<detail::SubscriptionImpl<T>>(topic, qos, executor_, std::move(strand), state, channel,
                                                            std::move(callback));
+      std::lock_guard<std::mutex> channel_lock(channel->mutex);
       {
         auto subscribers = std::make_shared<detail::SubscriberList>(*channel->subscribers);
         subscribers->push_back(impl);
@@ -315,18 +323,21 @@ class TopicRegistry {
     if (!message) {
       return;
     }
-    std::unique_lock<std::mutex> lock(state_->mutex);
-    if (state_->stopping) {
-      return;
+    std::shared_ptr<detail::Channel<T>> channel;
+    {
+      std::lock_guard<std::mutex> lock(state_->mutex);  // 이름 조회만 (자주 쓰면 create_publisher)
+      if (state_->stopping.load()) {
+        return;
+      }
+      channel = get_or_create_channel_locked<T>(state_, topic);
     }
-    auto channel = get_or_create_channel_locked<T>(state_, topic);
-    detail::publish_locked<T>(*state_, lock, *channel, topic, message, qos);
+    detail::publish_to<T>(*state_, *channel, topic, message, qos);
   }
 
   template <class T>
   Publisher<T> create_publisher(const std::string& topic, QoS qos = QOS_DEFAULT) {
     std::lock_guard<std::mutex> lock(state_->mutex);
-    if (state_->stopping) {
+    if (state_->stopping.load()) {
       throw std::runtime_error("TopicRegistry가 종료됐다");
     }
     return Publisher<T>(state_, get_or_create_channel_locked<T>(state_, topic), topic, qos);
@@ -336,18 +347,18 @@ class TopicRegistry {
   // 훅은 짧아야 한다 (무거운 일은 자기 스레드로 넘긴다). 돌려준 id로 뗀다.
   std::uint64_t add_publish_hook(detail::PublishHook hook) {
     std::lock_guard<std::mutex> lock(state_->mutex);
-    auto hooks = std::make_shared<detail::PublishHooks>(*state_->publish_hooks);
+    auto hooks = std::make_shared<detail::PublishHooks>(*state_->hook_versions.back());
     const std::uint64_t id = state_->next_hook_id++;
     hooks->emplace_back(id, std::move(hook));
-    state_->publish_hooks = std::move(hooks);
+    install_hooks_locked(std::move(hooks));
     return id;
   }
 
   void remove_publish_hook(std::uint64_t id) {
     std::lock_guard<std::mutex> lock(state_->mutex);
-    auto hooks = std::make_shared<detail::PublishHooks>(*state_->publish_hooks);
+    auto hooks = std::make_shared<detail::PublishHooks>(*state_->hook_versions.back());
     std::erase_if(*hooks, [id](const auto& item) { return item.first == id; });
-    state_->publish_hooks = std::move(hooks);
+    install_hooks_locked(std::move(hooks));
   }
 
   void set_subscription_hook(detail::SubscriptionHook hook) {
@@ -366,6 +377,11 @@ class TopicRegistry {
   [[nodiscard]] std::vector<TopicInfo> topic_info() const;
 
  private:
+  void install_hooks_locked(std::shared_ptr<const detail::PublishHooks> hooks) {
+    state_->hook_versions.push_back(std::move(hooks));
+    state_->publish_hooks.store(state_->hook_versions.back().get(), std::memory_order_release);
+  }
+
   template <class T>
   static std::shared_ptr<detail::Channel<T>> get_or_create_channel_locked(
       const std::shared_ptr<detail::TopicState>& state, const std::string& topic) {
