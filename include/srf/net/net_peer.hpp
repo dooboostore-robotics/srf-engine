@@ -36,11 +36,13 @@ struct PeerNetworkOptions {
   // (SHA-256 챌린지-응답이라 토큰 자체는 네트워크로 나가지 않는다). 통신 내용을 암호화하지는 않는다.
   std::string token;
 
-  // 큰 메시지가 명령을 막지 않게 (느린 링크용 조절값).
+  // 큰 메시지가 명령을 막지 않게 (느린 링크용 조절값, 기본은 둘 다 끔).
+  //   둘은 같이 켠다: 조각만 켜면 이득 없이 큰 메시지 왕복만 느려진다 (리눅스 1 MiB RTT 1.7 → 2.5 ms).
+  //   예: fragment_threshold = 128 * 1024, socket_send_buffer = 128 * 1024 (benchmarks/README.md)
   //   fragment_threshold: 이 크기를 넘는 프레임은 64 KiB 조각으로 나눠 작은 프레임과 번갈아 보낸다 (0 = 끔).
   //   socket_send_buffer: 커널 송신 버퍼 (0 = OS 기본/자동). 작을수록 이미 커널에 쌓인 큰 데이터 뒤에서
   //                       명령이 덜 기다린다. 빠른 유선/loopback에서는 OS 기본이 처리량에 유리하다.
-  std::size_t fragment_threshold = 128 * 1024;
+  std::size_t fragment_threshold = 0;
   std::size_t socket_send_buffer = 0;
 
   // 자동 발견: 대기 중(host 지정)이면 1초마다 UDP로 이름·포트를 알린다 (srf discover, --robot auto).

@@ -791,9 +791,13 @@ SRF_TEST(net_peer_rejects_peer_without_hello) {
 }
 
 SRF_TEST(net_peer_large_frames_are_fragmented_and_reassembled) {
-  // 128 KiB를 넘는 프레임은 64 KiB 조각으로 나가고 받는 쪽에서 원래대로 합쳐진다.
-  srf::Context server(peer_server_options("frag_robot"));
-  srf::Context client(peer_client_options("frag_viz", server.peer_network()->port()));
+  // 조각을 켜면(fragment_threshold) 128 KiB를 넘는 프레임은 64 KiB 조각으로 나가고 받는 쪽에서 원래대로 합쳐진다.
+  auto server_options = peer_server_options("frag_robot");
+  server_options.network.fragment_threshold = 128 * 1024;
+  srf::Context server(server_options);
+  auto client_options = peer_client_options("frag_viz", server.peer_network()->port());
+  client_options.network.fragment_threshold = 128 * 1024;
+  srf::Context client(client_options);
   std::atomic<bool> intact{false};
   std::atomic<int> commands{0};
   client.topics().subscribe<srf::msgs::Image>("camera", [&](const srf::msgs::Image& image) {
