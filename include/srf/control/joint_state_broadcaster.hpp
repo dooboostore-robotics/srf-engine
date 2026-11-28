@@ -22,6 +22,9 @@ class JointStateBroadcaster final : public Controller {
 
  private:
   std::vector<std::pair<std::string, std::shared_ptr<StateInterface>>> joints_;
+  // ROS 2 JSB 처럼 <joint>/velocity, <joint>/effort 가 있으면 같이 낸다 (없는 관절은 NaN)
+  std::vector<std::shared_ptr<StateInterface>> velocities_;
+  std::vector<std::shared_ptr<StateInterface>> efforts_;
   Parameter<std::vector<std::string>> joints_parameter_;
 };
 

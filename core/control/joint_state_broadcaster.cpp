@@ -5,6 +5,8 @@
 #include "srf/msgs.hpp"
 #include "srf/qos.hpp"
 
+#include <limits>
+
 namespace srf::control {
 
 bool JointStateBroadcaster::on_init(ControllerContext& context) {
@@ -38,7 +40,22 @@ bool JointStateBroadcaster::on_init(ControllerContext& context) {
   return !joints_.empty();
 }
 
-bool JointStateBroadcaster::on_activate() { return !joints_.empty(); }
+bool JointStateBroadcaster::on_activate() {
+  velocities_.clear();
+  efforts_.clear();
+  bool any_velocity = false;
+  bool any_effort = false;
+  for (const auto& [joint, state] : joints_) {
+    (void)state;
+    velocities_.push_back(context().state(joint + "/velocity"));
+    efforts_.push_back(context().state(joint + "/effort"));
+    any_velocity = any_velocity || velocities_.back() != nullptr;
+    any_effort = any_effort || efforts_.back() != nullptr;
+  }
+  if (!any_velocity) velocities_.clear();
+  if (!any_effort) efforts_.clear();
+  return !joints_.empty();
+}
 
 void JointStateBroadcaster::update(double time, double period) {
   (void)period;
@@ -53,6 +70,14 @@ void JointStateBroadcaster::update(double time, double period) {
     message.name.push_back(joint);
     message.position.push_back(state->get());
   }
+  const auto fill = [](const std::vector<std::shared_ptr<StateInterface>>& states, std::vector<double>& out) {
+    out.reserve(states.size());
+    for (const auto& state : states) {
+      out.push_back(state ? state->get() : std::numeric_limits<double>::quiet_NaN());
+    }
+  };
+  fill(velocities_, message.velocity);
+  fill(efforts_, message.effort);
   context().node->publish("joint_states", std::move(message), QOS_DEFAULT);
 }
 
