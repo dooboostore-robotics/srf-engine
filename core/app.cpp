@@ -1,5 +1,7 @@
 #include "srf/app.hpp"
 
+#include "srf/log/log.hpp"
+
 #include <cstdio>
 #include <utility>
 
@@ -44,7 +46,7 @@ App::App(NodeCreate node_create, Context::Options options, Extensions extensions
     throw;
   }
   for (const auto& unused : context_->parameters().unused_overrides()) {
-    std::fprintf(stderr, "[srf] 값을 줬는데 선언된 파라미터가 없다 (오타?): %s\n", unused.c_str());
+    system_log(LogLevel::Warn, "srf.app", "값을 줬는데 선언된 파라미터가 없다 (오타?): %s", unused.c_str());
   }
 }
 

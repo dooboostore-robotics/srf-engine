@@ -1,5 +1,7 @@
 #include "srf/executor.hpp"
 
+#include "srf/log/log.hpp"
+
 #include <cstdio>
 #include <exception>
 #include <utility>
@@ -25,9 +27,9 @@ void Executor::post(std::function<void()> task) {
     try {
       task();
     } catch (const std::exception& error) {
-      std::fprintf(stderr, "[srf] inline task failed: %s\n", error.what());
+      system_log(LogLevel::Error, "srf.executor", "inline task failed: %s", error.what());
     } catch (...) {
-      std::fprintf(stderr, "[srf] inline task failed: unknown exception\n");
+      system_log(LogLevel::Error, "srf.executor", "inline task failed: unknown exception");
     }
     return;
   }
@@ -93,9 +95,9 @@ void Executor::worker_loop() {
     try {
       task();
     } catch (const std::exception& error) {
-      std::fprintf(stderr, "[srf] executor task failed: %s\n", error.what());
+      system_log(LogLevel::Error, "srf.executor", "executor task failed: %s", error.what());
     } catch (...) {
-      std::fprintf(stderr, "[srf] executor task failed: unknown exception\n");
+      system_log(LogLevel::Error, "srf.executor", "executor task failed: unknown exception");
     }
     {
       std::lock_guard<std::mutex> lock(mutex_);
@@ -137,9 +139,9 @@ bool Strand::try_run(const std::function<void()>& task) {
   try {
     task();
   } catch (const std::exception& error) {
-    std::fprintf(stderr, "[srf] strand task failed: %s\n", error.what());
+    system_log(LogLevel::Error, "srf.executor", "strand task failed: %s", error.what());
   } catch (...) {
-    std::fprintf(stderr, "[srf] strand task failed: unknown exception\n");
+    system_log(LogLevel::Error, "srf.executor", "strand task failed: unknown exception");
   }
   {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -172,9 +174,9 @@ void Strand::drain() {
     try {
       task();
     } catch (const std::exception& error) {
-      std::fprintf(stderr, "[srf] strand task failed: %s\n", error.what());
+      system_log(LogLevel::Error, "srf.executor", "strand task failed: %s", error.what());
     } catch (...) {
-      std::fprintf(stderr, "[srf] strand task failed: unknown exception\n");
+      system_log(LogLevel::Error, "srf.executor", "strand task failed: unknown exception");
     }
   }
 }

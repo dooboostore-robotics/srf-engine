@@ -246,6 +246,16 @@ constexpr std::string_view message_type_name() {
   return typeid(T).name();
 }
 
+// 사용자 메시지 타입 이름 정하기 (전역 범위에서): SRF_MESSAGE_NAME(my_robot::BatteryState, "my_robot/BatteryState")
+// 네트워크·bag이 타입을 이 이름으로 구분한다 (typeid 이름은 컴파일러마다 다르다).
+#define SRF_MESSAGE_NAME(Type, Name)                                 \
+  namespace srf::msgs {                                              \
+  template <>                                                        \
+  constexpr std::string_view message_type_name<Type>() {             \
+    return Name;                                                     \
+  }                                                                  \
+  }
+
 #define SRF_MSG_NAME(Type, Name)                                   \
   template <>                                                        \
   constexpr std::string_view message_type_name<Type>() {             \

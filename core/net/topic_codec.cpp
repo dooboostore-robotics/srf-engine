@@ -1,6 +1,15 @@
 #include "srf/net/topic_codec.hpp"
+#include "srf/parameter.hpp"
 
+#include <array>
+#include <charconv>
+#include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <deque>
+#include <shared_mutex>
+#include <stdexcept>
+#include <variant>
 #include <optional>
 #include <type_traits>
 #include <unordered_map>
@@ -442,6 +451,348 @@ std::optional<msgs::Log> decode_log(Reader& r) {
 }
 
 
+// ---- ParameterEvent (rcl_interfaces/ParameterEvent) ----
+void encode_param(Writer& w, const ParamValue& value) {
+  w.u8(static_cast<std::uint8_t>(value.index()));
+  std::visit(
+      [&](const auto& v) {
+        using V = std::decay_t<decltype(v)>;
+        if constexpr (std::is_same_v<V, bool>) {
+          w.u8(v ? 1 : 0);
+        } else if constexpr (std::is_same_v<V, std::int64_t>) {
+          w.i64(v);
+        } else if constexpr (std::is_same_v<V, double>) {
+          w.f64(v);
+        } else if constexpr (std::is_same_v<V, std::string>) {
+          w.str(v);
+        } else {
+          w.u32(static_cast<std::uint32_t>(v.size()));
+          for (const auto& item : v) {
+            using I = typename V::value_type;  // vector<bool>의 원소는 프록시라 value_type으로 판별한다
+            if constexpr (std::is_same_v<I, bool>) {
+              w.u8(static_cast<bool>(item) ? 1 : 0);
+            } else if constexpr (std::is_same_v<I, std::int64_t>) {
+              w.i64(item);
+            } else if constexpr (std::is_same_v<I, double>) {
+              w.f64(item);
+            } else {
+              w.str(item);
+            }
+          }
+        }
+      },
+      value);
+}
+
+std::optional<ParamValue> decode_param(Reader& r) {
+  const std::uint8_t index = r.u8();
+  const auto count = [&]() -> std::optional<std::uint32_t> {
+    const std::uint32_t n = r.u32();
+    return n > 100000 ? std::nullopt : std::optional<std::uint32_t>(n);
+  };
+  switch (index) {
+    case 0:
+      return ParamValue(r.u8() != 0);
+    case 1:
+      return ParamValue(r.i64());
+    case 2:
+      return ParamValue(r.f64());
+    case 3:
+      return ParamValue(r.str());
+    case 4: {
+      const auto n = count();
+      if (!n) return std::nullopt;
+      std::vector<bool> v;
+      for (std::uint32_t i = 0; i < *n; ++i) v.push_back(r.u8() != 0);
+      return ParamValue(std::move(v));
+    }
+    case 5: {
+      const auto n = count();
+      if (!n) return std::nullopt;
+      std::vector<std::int64_t> v;
+      for (std::uint32_t i = 0; i < *n; ++i) v.push_back(r.i64());
+      return ParamValue(std::move(v));
+    }
+    case 6: {
+      const auto n = count();
+      if (!n) return std::nullopt;
+      std::vector<double> v;
+      for (std::uint32_t i = 0; i < *n; ++i) v.push_back(r.f64());
+      return ParamValue(std::move(v));
+    }
+    case 7: {
+      const auto n = count();
+      if (!n) return std::nullopt;
+      std::vector<std::string> v;
+      for (std::uint32_t i = 0; i < *n; ++i) v.push_back(r.str());
+      return ParamValue(std::move(v));
+    }
+    default:
+      return std::nullopt;
+  }
+}
+
+void encode(Writer& w, const ParameterEvent& event) {
+  w.str(event.node);
+  w.str(event.name);
+  w.u8(event.declared ? 1 : 0);
+  w.u8(event.old_value ? 1 : 0);
+  if (event.old_value) {
+    encode_param(w, *event.old_value);
+  }
+  encode_param(w, event.new_value);
+}
+
+std::optional<ParameterEvent> decode_parameter_event(Reader& r) {
+  ParameterEvent event;
+  event.node = r.str();
+  event.name = r.str();
+  event.declared = r.u8() != 0;
+  if (r.u8() != 0) {
+    event.old_value = decode_param(r);
+    if (!event.old_value) return std::nullopt;
+  }
+  auto value = decode_param(r);
+  if (!value) return std::nullopt;
+  event.new_value = std::move(*value);
+  return event;
+}
+
+// ---- JSON (bag export) ----
+void jnum(std::string& o, double v) {
+  if (!std::isfinite(v)) {
+    o += "null";
+    return;
+  }
+  char buffer[32];
+  const auto result = std::to_chars(buffer, buffer + sizeof(buffer), v);  // 손실 없이 가장 짧게
+  o.append(buffer, result.ptr);
+}
+void jint(std::string& o, long long v) { o += std::to_string(v); }
+void jbool(std::string& o, bool v) { o += v ? "true" : "false"; }
+void jstr(std::string& o, std::string_view s) {
+  o += '"';
+  for (const char c : s) {
+    switch (c) {
+      case '"': o += "\\\""; break;
+      case '\\': o += "\\\\"; break;
+      case '\n': o += "\\n"; break;
+      case '\r': o += "\\r"; break;
+      case '\t': o += "\\t"; break;
+      default:
+        if (static_cast<unsigned char>(c) < 0x20) {
+          char buffer[8];
+          std::snprintf(buffer, sizeof(buffer), "\\u%04x", c);
+          o += buffer;
+        } else {
+          o += c;
+        }
+    }
+  }
+  o += '"';
+}
+// {"a":..,"b":..} — 소멸자가 닫는다.
+class JObject {
+ public:
+  explicit JObject(std::string& out) : out_(out) { out_ += '{'; }
+  ~JObject() { out_ += '}'; }
+  JObject(const JObject&) = delete;
+  JObject& operator=(const JObject&) = delete;
+  std::string& key(const char* name) {
+    if (!first_) out_ += ',';
+    first_ = false;
+    out_ += '"';
+    out_ += name;
+    out_ += "\":";
+    return out_;
+  }
+ private:
+  std::string& out_;
+  bool first_ = true;
+};
+template <class C, class F>
+void jarray(std::string& o, const C& items, F write) {
+  o += '[';
+  bool first = true;
+  for (const auto& item : items) {
+    if (!first) o += ',';
+    first = false;
+    write(o, item);
+  }
+  o += ']';
+}
+const auto jnum_item = [](std::string& o, double v) { jnum(o, v); };
+
+void json(std::string& o, const msgs::Header& h) {
+  JObject j(o);
+  jnum(j.key("stamp"), h.stamp);
+  jstr(j.key("frame_id"), h.frame_id);
+}
+void json(std::string& o, const msgs::Vector3& v) {
+  JObject j(o);
+  jnum(j.key("x"), v.x);
+  jnum(j.key("y"), v.y);
+  jnum(j.key("z"), v.z);
+}
+void json(std::string& o, const msgs::Point& v) {
+  JObject j(o);
+  jnum(j.key("x"), v.x);
+  jnum(j.key("y"), v.y);
+  jnum(j.key("z"), v.z);
+}
+void json(std::string& o, const msgs::Quaternion& q) {
+  JObject j(o);
+  jnum(j.key("x"), q.x);
+  jnum(j.key("y"), q.y);
+  jnum(j.key("z"), q.z);
+  jnum(j.key("w"), q.w);
+}
+void json(std::string& o, const msgs::Pose& p) {
+  JObject j(o);
+  json(j.key("position"), p.position);
+  json(j.key("orientation"), p.orientation);
+}
+void json(std::string& o, const msgs::Twist& t) {
+  JObject j(o);
+  json(j.key("linear"), t.linear);
+  json(j.key("angular"), t.angular);
+}
+void json(std::string& o, const msgs::TransformStamped& t) {
+  JObject j(o);
+  json(j.key("header"), t.header);
+  jstr(j.key("child_frame_id"), t.child_frame_id);
+  {
+    std::string& out = j.key("transform");
+    JObject tj(out);
+    json(tj.key("translation"), t.transform.translation);
+    json(tj.key("rotation"), t.transform.rotation);
+  }
+}
+void json(std::string& o, const msgs::TFMessage& m) {
+  JObject j(o);
+  jarray(j.key("transforms"), m.transforms, [](std::string& out, const auto& t) { json(out, t); });
+}
+void json(std::string& o, const msgs::String& m) {
+  JObject j(o);
+  jstr(j.key("data"), m.data);
+}
+void json(std::string& o, const msgs::Bool& m) {
+  JObject j(o);
+  jbool(j.key("data"), m.data);
+}
+void json(std::string& o, const msgs::Empty&) { o += "{}"; }
+void json(std::string& o, const msgs::PoseStamped& m) {
+  JObject j(o);
+  json(j.key("header"), m.header);
+  json(j.key("pose"), m.pose);
+}
+void json(std::string& o, const msgs::PoseWithCovarianceStamped& m) {
+  JObject j(o);
+  json(j.key("header"), m.header);
+  {
+    std::string& out = j.key("pose");
+    JObject pj(out);
+    json(pj.key("pose"), m.pose.pose);
+    jarray(pj.key("covariance"), m.pose.covariance, jnum_item);
+  }
+}
+void json(std::string& o, const msgs::LaserScan& m) {
+  JObject j(o);
+  json(j.key("header"), m.header);
+  jnum(j.key("angle_min"), m.angle_min);
+  jnum(j.key("angle_max"), m.angle_max);
+  jnum(j.key("angle_increment"), m.angle_increment);
+  jnum(j.key("range_min"), m.range_min);
+  jnum(j.key("range_max"), m.range_max);
+  jarray(j.key("ranges"), m.ranges, jnum_item);
+  jarray(j.key("intensities"), m.intensities, jnum_item);
+}
+void json(std::string& o, const msgs::Image& m) {
+  JObject j(o);
+  json(j.key("header"), m.header);
+  jint(j.key("width"), m.width);
+  jint(j.key("height"), m.height);
+  jstr(j.key("encoding"), m.encoding);
+  jint(j.key("step"), m.step);
+  jint(j.key("data_bytes"), static_cast<long long>(m.data.size()));  // 픽셀은 내보내지 않는다
+}
+void json(std::string& o, const msgs::Imu& m) {
+  JObject j(o);
+  json(j.key("header"), m.header);
+  json(j.key("orientation"), m.orientation);
+  json(j.key("angular_velocity"), m.angular_velocity);
+  json(j.key("linear_acceleration"), m.linear_acceleration);
+}
+void json(std::string& o, const msgs::Odometry& m) {
+  JObject j(o);
+  json(j.key("header"), m.header);
+  jstr(j.key("child_frame_id"), m.child_frame_id);
+  json(j.key("pose"), m.pose.pose);
+  json(j.key("twist"), m.twist.twist);
+}
+void json(std::string& o, const msgs::JointState& m) {
+  JObject j(o);
+  json(j.key("header"), m.header);
+  jarray(j.key("name"), m.name, [](std::string& out, const std::string& n) { jstr(out, n); });
+  jarray(j.key("position"), m.position, jnum_item);
+  jarray(j.key("velocity"), m.velocity, jnum_item);
+  jarray(j.key("effort"), m.effort, jnum_item);
+}
+void json(std::string& o, const msgs::OccupancyGrid& m) {
+  JObject j(o);
+  json(j.key("header"), m.header);
+  {
+    std::string& out = j.key("info");
+    JObject ij(out);
+    jnum(ij.key("resolution"), m.info.resolution);
+    jint(ij.key("width"), m.info.width);
+    jint(ij.key("height"), m.info.height);
+    json(ij.key("origin"), m.info.origin);
+  }
+  jarray(j.key("data"), m.data, [](std::string& out, std::int8_t v) { jint(out, v); });
+}
+void json(std::string& o, const msgs::Path& m) {
+  JObject j(o);
+  json(j.key("header"), m.header);
+  jarray(j.key("poses"), m.poses, [](std::string& out, const auto& p) { json(out, p); });
+}
+void json(std::string& o, const msgs::DiagnosticArray& m) {
+  JObject j(o);
+  json(j.key("header"), m.header);
+  jarray(j.key("status"), m.status, [](std::string& out, const msgs::DiagnosticStatus& s) {
+    JObject sj(out);
+    jint(sj.key("level"), s.level);
+    jstr(sj.key("name"), s.name);
+    jstr(sj.key("message"), s.message);
+    jstr(sj.key("hardware_id"), s.hardware_id);
+    std::string& values = sj.key("values");
+    JObject vj(values);
+    for (const auto& kv : s.values) {
+      jstr(vj.key(kv.key.c_str()), kv.value);
+    }
+  });
+}
+void json(std::string& o, const msgs::Log& m) {
+  JObject j(o);
+  jnum(j.key("stamp"), m.stamp);
+  jint(j.key("level"), m.level);
+  jstr(j.key("name"), m.name);
+  jstr(j.key("msg"), m.msg);
+  jstr(j.key("file"), m.file);
+  jstr(j.key("function"), m.function);
+  jint(j.key("line"), m.line);
+}
+void json(std::string& o, const ParameterEvent& e) {
+  JObject j(o);
+  jstr(j.key("node"), e.node);
+  jstr(j.key("name"), e.name);
+  jbool(j.key("declared"), e.declared);
+  if (e.old_value) {
+    jstr(j.key("old_value"), param_to_string(*e.old_value));
+  }
+  jstr(j.key("new_value"), param_to_string(e.new_value));
+}
+
 // decode 함수는 T 또는 optional<T>를 돌려준다. 끝까지 읽었는지(reader.ok)는 여기서 한 번만 본다.
 // Decode는 캡처 없는 람다 타입 (C++20부터 기본 생성 가능).
 template <class T, class Decode>
@@ -460,72 +811,115 @@ TopicType entry(Kind kind, Decode) {
       return value ? std::make_shared<const T>(std::move(*value)) : nullptr;
     }
   };
-  type.publish = [](TopicRegistry& topics, const std::string& topic, std::shared_ptr<const void> message,
-                    QoS qos) {
-    topics.publish<T>(topic, std::static_pointer_cast<const T>(std::move(message)), qos);
-  };
-  type.subscribe = [](TopicRegistry& topics, const std::string& topic,
-                      std::function<void(const void*)> callback, QoS qos) {
-    return topics
-        .subscribe<T>(topic, [callback = std::move(callback)](const T& message) { callback(&message); }, qos)
-        .base();
-  };
+  type.to_json = [](std::string& out, const void* message) { json(out, *static_cast<const T*>(message)); };
+  detail::fill_routing<T>(type);
   return type;
 }
 
-// 메시지 타입 하나 = 이 표의 한 줄. Kind 숫자는 브라우저(www/app.js)와 공유하므로 바꾸지 않는다.
-const std::vector<TopicType>& table() {
-  static const std::vector<TopicType> types{
-      entry<msgs::Twist>(Kind::Twist, [](Reader& r) { return decode_twist(r); }),
-      entry<msgs::String>(Kind::String, [](Reader& r) { return decode_string(r); }),
-      entry<msgs::TFMessage>(Kind::TF, [](Reader& r) { return decode_tf(r); }),
-      entry<msgs::LaserScan>(Kind::Scan, [](Reader& r) { return decode_scan(r); }),
-      entry<msgs::Imu>(Kind::Imu, [](Reader& r) { return decode_imu(r); }),
-      entry<msgs::Odometry>(Kind::Odometry, [](Reader& r) { return decode_odometry(r); }),
-      entry<msgs::JointState>(Kind::JointState, [](Reader& r) { return decode_joint_state(r); }),
-      entry<msgs::OccupancyGrid>(Kind::Grid, [](Reader& r) { return decode_grid(r); }),
-      entry<msgs::Path>(Kind::Path, [](Reader& r) { return decode_path(r); }),
-      entry<msgs::DiagnosticArray>(Kind::Diagnostics, [](Reader& r) { return decode_diagnostics(r); }),
-      entry<msgs::Log>(Kind::Log, [](Reader& r) { return decode_log(r); }),
-      entry<msgs::PoseStamped>(Kind::Pose, [](Reader& r) { return decode_pose_stamped(r); }),
-      entry<msgs::PoseWithCovarianceStamped>(Kind::PoseCov, [](Reader& r) { return decode_pose_covariance(r); }),
-      entry<msgs::Empty>(Kind::Empty, [](Reader&) { return msgs::Empty{}; }),
-      entry<msgs::Bool>(Kind::Bool, [](Reader& r) { return decode_bool(r); }),
-      entry<msgs::Image>(Kind::Image, [](Reader& r) { return decode_image(r); }),
-  };
-  return types;
+// 등록된 타입 표. 내장 타입으로 시작하고 register_topic_type으로 늘어난다.
+// 주소가 바뀌지 않도록 deque에 둔다 (찾은 포인터를 오래 들고 있어도 된다).
+struct Registry {
+  Registry() {
+    // Kind 숫자는 브라우저(www/app.js)·bag 파일과 공유하므로 바꾸지 않는다.
+    for (auto type : {
+             entry<msgs::Twist>(Kind::Twist, [](Reader& r) { return decode_twist(r); }),
+             entry<msgs::String>(Kind::String, [](Reader& r) { return decode_string(r); }),
+             entry<msgs::TFMessage>(Kind::TF, [](Reader& r) { return decode_tf(r); }),
+             entry<msgs::LaserScan>(Kind::Scan, [](Reader& r) { return decode_scan(r); }),
+             entry<msgs::Imu>(Kind::Imu, [](Reader& r) { return decode_imu(r); }),
+             entry<msgs::Odometry>(Kind::Odometry, [](Reader& r) { return decode_odometry(r); }),
+             entry<msgs::JointState>(Kind::JointState, [](Reader& r) { return decode_joint_state(r); }),
+             entry<msgs::OccupancyGrid>(Kind::Grid, [](Reader& r) { return decode_grid(r); }),
+             entry<msgs::Path>(Kind::Path, [](Reader& r) { return decode_path(r); }),
+             entry<msgs::DiagnosticArray>(Kind::Diagnostics, [](Reader& r) { return decode_diagnostics(r); }),
+             entry<msgs::Log>(Kind::Log, [](Reader& r) { return decode_log(r); }),
+             entry<msgs::PoseStamped>(Kind::Pose, [](Reader& r) { return decode_pose_stamped(r); }),
+             entry<msgs::PoseWithCovarianceStamped>(Kind::PoseCov, [](Reader& r) { return decode_pose_covariance(r); }),
+             entry<msgs::Empty>(Kind::Empty, [](Reader&) { return msgs::Empty{}; }),
+             entry<msgs::Bool>(Kind::Bool, [](Reader& r) { return decode_bool(r); }),
+             entry<msgs::Image>(Kind::Image, [](Reader& r) { return decode_image(r); }),
+             entry<ParameterEvent>(Kind::ParameterEvent, [](Reader& r) { return decode_parameter_event(r); }),
+         }) {
+      add_locked(type);
+    }
+  }
+
+  void add_locked(const TopicType& type) {
+    types.push_back(type);
+    const TopicType* stored = &types.back();
+    by_kind[static_cast<std::uint8_t>(type.kind)] = stored;
+    by_type.emplace(type.type, stored);
+    by_name.emplace(std::string(type.name), stored);
+  }
+
+  std::shared_mutex mutex;
+  std::deque<TopicType> types;
+  std::array<const TopicType*, 256> by_kind{};
+  std::unordered_map<std::type_index, const TopicType*> by_type;
+  std::unordered_map<std::string, const TopicType*> by_name;
+};
+
+Registry& registry() {
+  static Registry instance;
+  return instance;
 }
 
 }  // namespace
 
 const TopicType* find_topic_type(Kind kind) {
-  for (const auto& type : table()) {
-    if (type.kind == kind) {
-      return &type;
-    }
-  }
-  return nullptr;
+  auto& r = registry();
+  std::shared_lock lock(r.mutex);
+  return r.by_kind[static_cast<std::uint8_t>(kind)];
 }
 
 const TopicType* find_topic_type(std::string_view name) {
-  for (const auto& type : table()) {
-    if (type.name == name) {
-      return &type;
-    }
-  }
-  return nullptr;
+  auto& r = registry();
+  std::shared_lock lock(r.mutex);
+  const auto found = r.by_name.find(std::string(name));
+  return found == r.by_name.end() ? nullptr : found->second;
 }
 
 const TopicType* find_topic_type(std::type_index type) {
-  static const auto by_type = [] {
-    std::unordered_map<std::type_index, const TopicType*> result;
-    for (const auto& entry : table()) {
-      result.emplace(entry.type, &entry);
-    }
-    return result;
-  }();
-  const auto found = by_type.find(type);
-  return found == by_type.end() ? nullptr : found->second;
+  auto& r = registry();
+  std::shared_lock lock(r.mutex);
+  const auto found = r.by_type.find(type);
+  return found == r.by_type.end() ? nullptr : found->second;
+}
+
+std::vector<const TopicType*> topic_types() {
+  auto& r = registry();
+  std::shared_lock lock(r.mutex);
+  std::vector<const TopicType*> result;
+  for (const auto& type : r.types) {
+    result.push_back(&type);
+  }
+  return result;
+}
+
+void register_topic_type(const TopicType& type) {
+  if (type.name.empty() || type.encode == nullptr || type.decode == nullptr || type.publish == nullptr ||
+      type.subscribe == nullptr) {
+    throw std::invalid_argument("register_topic_type: 이름과 encode/decode/publish/subscribe가 필요하다");
+  }
+  auto& r = registry();
+  std::unique_lock lock(r.mutex);
+  const TopicType* by_kind = r.by_kind[static_cast<std::uint8_t>(type.kind)];
+  const auto by_type = r.by_type.find(type.type);
+  if (by_kind != nullptr && by_kind->type == type.type) {
+    return;  // 같은 타입을 같은 kind로 다시 등록: 그대로 둔다
+  }
+  if (by_kind != nullptr) {
+    throw std::invalid_argument("register_topic_type: kind " + std::to_string(static_cast<int>(type.kind)) +
+                                "은 이미 " + std::string(by_kind->name) + "이 쓰고 있다");
+  }
+  if (by_type != r.by_type.end()) {
+    throw std::invalid_argument("register_topic_type: " + std::string(type.name) + "은 이미 kind " +
+                                std::to_string(static_cast<int>(by_type->second->kind)) + "으로 등록돼 있다");
+  }
+  if (r.by_name.count(std::string(type.name)) != 0) {
+    throw std::invalid_argument("register_topic_type: 이름 '" + std::string(type.name) + "'이 이미 있다");
+  }
+  r.add_locked(type);
 }
 
 }  // namespace srf::net

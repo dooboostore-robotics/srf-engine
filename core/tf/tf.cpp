@@ -1,5 +1,7 @@
 #include "srf/tf/tf.hpp"
 
+#include "srf/log/log.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -32,7 +34,7 @@ void Buffer::set_transform(const std::string& parent, const std::string& child, 
     std::lock_guard<std::mutex> lock(mutex_);
     auto parent_it = parent_.find(child);
     if (parent_it != parent_.end() && parent_it->second != parent) {
-      std::fprintf(stderr, "[srf/tf] 좌표계 '%s'의 부모가 '%s'에서 '%s'로 바뀌었다 (이전 이력은 버린다)\n",
+      system_log(LogLevel::Warn, "srf.tf", "좌표계 '%s'의 부모가 '%s'에서 '%s'로 바뀌었다 (이전 이력은 버린다)",
                    child.c_str(), parent_it->second.c_str(), parent.c_str());
       forget_locked(child);
     }

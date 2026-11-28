@@ -1,5 +1,7 @@
 #include "srf/time/timer.hpp"
 
+#include "srf/log/log.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -79,9 +81,9 @@ void run_timer(const std::shared_ptr<TimerManagerState>& state, const std::share
     timer->callback();
     timer->calls.fetch_add(1, std::memory_order_relaxed);
   } catch (const std::exception& error) {
-    std::fprintf(stderr, "[srf] timer '%s' callback failed: %s\n", timer->name.c_str(), error.what());
+    system_log(LogLevel::Error, "srf.timer", "timer '%s' callback failed: %s", timer->name.c_str(), error.what());
   } catch (...) {
-    std::fprintf(stderr, "[srf] timer '%s' callback failed: unknown exception\n", timer->name.c_str());
+    system_log(LogLevel::Error, "srf.timer", "timer '%s' callback failed: unknown exception", timer->name.c_str());
   }
   timer->last_runtime_us.store(
       std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started).count(),

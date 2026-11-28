@@ -21,6 +21,12 @@
 
 #include "test_framework.hpp"
 
+struct TestBattery {
+  double voltage = 0.0;
+  double percent = 0.0;
+};
+SRF_MESSAGE_NAME(TestBattery, "test_robot/Battery")
+
 using namespace std::chrono_literals;
 
 SRF_TEST(net_protocol_frame_roundtrip) {
@@ -658,4 +664,64 @@ SRF_TEST(net_rpc_action_roundtrip) {
   action_server.shutdown();
   client.shutdown();
   server.shutdown();
+}
+
+SRF_TEST(net_user_topic_type_registration_and_peer_delivery) {
+  srf::net::register_topic_type<TestBattery>(
+      64, [](srf::net::RpcWriter& w, const TestBattery& m) { w.f64(m.voltage); w.f64(m.percent); },
+      [](srf::net::RpcReader& r, TestBattery& m) {
+        m.voltage = r.f64();
+        m.percent = r.f64();
+        return true;
+      },
+      [](std::string& out, const TestBattery& m) { out += "{\"voltage\":" + std::to_string(m.voltage) + "}"; });
+  const auto* codec = srf::net::find_topic_type("test_robot/Battery");
+  CHECK(codec != nullptr);
+  CHECK(codec == srf::net::find_topic_type(static_cast<srf::net::Kind>(64)));
+  CHECK(codec->to_json != nullptr);
+  // 같은 kind를 다른 타입이 쓰면 거부한다. 같은 등록을 반복하는 것은 괜찮다.
+  CHECK_THROWS_AS(srf::net::register_topic_type<srf::msgs::Pose2D>(
+                      64, [](srf::net::RpcWriter&, const srf::msgs::Pose2D&) {},
+                      [](srf::net::RpcReader&, srf::msgs::Pose2D&) { return true; }),
+                  std::invalid_argument);
+
+  srf::Context server(peer_server_options("robot"));
+  srf::Context client(peer_client_options("viz", server.peer_network()->port()));
+  std::atomic<double> voltage{0.0};
+  std::atomic<bool> got_param{false};
+  std::mutex mutex;
+  std::condition_variable cv;
+  client.topics().subscribe<TestBattery>("battery", [&](const TestBattery& m) {
+    voltage = m.voltage;
+    cv.notify_all();
+  }, srf::QOS_KEEP_ALL);
+  client.topics().subscribe<srf::ParameterEvent>("parameter_events", [&](const srf::ParameterEvent& e) {
+    if (e.name == "speed") {
+      got_param = true;
+      cv.notify_all();
+    }
+  }, srf::QOS_KEEP_ALL);
+  std::unique_lock<std::mutex> lock(mutex);
+  for (int i = 0; i < 40 && (voltage.load() == 0.0 || !got_param.load()); ++i) {
+    server.topics().publish("battery", TestBattery{12.3, 80.0});
+    server.topics().publish("parameter_events", srf::ParameterEvent{"robot", "speed", false, 0.1, 0.2});
+    cv.wait_for(lock, 50ms);
+  }
+  CHECK_NEAR(12.3, voltage.load(), 1e-9);  // 사용자 타입이 프로세스 사이로 간다
+  CHECK(got_param.load());                  // 파라미터 이벤트도 (내장 코덱)
+  lock.unlock();
+  client.shutdown();
+  server.shutdown();
+}
+
+SRF_TEST(net_topic_type_json) {
+  const auto* codec = srf::net::find_topic_type("nav_msgs/Odometry");
+  CHECK(codec != nullptr && codec->to_json != nullptr);
+  srf::msgs::Odometry odom;
+  odom.header = {1.5, "odom"};
+  odom.pose.pose.position.x = 2.0;
+  std::string json;
+  codec->to_json(json, &odom);
+  CHECK(json.find("\"frame_id\":\"odom\"") != std::string::npos);
+  CHECK(json.find("\"x\":2") != std::string::npos);
 }

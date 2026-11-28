@@ -37,9 +37,33 @@ struct LogFormat {
   std::source_location location;
 };
 
+namespace detail {
+template <class... Args>
+std::string format_printf(const char* format, Args&&... args) {
+  if constexpr (sizeof...(Args) == 0) {
+    return std::string(format ? format : "");
+  } else {
+    const int size = std::snprintf(nullptr, 0, format, args...);
+    if (size <= 0) {
+      return std::string(format ? format : "");
+    }
+    std::string result(static_cast<std::size_t>(size), '\0');
+    std::snprintf(result.data(), result.size() + 1, format, args...);
+    return result;
+  }
+}
+}  // namespace detail
+
 // 콘솔에 한 줄 쓴다. 별도 스레드가 모아서 쓰므로 부른 스레드(제어 루프)를 막지 않는다.
 // 큐가 넘치면 버리고 버린 개수를 다음 줄에 알린다. FATAL은 바로 쓴다.
 void write_console(LogLevel level, std::string_view name, std::string_view message);
+
+// 노드 밖(엔진 내부: 실행기, 타이머, 네트워크, TF)의 로그. 노드 로그와 같은 형식으로 콘솔에 쓴다.
+//   srf::system_log(srf::LogLevel::Warn, "srf.net", "잘못된 주소: %s", text.c_str());
+template <class... Args>
+void system_log(LogLevel level, std::string_view name, const char* format, Args&&... args) {
+  write_console(level, name, detail::format_printf(format, std::forward<Args>(args)...));
+}
 
 // 노드의 로거: 콘솔과 rosout 토픽으로 같이 내보낸다. 수준 미만은 어디에도 나가지 않는다.
 // 메시지는 printf 형식이다: logger.info("v=%.2f", v). (std::string을 넘길 때는 .c_str()을 쓴다)
@@ -129,17 +153,7 @@ class NodeLogger {
 
   template <class... Args>
   static std::string format_string(const char* format, Args&&... args) {
-    if constexpr (sizeof...(Args) == 0) {
-      return std::string(format ? format : "");
-    } else {
-      const int size = std::snprintf(nullptr, 0, format, args...);
-      if (size <= 0) {
-        return std::string(format ? format : "");
-      }
-      std::string result(static_cast<std::size_t>(size), '\0');
-      std::snprintf(result.data(), result.size() + 1, format, args...);
-      return result;
-    }
+    return detail::format_printf(format, std::forward<Args>(args)...);
   }
 
   bool allow(const std::source_location& location, double seconds);

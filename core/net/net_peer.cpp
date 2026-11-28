@@ -1,5 +1,7 @@
 #include "srf/net/net_peer.hpp"
 
+#include "srf/log/log.hpp"
+
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <netinet/in.h>
@@ -515,7 +517,7 @@ struct PeerNetwork::Impl {
     std::string host;
     std::uint16_t port = 9000;
     if (!parse_endpoint(text, host, port)) {
-      std::fprintf(stderr, "[srf] PeerNetwork: 잘못된 peer 주소: %s\n", text.c_str());
+      system_log(LogLevel::Error, "srf.net", "잘못된 peer 주소: %s", text.c_str());
       return;
     }
     while (!stopping.load()) {
@@ -658,7 +660,7 @@ struct PeerNetwork::Impl {
       subscriptions = topics;
     }
     if (peer_debug()) {
-      std::fprintf(stderr, "[peer] subscribe %zu topics: %s\n", topics.size(),
+      system_log(LogLevel::Debug, "srf.net", "subscribe %zu topics: %s", topics.size(),
                    join_lines(topics).c_str());
     }
     std::vector<std::shared_ptr<Peer>> snapshot;
@@ -935,7 +937,7 @@ struct PeerNetwork::Impl {
       }
       std::lock_guard<std::mutex> lock(latched_mutex);
       if (missing_codecs.insert(topic).second) {
-        std::fprintf(stderr, "[srf] PeerNetwork: '%s' 타입(%s)에 토픽 코덱이 없어 원격으로 보내지 않는다\n",
+        system_log(LogLevel::Warn, "srf.net", "\'%s\' 타입(%s)에 토픽 코덱이 없어 원격으로 보내지 않는다 (srf::net::register_topic_type)",
                      topic.c_str(), type.name());
       }
       return;
@@ -1059,7 +1061,7 @@ struct PeerNetwork::Impl {
           peer.subscriptions = std::move(requested);
         }
         if (peer_debug()) {
-          std::fprintf(stderr, "[peer] got __subscribe: %s\n", text.c_str());
+          system_log(LogLevel::Debug, "srf.net", "got __subscribe: %s", text.c_str());
         }
         std::lock_guard<std::mutex> lock(latched_mutex);
         for (const auto& topic : added) {
@@ -1170,7 +1172,7 @@ void Peer::send(std::shared_ptr<const Frame> frame) {
         ++dropped;
         if (!warned_backpressure) {
           warned_backpressure = true;
-          std::fprintf(stderr, "[srf] PeerNetwork: %s 보내기 큐가 가득 차 KEEP_ALL 프레임을 버린다\n", endpoint.c_str());
+          system_log(LogLevel::Warn, "srf.net", "%s 보내기 큐가 가득 차 KEEP_ALL 프레임을 버린다", endpoint.c_str());
         }
         return;
       }

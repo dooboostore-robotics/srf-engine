@@ -1,5 +1,7 @@
 #include "srf/nodes/robot_state_publisher.hpp"
 
+#include "srf/log/log.hpp"
+
 #include <cstdio>
 #include <utility>
 #include <vector>
@@ -16,7 +18,7 @@ bool is_valid_urdf(const std::string& text) {
     (void)parse_urdf(text);
     return true;
   } catch (const UrdfError& error) {
-    std::fprintf(stderr, "[srf] robot_description을 받아들이지 않는다: %s\n", error.what());
+    system_log(LogLevel::Warn, "robot_state_publisher", "robot_description을 받아들이지 않는다: %s", error.what());
     return false;
   }
 }
