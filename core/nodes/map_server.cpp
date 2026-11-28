@@ -1,12 +1,12 @@
-#include "krosc/nodes/map_server.hpp"
+#include "srf/nodes/map_server.hpp"
 
 #include <filesystem>
 #include <utility>
 
-#include "krosc/nodes/map_io.hpp"
-#include "krosc/qos.hpp"
+#include "srf/nodes/map_io.hpp"
+#include "srf/qos.hpp"
 
-namespace krosc::nodes {
+namespace srf::nodes {
 
 MapServer::MapServer(Context& context, std::string name, std::map<std::string, ParamValue> parameters)
     : Node(context, std::move(name), std::move(parameters)),
@@ -78,4 +78,4 @@ void MapServer::publish_grid(msgs::OccupancyGrid grid) {
   publish(topic_name_.value(), std::move(grid), QOS_LATCHED);
 }
 
-}  // namespace krosc::nodes
+}  // namespace srf::nodes

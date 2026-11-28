@@ -1,4 +1,4 @@
-#include "krosc/control/joint_trajectory_controller.hpp"
+#include "srf/control/joint_trajectory_controller.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -6,10 +6,10 @@
 #include <thread>
 #include <utility>
 
-#include "krosc/tf/math.hpp"
-#include "krosc/qos.hpp"
+#include "srf/tf/math.hpp"
+#include "srf/qos.hpp"
 
-namespace krosc::control {
+namespace srf::control {
 
 JointTrajectoryController::~JointTrajectoryController() {
   if (action_) {
@@ -303,4 +303,4 @@ msgs::control::FollowJointTrajectoryResult JointTrajectoryController::execute(Ha
   return result;
 }
 
-}  // namespace krosc::control
+}  // namespace srf::control

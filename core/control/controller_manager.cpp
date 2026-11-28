@@ -1,15 +1,15 @@
-#include "krosc/control/controller_manager.hpp"
+#include "srf/control/controller_manager.hpp"
 
 #include <algorithm>
 #include <exception>
 #include <utility>
 
-#include "krosc/control/diff_drive_controller.hpp"
-#include "krosc/control/forward_command_controller.hpp"
-#include "krosc/control/joint_state_broadcaster.hpp"
-#include "krosc/control/joint_trajectory_controller.hpp"
+#include "srf/control/diff_drive_controller.hpp"
+#include "srf/control/forward_command_controller.hpp"
+#include "srf/control/joint_state_broadcaster.hpp"
+#include "srf/control/joint_trajectory_controller.hpp"
 
-namespace krosc::control {
+namespace srf::control {
 
 namespace {
 
@@ -51,7 +51,7 @@ ControllerManager::ControllerManager(Context& context, std::string name,
                              hardware_plugin_.value());
   }
   hardware_ = owned_hardware_.get();
-  const ControlInfo info{hardware_name_.value(), hardware_plugin_.value(), "krosc"};
+  const ControlInfo info{hardware_name_.value(), hardware_plugin_.value(), "srf"};
   if (!hardware_->on_init(info)) {
     throw std::runtime_error("controller_manager: hardware on_init failed");
   }
@@ -409,4 +409,4 @@ ControllerRegistry builtin_controllers() {
   return registry;
 }
 
-}  // namespace krosc::control
+}  // namespace srf::control

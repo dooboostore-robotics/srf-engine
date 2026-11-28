@@ -9,7 +9,7 @@
 #include <utility>
 #include <vector>
 
-namespace krosctest {
+namespace srftest {
 
 struct TestCase {
   std::string name;
@@ -66,18 +66,18 @@ inline void check_true(bool value, const char* text, const char* file, int line)
   }
 }
 
-}  // namespace krosctest
+}  // namespace srftest
 
-#define KROSC_TEST(name)                                                        \
+#define SRF_TEST(name)                                                        \
   static void name();                                                           \
-  static ::krosctest::Registrar krosc_test_registrar_##name(#name, name);        \
+  static ::srftest::Registrar srf_test_registrar_##name(#name, name);        \
   static void name()
 
-#define CHECK(condition) ::krosctest::check_true((condition), #condition, __FILE__, __LINE__)
+#define CHECK(condition) ::srftest::check_true((condition), #condition, __FILE__, __LINE__)
 #define CHECK_EQ(expected, actual) \
-  ::krosctest::check_eq((expected), (actual), #expected, #actual, __FILE__, __LINE__)
+  ::srftest::check_eq((expected), (actual), #expected, #actual, __FILE__, __LINE__)
 #define CHECK_NEAR(expected, actual, tolerance) \
-  ::krosctest::check_near((expected), (actual), (tolerance), __FILE__, __LINE__)
+  ::srftest::check_near((expected), (actual), (tolerance), __FILE__, __LINE__)
 
 #define CHECK_THROWS_AS(expression, ExceptionType)                            \
   do {                                                                        \
@@ -88,7 +88,7 @@ inline void check_true(bool value, const char* text, const char* file, int line)
       caught = true;                                                          \
     } catch (...) {                                                           \
     }                                                                         \
-    ::krosctest::check_true(caught, "expected exception " #ExceptionType " from " #expression, __FILE__, __LINE__); \
+    ::srftest::check_true(caught, "expected exception " #ExceptionType " from " #expression, __FILE__, __LINE__); \
   } while (false)
 
 #define CHECK_NOTHROW(expression)                                             \
@@ -99,5 +99,5 @@ inline void check_true(bool value, const char* text, const char* file, int line)
     } catch (...) {                                                           \
       threw = true;                                                           \
     }                                                                         \
-    ::krosctest::check_true(!threw, "unexpected exception from " #expression, __FILE__, __LINE__); \
+    ::srftest::check_true(!threw, "unexpected exception from " #expression, __FILE__, __LINE__); \
   } while (false)

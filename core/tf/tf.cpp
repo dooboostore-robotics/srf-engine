@@ -1,4 +1,4 @@
-#include "krosc/tf/tf.hpp"
+#include "srf/tf/tf.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -9,7 +9,7 @@
 #include <unordered_set>
 #include <utility>
 
-namespace krosc {
+namespace srf {
 
 namespace {
 constexpr double kEpsilon = 1e-9;
@@ -32,7 +32,7 @@ void Buffer::set_transform(const std::string& parent, const std::string& child, 
     std::lock_guard<std::mutex> lock(mutex_);
     auto parent_it = parent_.find(child);
     if (parent_it != parent_.end() && parent_it->second != parent) {
-      std::fprintf(stderr, "[krosc/tf] 좌표계 '%s'의 부모가 '%s'에서 '%s'로 바뀌었다 (이전 이력은 버린다)\n",
+      std::fprintf(stderr, "[srf/tf] 좌표계 '%s'의 부모가 '%s'에서 '%s'로 바뀌었다 (이전 이력은 버린다)\n",
                    child.c_str(), parent_it->second.c_str(), parent.c_str());
       forget_locked(child);
     }
@@ -357,4 +357,4 @@ void Buffer::forget_locked(const std::string& child) {
   clear_history_locked(child);
 }
 
-}  // namespace krosc
+}  // namespace srf

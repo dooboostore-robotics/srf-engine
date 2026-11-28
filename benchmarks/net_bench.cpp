@@ -12,10 +12,10 @@
 #include <thread>
 #include <vector>
 
-#include "krosc/context.hpp"
-#include "krosc/msgs.hpp"
-#include "krosc/net/net_peer.hpp"
-#include "krosc/qos.hpp"
+#include "srf/context.hpp"
+#include "srf/msgs.hpp"
+#include "srf/net/net_peer.hpp"
+#include "srf/qos.hpp"
 
 namespace {
 
@@ -25,7 +25,7 @@ double micros(Clock::duration duration) {
   return std::chrono::duration<double, std::micro>(duration).count();
 }
 
-void wait_connected(krosc::Context& client, int count = 1) {
+void wait_connected(srf::Context& client, int count = 1) {
   const auto deadline = Clock::now() + std::chrono::seconds(3);
   while (Clock::now() < deadline) {
     if (static_cast<int>(client.peer_network()->peer_endpoints().size()) >= count) {
@@ -35,20 +35,20 @@ void wait_connected(krosc::Context& client, int count = 1) {
   }
 }
 
-std::unique_ptr<krosc::Context> make_listener(const std::string& name) {
-  krosc::Context::Options options;
+std::unique_ptr<srf::Context> make_listener(const std::string& name) {
+  srf::Context::Options options;
   options.network.name = name;
   options.network.host = "127.0.0.1";
   options.network.port = 0;
-  return std::make_unique<krosc::Context>(options);
+  return std::make_unique<srf::Context>(options);
 }
 
-std::unique_ptr<krosc::Context> make_client(const std::string& name, std::uint16_t port) {
-  krosc::Context::Options options;
+std::unique_ptr<srf::Context> make_client(const std::string& name, std::uint16_t port) {
+  srf::Context::Options options;
   options.network.name = name;
   options.network.servers = {"127.0.0.1:" + std::to_string(port)};
   options.network.rpc_timeout_sec = 3.0;
-  return std::make_unique<krosc::Context>(options);
+  return std::make_unique<srf::Context>(options);
 }
 
 void print_latency(const char* label, std::vector<double> samples) {
@@ -66,22 +66,22 @@ void print_latency(const char* label, std::vector<double> samples) {
 
 void bench_latency() {
   auto server_holder = make_listener("bench_latency_server");
-  krosc::Context& server = *server_holder;
+  srf::Context& server = *server_holder;
   const std::uint16_t port = server.peer_network()->port();
   auto client_holder = make_client("bench_latency_client", port);
-  krosc::Context& client = *client_holder;
+  srf::Context& client = *client_holder;
   wait_connected(client);
   std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
   std::mutex mutex;
   std::condition_variable cv;
   std::uint64_t received = 0;
-  server.topics().subscribe<krosc::msgs::String>(
-      "ping", [&](const krosc::msgs::String& message) {
-        server.topics().publish("pong", krosc::msgs::String{message.data}, krosc::QOS_DEFAULT);
+  server.topics().subscribe<srf::msgs::String>(
+      "ping", [&](const srf::msgs::String& message) {
+        server.topics().publish("pong", srf::msgs::String{message.data}, srf::QOS_DEFAULT);
       });
-  client.topics().subscribe<krosc::msgs::String>(
-      "pong", [&](const krosc::msgs::String&) {
+  client.topics().subscribe<srf::msgs::String>(
+      "pong", [&](const srf::msgs::String&) {
         {
           std::lock_guard<std::mutex> lock(mutex);
           ++received;
@@ -94,7 +94,7 @@ void bench_latency() {
   samples.reserve(300);
   for (std::uint64_t i = 0; i < 300; ++i) {
     const auto start = Clock::now();
-    client.topics().publish("ping", krosc::msgs::String{std::to_string(i)}, krosc::QOS_DEFAULT);
+    client.topics().publish("ping", srf::msgs::String{std::to_string(i)}, srf::QOS_DEFAULT);
     std::unique_lock<std::mutex> lock(mutex);
     if (!cv.wait_for(lock, std::chrono::seconds(1), [&] { return received == i + 1; })) {
       std::printf("latency timeout at %llu\n", static_cast<unsigned long long>(i));
@@ -108,18 +108,18 @@ void bench_latency() {
 // 처리량은 손실 없이 재야 하므로 KEEP_ALL (기본 KEEP_LAST 10이면 몰아 보낸 앞부분이 버려진다).
 void bench_throughput() {
   auto server_holder = make_listener("bench_bulk_server");
-  krosc::Context& server = *server_holder;
+  srf::Context& server = *server_holder;
   const std::uint16_t port = server.peer_network()->port();
   auto client_holder = make_client("bench_bulk_client", port);
-  krosc::Context& client = *client_holder;
+  srf::Context& client = *client_holder;
   wait_connected(client);
   std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
   std::atomic<std::uint64_t> received{0};
   const std::string payload(1024, 'x');
-  server.topics().subscribe<krosc::msgs::String>(
-      "bulk", [&](const krosc::msgs::String&) { received.fetch_add(1); },
-      krosc::QOS_KEEP_ALL);
+  server.topics().subscribe<srf::msgs::String>(
+      "bulk", [&](const srf::msgs::String&) { received.fetch_add(1); },
+      srf::QOS_KEEP_ALL);
 
   constexpr std::uint64_t kTotal = 5000;
   constexpr std::uint64_t kBatch = 256;
@@ -128,7 +128,7 @@ void bench_throughput() {
   for (std::uint64_t sent = 0; sent < kTotal; sent += kBatch) {
     const std::uint64_t end = std::min(kTotal, sent + kBatch);
     for (std::uint64_t i = sent; i < end; ++i) {
-      client.topics().publish("bulk", krosc::msgs::String{payload}, krosc::QOS_KEEP_ALL);
+      client.topics().publish("bulk", srf::msgs::String{payload}, srf::QOS_KEEP_ALL);
     }
     const auto deadline = Clock::now() + std::chrono::seconds(3);
     while (received.load() < end && Clock::now() < deadline) {
@@ -146,15 +146,15 @@ void bench_throughput() {
 
 void bench_fanout(int clients_count) {
   auto server_holder = make_listener("bench_fanout_server");
-  krosc::Context& server = *server_holder;
+  srf::Context& server = *server_holder;
   const std::uint16_t port = server.peer_network()->port();
-  std::vector<std::unique_ptr<krosc::Context>> clients;
+  std::vector<std::unique_ptr<srf::Context>> clients;
   std::vector<std::atomic<std::uint64_t>> received(static_cast<std::size_t>(clients_count));
   for (int i = 0; i < clients_count; ++i) {
     clients.push_back(make_client("bench_fanout_" + std::to_string(i), port));
-    clients.back()->topics().subscribe<krosc::msgs::String>(
-        "fanout", [&, i](const krosc::msgs::String&) { received[static_cast<std::size_t>(i)].fetch_add(1); },
-        krosc::QOS_KEEP_ALL);
+    clients.back()->topics().subscribe<srf::msgs::String>(
+        "fanout", [&, i](const srf::msgs::String&) { received[static_cast<std::size_t>(i)].fetch_add(1); },
+        srf::QOS_KEEP_ALL);
   }
   for (auto& client : clients) {
     wait_connected(*client);
@@ -168,8 +168,8 @@ void bench_fanout(int clients_count) {
   for (std::uint64_t sent = 0; sent < kTotal; sent += kBatch) {
     const std::uint64_t end = std::min(kTotal, sent + kBatch);
     for (std::uint64_t i = sent; i < end; ++i) {
-      server.topics().publish("fanout", krosc::msgs::String{std::to_string(i)},
-                              krosc::QOS_KEEP_ALL);
+      server.topics().publish("fanout", srf::msgs::String{std::to_string(i)},
+                              srf::QOS_KEEP_ALL);
     }
     const auto deadline = Clock::now() + std::chrono::seconds(3);
     for (;;) {
@@ -200,22 +200,22 @@ void bench_fanout(int clients_count) {
 
 void bench_rpc() {
   auto server_holder = make_listener("bench_rpc_server");
-  krosc::Context& server = *server_holder;
+  srf::Context& server = *server_holder;
   const std::uint16_t port = server.peer_network()->port();
   auto client_holder = make_client("bench_rpc_client", port);
-  krosc::Context& client = *client_holder;
+  srf::Context& client = *client_holder;
   wait_connected(client);
   std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
-  auto service = server.services().create_service<krosc::msgs::String, krosc::msgs::String>(
-      "bench_echo", [](const krosc::msgs::String& request) { return request; });
+  auto service = server.services().create_service<srf::msgs::String, srf::msgs::String>(
+      "bench_echo", [](const srf::msgs::String& request) { return request; });
 
   std::vector<double> samples;
   samples.reserve(500);
   for (int i = 0; i < 500; ++i) {
     const auto start = Clock::now();
-    const auto response = client.services().call<krosc::msgs::String, krosc::msgs::String>(
-        "bench_echo", krosc::msgs::String{std::to_string(i)});
+    const auto response = client.services().call<srf::msgs::String, srf::msgs::String>(
+        "bench_echo", srf::msgs::String{std::to_string(i)});
     (void)response;
     samples.push_back(micros(Clock::now() - start));
   }
@@ -226,7 +226,7 @@ void bench_rpc() {
 }  // namespace
 
 int main(int argc, char** argv) {
-  std::printf("krosc net benchmark (localhost loopback)\n");
+  std::printf("srf net benchmark (localhost loopback)\n");
   bench_latency();
   bench_throughput();
   int clients = 3;

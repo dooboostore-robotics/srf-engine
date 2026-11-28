@@ -1,11 +1,11 @@
-#include "krosc/log/log.hpp"
+#include "srf/log/log.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <utility>
 
-namespace krosc {
+namespace srf {
 
 std::string_view log_level_name(LogLevel level) {
   switch (level) {
@@ -65,4 +65,4 @@ void NodeLogger::write(LogLevel level, std::string message, const std::source_lo
   }
 }
 
-}  // namespace krosc
+}  // namespace srf

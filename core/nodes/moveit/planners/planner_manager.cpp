@@ -1,6 +1,6 @@
-#include "krosc/nodes/moveit/planners/planner_manager.hpp"
+#include "srf/nodes/moveit/planners/planner_manager.hpp"
 
-namespace krosc::moveit {
+namespace srf::moveit {
 
 PlanningResult MoveItPlannerPlugin::run(const PlanningRequest& request, bool cartesian) const {
   PlanningResult result;
@@ -25,4 +25,4 @@ PlanningResult MoveItPlannerPlugin::run(const PlanningRequest& request, bool car
   return result;
 }
 
-}  // namespace krosc::moveit
+}  // namespace srf::moveit

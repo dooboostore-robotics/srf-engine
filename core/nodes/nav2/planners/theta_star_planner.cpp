@@ -1,4 +1,4 @@
-#include "krosc/nodes/nav2/planners/theta_star_planner.hpp"
+#include "srf/nodes/nav2/planners/theta_star_planner.hpp"
 
 #include <cmath>
 #include <map>
@@ -6,7 +6,7 @@
 #include <queue>
 #include <utility>
 
-namespace krosc::nodes::nav2 {
+namespace srf::nodes::nav2 {
 
 void ThetaStarPlanner::configure(Node& node, const std::string& name) {
   NavPlannerPlugin::configure(node, name);
@@ -94,4 +94,4 @@ std::vector<std::pair<double, double>> ThetaStarPlanner::create_plan(const Costm
   throw PlannerError(msgs::nav2::ComputePathToPoseResult::NO_VALID_PATH, "ThetaStar: 길이 없다");
 }
 
-}  // namespace krosc::nodes::nav2
+}  // namespace srf::nodes::nav2

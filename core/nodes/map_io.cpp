@@ -1,4 +1,4 @@
-#include "krosc/nodes/map_io.hpp"
+#include "srf/nodes/map_io.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -13,9 +13,9 @@
 #include <utility>
 #include <vector>
 
-#include "krosc/tf/math.hpp"
+#include "srf/tf/math.hpp"
 
-namespace krosc::nodes {
+namespace srf::nodes {
 
 namespace {
 
@@ -215,7 +215,7 @@ std::string save_map(const msgs::OccupancyGrid& grid, const std::string& path_wi
     if (!stream) {
       throw MapIoError("PGM을 쓸 수 없다: " + image.string());
     }
-    stream << "P5\n# CREATOR: krosc map_saver " << std::fixed << std::setprecision(3) << info.resolution
+    stream << "P5\n# CREATOR: srf map_saver " << std::fixed << std::setprecision(3) << info.resolution
            << " m/pix\n" << info.width << " " << info.height << "\n255\n";
     for (int y = static_cast<int>(info.height) - 1; y >= 0; --y) {
       for (std::uint32_t x = 0; x < info.width; ++x) {
@@ -245,4 +245,4 @@ std::string save_map(const msgs::OccupancyGrid& grid, const std::string& path_wi
   return yaml.string();
 }
 
-}  // namespace krosc::nodes
+}  // namespace srf::nodes

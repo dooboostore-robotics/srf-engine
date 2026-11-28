@@ -1,19 +1,19 @@
-#include "krosc/net/rpc_codec.hpp"
+#include "srf/net/rpc_codec.hpp"
 
-#include "krosc/msgs.hpp"
+#include "srf/msgs.hpp"
 
-namespace krosc::msgs::codec {
+namespace srf::msgs::codec {
 
 void register_arm_rpc_codecs() {
   net::register_rpc_codec<msgs::ArmResetRequest>(
-      "krosc_ws/srv/ArmReset_Request",
+      "srf_default_ws/srv/ArmReset_Request",
       [](net::RpcWriter& w, const msgs::ArmResetRequest& value) { w.str(value.target); },
       [](net::RpcReader& r, msgs::ArmResetRequest& value) {
         value.target = r.str();
         return true;
       });
   net::register_rpc_codec<msgs::ArmResetResponse>(
-      "krosc_ws/srv/ArmReset_Response",
+      "srf_default_ws/srv/ArmReset_Response",
       [](net::RpcWriter& w, const msgs::ArmResetResponse& value) {
         w.u8(value.success ? 1U : 0U);
         w.str(value.message);
@@ -24,7 +24,7 @@ void register_arm_rpc_codecs() {
         return true;
       });
   net::register_rpc_codec<msgs::BuzzerRequest>(
-      "krosc_ws/srv/Buzzer_Request",
+      "srf_default_ws/srv/Buzzer_Request",
       [](net::RpcWriter& w, const msgs::BuzzerRequest& value) {
         w.u32(static_cast<std::uint32_t>(value.frequency));
         w.u32(static_cast<std::uint32_t>(value.duration));
@@ -35,7 +35,7 @@ void register_arm_rpc_codecs() {
         return true;
       });
   net::register_rpc_codec<msgs::BuzzerResponse>(
-      "krosc_ws/srv/Buzzer_Response",
+      "srf_default_ws/srv/Buzzer_Response",
       [](net::RpcWriter& w, const msgs::BuzzerResponse& value) {
         w.u8(value.success ? 1U : 0U);
         w.str(value.message);
@@ -47,4 +47,4 @@ void register_arm_rpc_codecs() {
       });
 }
 
-}  // namespace krosc::msgs::codec
+}  // namespace srf::msgs::codec

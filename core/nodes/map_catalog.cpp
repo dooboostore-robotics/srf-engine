@@ -1,7 +1,7 @@
-#include "krosc/nodes/map_catalog.hpp"
+#include "srf/nodes/map_catalog.hpp"
 
-#include "krosc/msgs/nav2_srv.hpp"
-#include "krosc/msgs/rcl_interfaces.hpp"
+#include "srf/msgs/nav2_srv.hpp"
+#include "srf/msgs/rcl_interfaces.hpp"
 
 #include <algorithm>
 #include <ctime>
@@ -10,9 +10,9 @@
 #include <string>
 #include <utility>
 
-#include "krosc/qos.hpp"
+#include "srf/qos.hpp"
 
-namespace krosc::nodes {
+namespace srf::nodes {
 
 namespace {
 
@@ -349,4 +349,4 @@ msgs::Bool MapCatalog::on_set_slam_mode(const msgs::String& request) {
   return msgs::Bool{applied};
 }
 
-}  // namespace krosc::nodes
+}  // namespace srf::nodes

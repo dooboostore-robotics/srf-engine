@@ -1,10 +1,10 @@
-#include "krosc/nodes/robot_state_publisher.hpp"
+#include "srf/nodes/robot_state_publisher.hpp"
 
 #include <cstdio>
 #include <utility>
 #include <vector>
 
-namespace krosc::nodes {
+namespace srf::nodes {
 
 namespace {
 
@@ -16,7 +16,7 @@ bool is_valid_urdf(const std::string& text) {
     (void)parse_urdf(text);
     return true;
   } catch (const UrdfError& error) {
-    std::fprintf(stderr, "[krosc] robot_description을 받아들이지 않는다: %s\n", error.what());
+    std::fprintf(stderr, "[srf] robot_description을 받아들이지 않는다: %s\n", error.what());
     return false;
   }
 }
@@ -111,4 +111,4 @@ void RobotStatePublisher::on_joint_states(const msgs::JointState& message) {
   tf_.send_transform(transforms);
 }
 
-}  // namespace krosc::nodes
+}  // namespace srf::nodes

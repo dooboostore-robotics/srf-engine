@@ -1,9 +1,9 @@
-#include "krosc/nodes/moveit/planners/cartesian_planner.hpp"
+#include "srf/nodes/moveit/planners/cartesian_planner.hpp"
 
-namespace krosc::moveit {
+namespace srf::moveit {
 
 PlanningResult CartesianPlanner::plan(const PlanningRequest& request) {
   return run(request, request.cartesian);
 }
 
-}  // namespace krosc::moveit
+}  // namespace srf::moveit

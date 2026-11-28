@@ -1,10 +1,10 @@
-#include "krosc/executor.hpp"
+#include "srf/executor.hpp"
 
 #include <cstdio>
 #include <exception>
 #include <utility>
 
-namespace krosc {
+namespace srf {
 
 Executor::Executor(std::size_t threads) : threads_(threads) {
   if (threads_ > 0) {
@@ -25,9 +25,9 @@ void Executor::post(std::function<void()> task) {
     try {
       task();
     } catch (const std::exception& error) {
-      std::fprintf(stderr, "[krosc] inline task failed: %s\n", error.what());
+      std::fprintf(stderr, "[srf] inline task failed: %s\n", error.what());
     } catch (...) {
-      std::fprintf(stderr, "[krosc] inline task failed: unknown exception\n");
+      std::fprintf(stderr, "[srf] inline task failed: unknown exception\n");
     }
     return;
   }
@@ -93,9 +93,9 @@ void Executor::worker_loop() {
     try {
       task();
     } catch (const std::exception& error) {
-      std::fprintf(stderr, "[krosc] executor task failed: %s\n", error.what());
+      std::fprintf(stderr, "[srf] executor task failed: %s\n", error.what());
     } catch (...) {
-      std::fprintf(stderr, "[krosc] executor task failed: unknown exception\n");
+      std::fprintf(stderr, "[srf] executor task failed: unknown exception\n");
     }
     {
       std::lock_guard<std::mutex> lock(mutex_);
@@ -141,11 +141,11 @@ void Strand::drain() {
     try {
       task();
     } catch (const std::exception& error) {
-      std::fprintf(stderr, "[krosc] strand task failed: %s\n", error.what());
+      std::fprintf(stderr, "[srf] strand task failed: %s\n", error.what());
     } catch (...) {
-      std::fprintf(stderr, "[krosc] strand task failed: unknown exception\n");
+      std::fprintf(stderr, "[srf] strand task failed: unknown exception\n");
     }
   }
 }
 
-}  // namespace krosc
+}  // namespace srf

@@ -1,12 +1,12 @@
-#include "krosc/nodes/velocity_smoother.hpp"
+#include "srf/nodes/velocity_smoother.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <utility>
 
-#include "krosc/qos.hpp"
+#include "srf/qos.hpp"
 
-namespace krosc::nodes {
+namespace srf::nodes {
 
 namespace {
 double approach(double current, double target, double max_delta) {
@@ -73,4 +73,4 @@ void VelocitySmoother::tick() {
   publish(cmd_vel_out_topic_.value(), output, QOS_COMMAND);
 }
 
-}  // namespace krosc::nodes
+}  // namespace srf::nodes

@@ -1,8 +1,8 @@
-#include "krosc/net/rpc_codec.hpp"
+#include "srf/net/rpc_codec.hpp"
 
-#include "krosc/msgs/nav2_srv.hpp"
+#include "srf/msgs/nav2_srv.hpp"
 
-namespace krosc::msgs::codec {
+namespace srf::msgs::codec {
 
 void register_nav2_rpc_codecs() {
   net::register_rpc_codec<nav2::LoadMapRequest>(
@@ -69,4 +69,4 @@ void register_nav2_rpc_codecs() {
       });
 }
 
-}  // namespace krosc::msgs::codec
+}  // namespace srf::msgs::codec

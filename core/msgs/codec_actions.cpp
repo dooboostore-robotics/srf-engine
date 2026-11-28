@@ -1,18 +1,18 @@
-#include "krosc/net/rpc.hpp"
+#include "srf/net/rpc.hpp"
 
 #include <any>
 #include <cstdint>
 #include <vector>
 
-#include "krosc/action_types.hpp"
-#include "krosc/msgs/control_msgs.hpp"
-#include "krosc/msgs/moveit_msgs.hpp"
-#include "krosc/msgs/nav2_msgs.hpp"
-#include "krosc/net/rpc_codec.hpp"
+#include "srf/action_types.hpp"
+#include "srf/msgs/control_msgs.hpp"
+#include "srf/msgs/moveit_msgs.hpp"
+#include "srf/msgs/nav2_msgs.hpp"
+#include "srf/net/rpc_codec.hpp"
 
 #include "codec_util.hpp"
 
-namespace krosc::msgs::codec {
+namespace srf::msgs::codec {
 
 namespace {
 
@@ -68,14 +68,14 @@ void register_action_rpc_codecs() {
   using net::RpcWriter;
 
   net::register_rpc_codec<SendGoalResponse>(
-      "krosc/action/SendGoalResponse",
+      "srf/action/SendGoalResponse",
       [](RpcWriter& w, const SendGoalResponse& value) { w.u8(value.accepted ? 1U : 0U); },
       [](RpcReader& r, SendGoalResponse& value) {
         value.accepted = r.u8() != 0;
         return true;
       });
   net::register_rpc_codec<CancelGoalResponse>(
-      "krosc/action/CancelGoalResponse",
+      "srf/action/CancelGoalResponse",
       [](RpcWriter& w, const CancelGoalResponse& value) { w.u8(value.canceled ? 1U : 0U); },
       [](RpcReader& r, CancelGoalResponse& value) {
         value.canceled = r.u8() != 0;
@@ -493,4 +493,4 @@ void register_action_rpc_codecs() {
   net::register_action_codec(std::move(navigate_through_poses));
 }
 
-}  // namespace krosc::msgs::codec
+}  // namespace srf::msgs::codec

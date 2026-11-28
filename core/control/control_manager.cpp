@@ -1,4 +1,4 @@
-#include "krosc/control/control_manager.hpp"
+#include "srf/control/control_manager.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -6,7 +6,7 @@
 #include <limits>
 #include <utility>
 
-namespace krosc::control {
+namespace srf::control {
 
 namespace {
 
@@ -52,7 +52,7 @@ bool ControlManager::start(bool run_loop) {
     return false;
   }
   for (auto& entry : entries_) {
-    const ControlInfo info{entry.name, "control", "krosc"};
+    const ControlInfo info{entry.name, "control", "srf"};
     if (!entry.control->on_init(info) || !entry.control->on_activate()) {
       ++hook_failures_;
       stop();
@@ -178,4 +178,4 @@ double ControlManager::next_due() const {
   return due;
 }
 
-}  // namespace krosc::control
+}  // namespace srf::control

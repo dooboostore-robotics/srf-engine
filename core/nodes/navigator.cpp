@@ -1,4 +1,4 @@
-#include "krosc/nodes/navigator.hpp"
+#include "srf/nodes/navigator.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -10,11 +10,11 @@
 #include <utility>
 #include <vector>
 
-#include "krosc/tf/math.hpp"
-#include "krosc/qos.hpp"
-#include "krosc/tf/tf_ros.hpp"
+#include "srf/tf/math.hpp"
+#include "srf/qos.hpp"
+#include "srf/tf/tf_ros.hpp"
 
-namespace krosc::nodes {
+namespace srf::nodes {
 
 namespace {
 
@@ -661,4 +661,4 @@ void Navigator::tick() {
   }
 }
 
-}  // namespace krosc::nodes
+}  // namespace srf::nodes

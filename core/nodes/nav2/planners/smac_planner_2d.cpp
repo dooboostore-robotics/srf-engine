@@ -1,11 +1,11 @@
-#include "krosc/nodes/nav2/planners/smac_planner_2d.hpp"
+#include "srf/nodes/nav2/planners/smac_planner_2d.hpp"
 
 #include <cmath>
 #include <map>
 #include <queue>
 #include <utility>
 
-namespace krosc::nodes::nav2 {
+namespace srf::nodes::nav2 {
 
 void SmacPlanner2D::configure(Node& node, const std::string& name) {
   NavPlannerPlugin::configure(node, name);
@@ -110,4 +110,4 @@ std::vector<std::pair<double, double>> SmacPlanner2D::smooth(
   return result;
 }
 
-}  // namespace krosc::nodes::nav2
+}  // namespace srf::nodes::nav2

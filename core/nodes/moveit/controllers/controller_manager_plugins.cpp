@@ -1,15 +1,15 @@
 #include <memory>
 
-#include "krosc/nodes/moveit/controllers/controller_manager.hpp"
-#include "krosc/nodes/moveit/controllers/simple_controller_manager.hpp"
+#include "srf/nodes/moveit/controllers/controller_manager.hpp"
+#include "srf/nodes/moveit/controllers/simple_controller_manager.hpp"
 
-namespace krosc::moveit {
+namespace srf::moveit {
 
 ControllerManagerRegistry builtin_controller_managers() {
   ControllerManagerRegistry registry;
-  registry.add("krosc_moveit/SimpleControllerManager",
+  registry.add("srf_moveit/SimpleControllerManager",
                [] { return std::make_unique<SimpleControllerManager>(); });
   return registry;
 }
 
-}  // namespace krosc::moveit
+}  // namespace srf::moveit

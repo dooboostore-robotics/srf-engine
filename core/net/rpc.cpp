@@ -1,4 +1,4 @@
-#include "krosc/net/rpc.hpp"
+#include "srf/net/rpc.hpp"
 
 #include <cstring>
 #include <map>
@@ -7,7 +7,7 @@
 #include <typeinfo>
 #include <utility>
 
-namespace krosc::net {
+namespace srf::net {
 
 // 도메인 코덱 등록 파일 (engine/core/msgs/rpc_builtin.cpp).
 void register_builtin_rpc_codecs();
@@ -214,7 +214,7 @@ std::vector<std::uint8_t> encode_rpc_request(const std::string& service, std::ty
 
 std::any decode_rpc_request(const std::string& service, const std::string& type_name,
                             const std::uint8_t* data, std::size_t size) {
-  if (type_name == "krosc/action/SendGoalRequest") {
+  if (type_name == "srf/action/SendGoalRequest") {
     const ActionCodec* codec = find_action_codec(action_name_from_service(service));
     if (codec == nullptr) {
       return {};
@@ -232,7 +232,7 @@ std::any decode_rpc_request(const std::string& service, const std::string& type_
     }
     return std::any(std::move(request));
   }
-  if (type_name == "krosc/action/CancelGoalRequest") {
+  if (type_name == "srf/action/CancelGoalRequest") {
     RpcReader reader(data, size);
     CancelGoalRequest request;
     request.goal_id = reader.str();
@@ -330,4 +330,4 @@ std::optional<ActionEvent> decode_action_event(const std::string& topic,
   return event;
 }
 
-}  // namespace krosc::net
+}  // namespace srf::net

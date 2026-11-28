@@ -1,9 +1,9 @@
 find_package(Threads REQUIRED)
 
-add_library(krosc_core STATIC
+add_library(srf_core STATIC
   core/context.cpp
   core/executor.cpp
-  core/krosc.cpp
+  core/app.cpp
   core/log/log.cpp
   core/net/topic_codec.cpp
   core/net/net_protocol.cpp
@@ -73,20 +73,20 @@ add_library(krosc_core STATIC
   core/nodes/moveit/controllers/simple_controller_manager.cpp
 )
 
-add_library(krosc::core ALIAS krosc_core)
+add_library(srf::core ALIAS srf_core)
 
-target_include_directories(krosc_core
+target_include_directories(srf_core
   PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>
 )
 
-target_link_libraries(krosc_core PUBLIC Threads::Threads)
-target_compile_features(krosc_core PUBLIC cxx_std_20)
-target_compile_options(krosc_core PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(srf_core PUBLIC Threads::Threads)
+target_compile_features(srf_core PUBLIC cxx_std_20)
+target_compile_options(srf_core PRIVATE -Wall -Wextra -Wpedantic)
 
-if(KROSC_BUILD_TESTS)
-  add_executable(krosc_core_tests
+if(SRF_BUILD_TESTS)
+  add_executable(srf_core_tests
     tests/test_main.cpp
     tests/test_topics.cpp
     tests/test_timers.cpp
@@ -103,19 +103,19 @@ if(KROSC_BUILD_TESTS)
     tests/test_managers.cpp
     tests/test_concurrency.cpp
   )
-  target_link_libraries(krosc_core_tests PRIVATE krosc::core)
-  target_compile_options(krosc_core_tests PRIVATE -Wall -Wextra -Wpedantic)
-  add_test(NAME krosc_core_tests COMMAND krosc_core_tests)
+  target_link_libraries(srf_core_tests PRIVATE srf::core)
+  target_compile_options(srf_core_tests PRIVATE -Wall -Wextra -Wpedantic)
+  add_test(NAME srf_core_tests COMMAND srf_core_tests)
 endif()
 
-if(KROSC_BUILD_BENCH)
-  add_executable(krosc_bench benchmarks/bench.cpp)
-  target_link_libraries(krosc_bench PRIVATE krosc::core)
-  add_executable(krosc_nav2_bench benchmarks/nav2_bench.cpp)
-  target_link_libraries(krosc_nav2_bench PRIVATE krosc::core)
-  add_executable(krosc_net_bench benchmarks/net_bench.cpp)
-  target_link_libraries(krosc_net_bench PRIVATE krosc::core Threads::Threads)
+if(SRF_BUILD_BENCH)
+  add_executable(srf_bench benchmarks/bench.cpp)
+  target_link_libraries(srf_bench PRIVATE srf::core)
+  add_executable(srf_nav2_bench benchmarks/nav2_bench.cpp)
+  target_link_libraries(srf_nav2_bench PRIVATE srf::core)
+  add_executable(srf_net_bench benchmarks/net_bench.cpp)
+  target_link_libraries(srf_net_bench PRIVATE srf::core Threads::Threads)
 endif()
 
-install(TARGETS krosc_core ARCHIVE DESTINATION lib)
+install(TARGETS srf_core ARCHIVE DESTINATION lib)
 install(DIRECTORY include/ DESTINATION include)

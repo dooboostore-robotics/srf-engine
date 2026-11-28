@@ -1,4 +1,4 @@
-#include "krosc/sensor/sensor_manager.hpp"
+#include "srf/sensor/sensor_manager.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -6,7 +6,7 @@
 #include <limits>
 #include <utility>
 
-namespace krosc::sensor {
+namespace srf::sensor {
 
 namespace {
 
@@ -127,4 +127,4 @@ double SensorManager::next_due() const {
   return due;
 }
 
-}  // namespace krosc::sensor
+}  // namespace srf::sensor

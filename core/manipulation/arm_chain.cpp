@@ -1,4 +1,4 @@
-#include "krosc/manipulation/arm_chain.hpp"
+#include "srf/manipulation/arm_chain.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -7,9 +7,9 @@
 #include <map>
 #include <set>
 
-#include "krosc/tf/math.hpp"
+#include "srf/tf/math.hpp"
 
-namespace krosc::manipulation {
+namespace srf::manipulation {
 
 namespace {
 
@@ -677,4 +677,4 @@ std::optional<Trajectory> plan_trajectory(const ArmChain& chain, const std::arra
   return trajectory;
 }
 
-}  // namespace krosc::manipulation
+}  // namespace srf::manipulation

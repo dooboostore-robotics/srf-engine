@@ -1,4 +1,4 @@
-#include "krosc/nodes/nav2/bt_navigator.hpp"
+#include "srf/nodes/nav2/bt_navigator.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -7,10 +7,10 @@
 #include <thread>
 #include <utility>
 
-#include "krosc/tf/math.hpp"
-#include "krosc/qos.hpp"
+#include "srf/tf/math.hpp"
+#include "srf/qos.hpp"
 
-namespace krosc::nodes::nav2 {
+namespace srf::nodes::nav2 {
 
 namespace {
 constexpr double kPi = 3.14159265358979323846;
@@ -494,4 +494,4 @@ msgs::nav2::NavigateToPoseResult BtNavigator::execute(NavigateHandle& handle) {
   }
 }
 
-}  // namespace krosc::nodes::nav2
+}  // namespace srf::nodes::nav2

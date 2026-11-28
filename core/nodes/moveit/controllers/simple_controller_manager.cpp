@@ -1,6 +1,6 @@
-#include "krosc/nodes/moveit/controllers/simple_controller_manager.hpp"
+#include "srf/nodes/moveit/controllers/simple_controller_manager.hpp"
 
-namespace krosc::moveit {
+namespace srf::moveit {
 
 bool SimpleControllerManager::initialize(Node& node, const std::string& name,
                                          const std::vector<std::string>& joints) {
@@ -30,4 +30,4 @@ bool SimpleControllerManager::cancel(const std::shared_ptr<FollowJointTrajectory
   return handle ? handle->cancel() : false;
 }
 
-}  // namespace krosc::moveit
+}  // namespace srf::moveit

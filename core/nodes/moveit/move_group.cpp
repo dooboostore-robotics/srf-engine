@@ -1,4 +1,4 @@
-#include "krosc/nodes/moveit/move_group.hpp"
+#include "srf/nodes/moveit/move_group.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -9,12 +9,12 @@
 #include <thread>
 #include <utility>
 
-#include "krosc/tf/math.hpp"
-#include "krosc/qos.hpp"
-#include "krosc/control/controller_manager.hpp"
-#include "krosc/urdf.hpp"
+#include "srf/tf/math.hpp"
+#include "srf/qos.hpp"
+#include "srf/control/controller_manager.hpp"
+#include "srf/urdf.hpp"
 
-namespace krosc::moveit {
+namespace srf::moveit {
 
 namespace {
 
@@ -108,11 +108,11 @@ MoveGroup::MoveGroup(Context& context, std::string name, std::map<std::string, P
       min_tcp_z_(declare_parameter<double>("min_tcp_z", 0.02)),
       arm_stop_topic_(declare_parameter<std::string>("arm_stop_topic", "arm_stop")),
       kinematics_plugin_(declare_parameter<std::string>("kinematics.plugin",
-                                                        "krosc_moveit/ArmChainKinematics")),
+                                                        "srf_moveit/ArmChainKinematics")),
       planner_plugin_(declare_parameter<std::string>("planner.plugin",
-                                                     "krosc_moveit/CartesianPlanner")),
+                                                     "srf_moveit/CartesianPlanner")),
       controller_manager_plugin_(declare_parameter<std::string>(
-          "controller_manager.plugin", "krosc_moveit/SimpleControllerManager")),
+          "controller_manager.plugin", "srf_moveit/SimpleControllerManager")),
       switch_service_(declare_parameter<std::string>(
           "controller_manager.switch_service", "controller_manager/switch_controller")),
       trajectory_controller_(declare_parameter<std::string>(
@@ -704,7 +704,7 @@ void MoveGroup::ensure_trajectory_controller() {
   if (switch_service_.value().empty() || trajectory_controller_.value().empty()) {
     return;
   }
-  krosc::control::SwitchControllerRequest request;
+  srf::control::SwitchControllerRequest request;
   request.start_controllers.push_back(trajectory_controller_.value());
   if (!manual_controller_.value().empty()) {
     request.stop_controllers.push_back(manual_controller_.value());
@@ -712,7 +712,7 @@ void MoveGroup::ensure_trajectory_controller() {
   request.strictness = 1;
   try {
     const auto response =
-        call_service<krosc::control::SwitchControllerRequest, krosc::control::SwitchControllerResponse>(
+        call_service<srf::control::SwitchControllerRequest, srf::control::SwitchControllerResponse>(
             switch_service_.value(), request);
     if (!response.ok) {
       logger().warn("MoveGroup: %s 활성화 실패: %s", trajectory_controller_.value().c_str(),
@@ -1073,4 +1073,4 @@ msgs::moveit::MoveGroupResult MoveGroup::execute_move(const msgs::moveit::MoveGr
   return result;
 }
 
-}  // namespace krosc::moveit
+}  // namespace srf::moveit

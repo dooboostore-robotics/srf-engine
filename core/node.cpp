@@ -1,17 +1,17 @@
-#include "krosc/node.hpp"
+#include "srf/node.hpp"
 
 #include <algorithm>
 #include <exception>
 #include <optional>
 
-#include "krosc/msgs/rcl_interfaces.hpp"
-#include "krosc/parameter_rpc.hpp"
+#include "srf/msgs/rcl_interfaces.hpp"
+#include "srf/parameter_rpc.hpp"
 
 #include <atomic>
 #include <stdexcept>
 #include <utility>
 
-namespace krosc {
+namespace srf {
 
 namespace {
 std::atomic<std::uint64_t> next_node_id{1};
@@ -188,4 +188,4 @@ void Node::shutdown() {
   services_.clear();
 }
 
-}  // namespace krosc
+}  // namespace srf

@@ -1,13 +1,13 @@
-#include "krosc/nodes/nav2/controllers/controller_plugins.hpp"
+#include "srf/nodes/nav2/controllers/controller_plugins.hpp"
 
 #include <memory>
 
-#include "krosc/nodes/nav2/controllers/dwb_local_planner.hpp"
-#include "krosc/nodes/nav2/controllers/mppi_controller.hpp"
-#include "krosc/nodes/nav2/controllers/regulated_pure_pursuit_controller.hpp"
-#include "krosc/nodes/nav2/controllers/rotation_shim_controller.hpp"
+#include "srf/nodes/nav2/controllers/dwb_local_planner.hpp"
+#include "srf/nodes/nav2/controllers/mppi_controller.hpp"
+#include "srf/nodes/nav2/controllers/regulated_pure_pursuit_controller.hpp"
+#include "srf/nodes/nav2/controllers/rotation_shim_controller.hpp"
 
-namespace krosc::nodes::nav2 {
+namespace srf::nodes::nav2 {
 
 ControllerRegistry builtin_controllers() {
   ControllerRegistry registry;
@@ -20,4 +20,4 @@ ControllerRegistry builtin_controllers() {
   return registry;
 }
 
-}  // namespace krosc::nodes::nav2
+}  // namespace srf::nodes::nav2

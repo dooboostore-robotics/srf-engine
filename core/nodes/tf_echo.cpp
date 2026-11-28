@@ -1,8 +1,8 @@
-#include "krosc/nodes/tf_echo.hpp"
+#include "srf/nodes/tf_echo.hpp"
 
 #include <utility>
 
-namespace krosc::nodes {
+namespace srf::nodes {
 
 TfEcho::TfEcho(Context& context, std::string name, std::map<std::string, ParamValue> parameters)
     : Node(context, std::move(name), std::move(parameters)),
@@ -39,4 +39,4 @@ void TfEcho::tick() {
   }
 }
 
-}  // namespace krosc::nodes
+}  // namespace srf::nodes

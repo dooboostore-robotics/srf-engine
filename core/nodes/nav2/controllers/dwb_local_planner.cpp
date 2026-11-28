@@ -1,11 +1,11 @@
-#include "krosc/nodes/nav2/controllers/dwb_local_planner.hpp"
+#include "srf/nodes/nav2/controllers/dwb_local_planner.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <optional>
 #include <utility>
 
-namespace krosc::nodes::nav2 {
+namespace srf::nodes::nav2 {
 
 namespace {
 
@@ -146,4 +146,4 @@ Velocity DWBLocalPlanner::compute_velocity_commands(const Pose2& pose, const Vel
   return best->second;
 }
 
-}  // namespace krosc::nodes::nav2
+}  // namespace srf::nodes::nav2

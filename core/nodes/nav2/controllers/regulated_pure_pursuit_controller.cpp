@@ -1,9 +1,9 @@
-#include "krosc/nodes/nav2/controllers/regulated_pure_pursuit_controller.hpp"
+#include "srf/nodes/nav2/controllers/regulated_pure_pursuit_controller.hpp"
 
 #include <algorithm>
 #include <cmath>
 
-namespace krosc::nodes::nav2 {
+namespace srf::nodes::nav2 {
 
 void RegulatedPurePursuitController::configure(Node& node, const std::string& name) {
   NavControllerPlugin::configure(node, name);
@@ -110,4 +110,4 @@ Velocity RegulatedPurePursuitController::compute_velocity_commands(const Pose2& 
   return Velocity{v, w};
 }
 
-}  // namespace krosc::nodes::nav2
+}  // namespace srf::nodes::nav2

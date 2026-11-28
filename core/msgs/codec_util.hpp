@@ -1,18 +1,18 @@
 #pragma once
 
-// krosc msgs RPC 코덱이 공유하는 바이너리 필드 헬퍼.
+// srf msgs RPC 코덱이 공유하는 바이너리 필드 헬퍼.
 // 전송 계층(net/rpc)은 이 파일을 모른다.
 
 #include <cstdint>
 #include <utility>
 #include <vector>
 
-#include "krosc/msgs.hpp"
-#include "krosc/msgs/control_msgs.hpp"
-#include "krosc/msgs/rcl_interfaces.hpp"
-#include "krosc/net/rpc_codec.hpp"
+#include "srf/msgs.hpp"
+#include "srf/msgs/control_msgs.hpp"
+#include "srf/msgs/rcl_interfaces.hpp"
+#include "srf/net/rpc_codec.hpp"
 
-namespace krosc::msgs::codec {
+namespace srf::msgs::codec {
 
 using net::RpcReader;
 using net::RpcWriter;
@@ -267,4 +267,4 @@ inline msgs::rcl_interfaces::ParameterValue decode_parameter_value(RpcReader& r)
 }
 
 
-}  // namespace krosc::msgs::codec
+}  // namespace srf::msgs::codec

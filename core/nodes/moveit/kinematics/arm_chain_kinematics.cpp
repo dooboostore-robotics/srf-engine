@@ -1,6 +1,6 @@
-#include "krosc/nodes/moveit/kinematics/arm_chain_kinematics.hpp"
+#include "srf/nodes/moveit/kinematics/arm_chain_kinematics.hpp"
 
-namespace krosc::moveit {
+namespace srf::moveit {
 
 KinematicsResult ArmChainKinematics::search_position_ik(const KinematicsQuery& query) const {
   KinematicsResult result;
@@ -17,4 +17,4 @@ msgs::Vector3 ArmChainKinematics::get_position_fk(const std::array<double, 4>& j
   return chain_ == nullptr ? msgs::Vector3{} : chain_->tcp(joints);
 }
 
-}  // namespace krosc::moveit
+}  // namespace srf::moveit

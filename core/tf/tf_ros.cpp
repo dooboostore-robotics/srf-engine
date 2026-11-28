@@ -1,8 +1,8 @@
-#include "krosc/tf/tf_ros.hpp"
+#include "srf/tf/tf_ros.hpp"
 
 #include <utility>
 
-namespace krosc {
+namespace srf {
 
 // Buffer는 자체 락이 있다. 노드 줄에 넣으면 그 노드 콜백이 lookup(timeout)으로 기다리는 동안 TF 갱신도
 // 같은 줄 뒤에서 기다려 항상 timeout이 난다. tf2_ros가 리스너 전용 스레드를 두는 것과 같은 이유로 Reentrant.
@@ -64,4 +64,4 @@ void StaticTransformBroadcaster::send_transform(const std::vector<msgs::Transfor
   node_.publish(TF_STATIC_TOPIC_NAME, std::move(message), QOS_TF_STATIC);
 }
 
-}  // namespace krosc
+}  // namespace srf

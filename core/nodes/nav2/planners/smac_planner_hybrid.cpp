@@ -1,4 +1,4 @@
-#include "krosc/nodes/nav2/planners/smac_planner_hybrid.hpp"
+#include "srf/nodes/nav2/planners/smac_planner_hybrid.hpp"
 
 #include <cmath>
 #include <cstddef>
@@ -9,7 +9,7 @@
 #include <tuple>
 #include <utility>
 
-namespace krosc::nodes::nav2 {
+namespace srf::nodes::nav2 {
 
 namespace {
 
@@ -198,4 +198,4 @@ std::vector<std::pair<double, double>> SmacPlannerHybrid::create_plan(const Cost
                      "SmacHybrid: 길이 없다");
 }
 
-}  // namespace krosc::nodes::nav2
+}  // namespace srf::nodes::nav2

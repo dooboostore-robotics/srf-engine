@@ -1,11 +1,11 @@
-#include "krosc/nodes/nav2/planners/navfn_planner.hpp"
+#include "srf/nodes/nav2/planners/navfn_planner.hpp"
 
 #include <cmath>
 #include <map>
 #include <queue>
 #include <utility>
 
-namespace krosc::nodes::nav2 {
+namespace srf::nodes::nav2 {
 
 void NavfnPlanner::configure(Node& node, const std::string& name) {
   NavPlannerPlugin::configure(node, name);
@@ -65,4 +65,4 @@ std::vector<std::pair<double, double>> NavfnPlanner::create_plan(const Costmap& 
   throw PlannerError(msgs::nav2::ComputePathToPoseResult::NO_VALID_PATH, "Navfn: 길이 없다");
 }
 
-}  // namespace krosc::nodes::nav2
+}  // namespace srf::nodes::nav2

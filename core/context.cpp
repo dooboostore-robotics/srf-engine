@@ -1,9 +1,9 @@
-#include "krosc/context.hpp"
+#include "srf/context.hpp"
 
 #include <memory>
 #include <utility>
 
-namespace krosc {
+namespace srf {
 
 Context::Context() : Context(Options{}) {}
 
@@ -55,4 +55,4 @@ void Context::shutdown() {
   executor_->shutdown();
 }
 
-}  // namespace krosc
+}  // namespace srf

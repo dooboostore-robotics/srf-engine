@@ -1,9 +1,9 @@
-#include "krosc/service.hpp"
+#include "srf/service.hpp"
 
 #include <algorithm>
 #include <vector>
 
-namespace krosc {
+namespace srf {
 
 void ServiceServer::destroy() {
   auto service = service_.lock();
@@ -121,4 +121,4 @@ void ServiceRegistry::shutdown() {
   notify_change(state_);
 }
 
-}  // namespace krosc
+}  // namespace srf

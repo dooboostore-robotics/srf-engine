@@ -1,12 +1,12 @@
-#include "krosc/nodes/nav2/controllers/rotation_shim_controller.hpp"
+#include "srf/nodes/nav2/controllers/rotation_shim_controller.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
-#include "krosc/tf/math.hpp"
+#include "srf/tf/math.hpp"
 
-namespace krosc::nodes::nav2 {
+namespace srf::nodes::nav2 {
 
 namespace {
 constexpr double kPi = 3.14159265358979323846;
@@ -156,4 +156,4 @@ Velocity RotationShimController::compute_velocity_commands(
   return command;
 }
 
-}  // namespace krosc::nodes::nav2
+}  // namespace srf::nodes::nav2

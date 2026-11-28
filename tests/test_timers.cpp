@@ -3,21 +3,21 @@
 #include <memory>
 #include <thread>
 
-#include "krosc/context.hpp"
-#include "krosc/node.hpp"
-#include "krosc/time/time.hpp"
-#include "krosc/time/timer.hpp"
+#include "srf/context.hpp"
+#include "srf/node.hpp"
+#include "srf/time/time.hpp"
+#include "srf/time/timer.hpp"
 
 #include "test_framework.hpp"
 
 using namespace std::chrono_literals;
 
-KROSC_TEST(timer_simulated_period_and_missed) {
-  auto time_source = std::make_shared<krosc::SimulatedTimeSource>();
-  krosc::Context::Options options;
+SRF_TEST(timer_simulated_period_and_missed) {
+  auto time_source = std::make_shared<srf::SimulatedTimeSource>();
+  srf::Context::Options options;
   options.time_source = time_source;
-  krosc::Context context(options);
-  krosc::Node node(context, "timer");
+  srf::Context context(options);
+  srf::Node node(context, "timer");
   int calls = 0;
   auto timer = node.create_timer(0.1, [&] { ++calls; });
   time_source->set(0.05);
@@ -35,14 +35,14 @@ KROSC_TEST(timer_simulated_period_and_missed) {
   CHECK_EQ(3u, timer.calls());
 }
 
-KROSC_TEST(timer_cancel_from_callback) {
-  auto time_source = std::make_shared<krosc::SimulatedTimeSource>();
-  krosc::Context::Options options;
+SRF_TEST(timer_cancel_from_callback) {
+  auto time_source = std::make_shared<srf::SimulatedTimeSource>();
+  srf::Context::Options options;
   options.time_source = time_source;
-  krosc::Context context(options);
-  krosc::Node node(context, "cancel_timer");
+  srf::Context context(options);
+  srf::Node node(context, "cancel_timer");
   int calls = 0;
-  krosc::Timer timer;
+  srf::Timer timer;
   timer = node.create_timer(0.1, [&, timer_ptr = &timer] {
     ++calls;
     timer_ptr->cancel();
@@ -53,13 +53,13 @@ KROSC_TEST(timer_cancel_from_callback) {
   CHECK(timer.canceled());
 }
 
-KROSC_TEST(timer_realtime_runs) {
-  auto time_source = std::make_shared<krosc::SystemTimeSource>();
-  krosc::Context::Options options;
+SRF_TEST(timer_realtime_runs) {
+  auto time_source = std::make_shared<srf::SystemTimeSource>();
+  srf::Context::Options options;
   options.time_source = time_source;
   options.executor_threads = 1;
-  krosc::Context context(options);
-  krosc::Node node(context, "realtime_timer");
+  srf::Context context(options);
+  srf::Node node(context, "realtime_timer");
   std::atomic<int> calls{0};
   auto timer = node.create_timer(0.005, [&] { calls.fetch_add(1, std::memory_order_relaxed); });
   std::this_thread::sleep_for(80ms);
@@ -69,12 +69,12 @@ KROSC_TEST(timer_realtime_runs) {
   CHECK_EQ(0u, context.timers().timer_count());
 }
 
-KROSC_TEST(timer_manager_stats) {
-  auto time_source = std::make_shared<krosc::SimulatedTimeSource>();
-  krosc::Context::Options options;
+SRF_TEST(timer_manager_stats) {
+  auto time_source = std::make_shared<srf::SimulatedTimeSource>();
+  srf::Context::Options options;
   options.time_source = time_source;
-  krosc::Context context(options);
-  krosc::Node node(context, "stats");
+  srf::Context context(options);
+  srf::Node node(context, "stats");
   auto timer = node.create_timer(0.1, [] {});
   time_source->set(0.1);
   const auto stats = context.timers().stats();

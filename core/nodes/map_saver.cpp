@@ -1,13 +1,13 @@
-#include "krosc/nodes/map_saver.hpp"
+#include "srf/nodes/map_saver.hpp"
 
 #include <chrono>
 #include <filesystem>
 #include <thread>
 #include <utility>
 
-#include "krosc/nodes/map_io.hpp"
+#include "srf/nodes/map_io.hpp"
 
-namespace krosc::nodes {
+namespace srf::nodes {
 
 MapSaver::MapSaver(Context& context, std::string name, std::map<std::string, ParamValue> parameters)
     : Node(context, std::move(name), std::move(parameters)),
@@ -81,4 +81,4 @@ bool MapSaver::save(const msgs::nav2::SaveMapRequest& request) {
   }
 }
 
-}  // namespace krosc::nodes
+}  // namespace srf::nodes

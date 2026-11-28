@@ -1,4 +1,4 @@
-#include "krosc/time/timer.hpp"
+#include "srf/time/timer.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -11,7 +11,7 @@
 #include <unordered_map>
 #include <utility>
 
-namespace krosc {
+namespace srf {
 namespace detail {
 
 struct TimerState {
@@ -72,9 +72,9 @@ void run_timer(const std::shared_ptr<TimerManagerState>& state, const std::share
     timer->callback();
     timer->calls.fetch_add(1, std::memory_order_relaxed);
   } catch (const std::exception& error) {
-    std::fprintf(stderr, "[krosc] timer '%s' callback failed: %s\n", timer->name.c_str(), error.what());
+    std::fprintf(stderr, "[srf] timer '%s' callback failed: %s\n", timer->name.c_str(), error.what());
   } catch (...) {
-    std::fprintf(stderr, "[krosc] timer '%s' callback failed: unknown exception\n", timer->name.c_str());
+    std::fprintf(stderr, "[srf] timer '%s' callback failed: unknown exception\n", timer->name.c_str());
   }
   finish_task(state, timer);
 }
@@ -275,4 +275,4 @@ std::vector<TimerManager::TimerStats> TimerManager::stats() const {
   return result;
 }
 
-}  // namespace krosc
+}  // namespace srf

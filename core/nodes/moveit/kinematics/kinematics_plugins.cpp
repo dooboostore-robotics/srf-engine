@@ -1,15 +1,15 @@
 #include <memory>
 
-#include "krosc/nodes/moveit/kinematics/arm_chain_kinematics.hpp"
-#include "krosc/nodes/moveit/kinematics/kinematics_base.hpp"
+#include "srf/nodes/moveit/kinematics/arm_chain_kinematics.hpp"
+#include "srf/nodes/moveit/kinematics/kinematics_base.hpp"
 
-namespace krosc::moveit {
+namespace srf::moveit {
 
 KinematicsRegistry builtin_kinematics() {
   KinematicsRegistry registry;
-  registry.add("krosc_moveit/ArmChainKinematics",
+  registry.add("srf_moveit/ArmChainKinematics",
                [] { return std::make_unique<ArmChainKinematics>(); });
   return registry;
 }
 
-}  // namespace krosc::moveit
+}  // namespace srf::moveit

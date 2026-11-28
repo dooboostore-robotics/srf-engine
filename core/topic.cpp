@@ -1,9 +1,9 @@
-#include "krosc/topic.hpp"
+#include "srf/topic.hpp"
 
 #include <algorithm>
 #include <utility>
 
-namespace krosc {
+namespace srf {
 
 namespace detail {
 
@@ -121,4 +121,4 @@ std::vector<TopicRegistry::TopicInfo> TopicRegistry::topic_info() const {
   return result;
 }
 
-}  // namespace krosc
+}  // namespace srf

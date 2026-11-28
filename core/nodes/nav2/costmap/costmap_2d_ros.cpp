@@ -1,14 +1,14 @@
-#include "krosc/nodes/nav2/costmap/costmap_2d_ros.hpp"
+#include "srf/nodes/nav2/costmap/costmap_2d_ros.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <utility>
 
-#include "krosc/tf/math.hpp"
-#include "krosc/qos.hpp"
+#include "srf/tf/math.hpp"
+#include "srf/qos.hpp"
 
-namespace krosc::nodes::nav2 {
+namespace srf::nodes::nav2 {
 
 namespace {
 
@@ -268,4 +268,4 @@ void Costmap2DROS::publish_costmap() {
   publish(name() + "/costmap", std::move(message), QOS_LATCHED);
 }
 
-}  // namespace krosc::nodes::nav2
+}  // namespace srf::nodes::nav2

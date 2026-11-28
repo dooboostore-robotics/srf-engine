@@ -1,10 +1,10 @@
-#include "krosc/net/rpc_codec.hpp"
+#include "srf/net/rpc_codec.hpp"
 
-#include "krosc/msgs/rcl_interfaces.hpp"
+#include "srf/msgs/rcl_interfaces.hpp"
 
 #include "codec_util.hpp"
 
-namespace krosc::msgs::codec {
+namespace srf::msgs::codec {
 
 void register_parameter_rpc_codecs() {
   net::register_rpc_codec<rcl_interfaces::GetParametersRequest>(
@@ -141,4 +141,4 @@ void register_parameter_rpc_codecs() {
       });
 }
 
-}  // namespace krosc::msgs::codec
+}  // namespace srf::msgs::codec

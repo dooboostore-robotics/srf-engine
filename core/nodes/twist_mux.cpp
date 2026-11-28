@@ -1,9 +1,9 @@
-#include "krosc/nodes/twist_mux.hpp"
+#include "srf/nodes/twist_mux.hpp"
 
 #include <algorithm>
 #include <utility>
 
-namespace krosc::nodes {
+namespace srf::nodes {
 
 TwistMux::TwistMux(Context& context, std::string name, std::map<std::string, ParamValue> parameters)
     : Node(context, std::move(name), std::move(parameters)),
@@ -111,4 +111,4 @@ void TwistMux::on_lock(const std::string& name, const msgs::Bool& flag) {
   it->second.last = now();
 }
 
-}  // namespace krosc::nodes
+}  // namespace srf::nodes

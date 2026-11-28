@@ -2,19 +2,19 @@
 #include <string>
 #include <vector>
 
-#include "krosc/context.hpp"
-#include "krosc/control/control.hpp"
-#include "krosc/control/control_manager.hpp"
-#include "krosc/sensor/sensor.hpp"
-#include "krosc/sensor/sensor_manager.hpp"
+#include "srf/context.hpp"
+#include "srf/control/control.hpp"
+#include "srf/control/control_manager.hpp"
+#include "srf/sensor/sensor.hpp"
+#include "srf/sensor/sensor_manager.hpp"
 
 #include "test_framework.hpp"
 
 namespace {
 
-class FakeSensor final : public krosc::sensor::Sensor {
+class FakeSensor final : public srf::sensor::Sensor {
  public:
-  explicit FakeSensor(krosc::Context& context) : Sensor(context) {}
+  explicit FakeSensor(srf::Context& context) : Sensor(context) {}
   bool fail = false;
   int reads = 0;
   double last_period = 0.0;
@@ -26,7 +26,7 @@ class FakeSensor final : public krosc::sensor::Sensor {
   }
 };
 
-class FakeControl final : public krosc::control::Control {
+class FakeControl final : public srf::control::Control {
  public:
   bool fail_read = false;
   bool fail_write = false;
@@ -34,10 +34,10 @@ class FakeControl final : public krosc::control::Control {
   int writes = 0;
   std::vector<std::string> events;
 
-  std::vector<std::shared_ptr<krosc::control::StateInterface>> export_state_interfaces() override {
+  std::vector<std::shared_ptr<srf::control::StateInterface>> export_state_interfaces() override {
     return {};
   }
-  std::vector<std::shared_ptr<krosc::control::CommandInterface>> export_command_interfaces() override {
+  std::vector<std::shared_ptr<srf::control::CommandInterface>> export_command_interfaces() override {
     return {};
   }
   bool read(double, double) override {
@@ -54,10 +54,10 @@ class FakeControl final : public krosc::control::Control {
 
 }  // namespace
 
-KROSC_TEST(sensor_manager_schedules_period) {
-  krosc::Context context;
+SRF_TEST(sensor_manager_schedules_period) {
+  srf::Context context;
   FakeSensor sensor(context);
-  krosc::sensor::SensorManager manager;
+  srf::sensor::SensorManager manager;
   CHECK(manager.add(sensor, "sensor", 0.1));
   CHECK(!manager.add(sensor, "sensor", 0.1));
   CHECK(!manager.add(sensor, "zero", 0.0));
@@ -79,9 +79,9 @@ KROSC_TEST(sensor_manager_schedules_period) {
   manager.stop();
 }
 
-KROSC_TEST(control_manager_read_hook_write_order) {
+SRF_TEST(control_manager_read_hook_write_order) {
   FakeControl control;
-  krosc::control::ControlManager manager;
+  srf::control::ControlManager manager;
   CHECK(manager.add(control, "control", 0.1, 0.25));
   CHECK(!manager.add(control, "control", 0.1, 0.25));
 

@@ -1,4 +1,4 @@
-#include "krosc/nodes/collision_monitor.hpp"
+#include "srf/nodes/collision_monitor.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -6,9 +6,9 @@
 #include <string>
 #include <utility>
 
-#include "krosc/qos.hpp"
+#include "srf/qos.hpp"
 
-namespace krosc::nodes {
+namespace srf::nodes {
 
 namespace {
 
@@ -306,4 +306,4 @@ void CollisionMonitor::publish_status() {
   publish(status_topic_.value(), msgs::String{text}, QOS_LATCHED);
 }
 
-}  // namespace krosc::nodes
+}  // namespace srf::nodes

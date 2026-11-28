@@ -1,4 +1,4 @@
-#include "krosc/net/net_peer.hpp"
+#include "srf/net/net_peer.hpp"
 
 #include <arpa/inet.h>
 #include <netdb.h>
@@ -25,17 +25,17 @@
 #include <utility>
 #include <vector>
 
-#include "krosc/context.hpp"
-#include "krosc/net/topic_codec.hpp"
-#include "krosc/qos.hpp"
-#include "krosc/net/rpc.hpp"
-#include "krosc/net/rpc_codec.hpp"
+#include "srf/context.hpp"
+#include "srf/net/topic_codec.hpp"
+#include "srf/qos.hpp"
+#include "srf/net/rpc.hpp"
+#include "srf/net/rpc_codec.hpp"
 
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
 #endif
 
-namespace krosc::net {
+namespace srf::net {
 
 namespace {
 
@@ -47,7 +47,7 @@ constexpr std::uint8_t kPeerControl = 4;
 constexpr std::size_t kMaxQueue = 512;
 
 bool peer_debug() {
-  static const bool enabled = std::getenv("KROSC_PEER_DEBUG") != nullptr;
+  static const bool enabled = std::getenv("SRF_PEER_DEBUG") != nullptr;
   return enabled;
 }
 
@@ -471,7 +471,7 @@ struct PeerNetwork::Impl {
     std::string host;
     std::uint16_t port = 9000;
     if (!parse_endpoint(text, host, port)) {
-      std::fprintf(stderr, "[krosc] PeerNetwork: 잘못된 peer 주소: %s\n", text.c_str());
+      std::fprintf(stderr, "[srf] PeerNetwork: 잘못된 peer 주소: %s\n", text.c_str());
       return;
     }
     while (!stopping.load()) {
@@ -653,9 +653,9 @@ struct PeerNetwork::Impl {
     }
     std::string request_name;
     if (request_type == std::type_index(typeid(SendGoalRequest))) {
-      request_name = "krosc/action/SendGoalRequest";
+      request_name = "srf/action/SendGoalRequest";
     } else if (request_type == std::type_index(typeid(CancelGoalRequest))) {
-      request_name = "krosc/action/CancelGoalRequest";
+      request_name = "srf/action/CancelGoalRequest";
     } else {
       const auto name = rpc_type_name(request_type);
       if (!name) {
@@ -891,7 +891,7 @@ struct PeerNetwork::Impl {
       }
       std::lock_guard<std::mutex> lock(latched_mutex);
       if (missing_codecs.insert(topic).second) {
-        std::fprintf(stderr, "[krosc] PeerNetwork: '%s' 타입(%s)에 토픽 코덱이 없어 원격으로 보내지 않는다\n",
+        std::fprintf(stderr, "[srf] PeerNetwork: '%s' 타입(%s)에 토픽 코덱이 없어 원격으로 보내지 않는다\n",
                      topic.c_str(), type.name());
       }
       return;
@@ -1169,4 +1169,4 @@ std::vector<std::string> PeerNetwork::peer_endpoints() const {
 
 bool PeerNetwork::receiving() { return t_origin_peer != nullptr; }
 
-}  // namespace krosc::net
+}  // namespace srf::net

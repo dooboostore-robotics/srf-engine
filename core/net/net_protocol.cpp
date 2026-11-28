@@ -1,4 +1,4 @@
-#include "krosc/net/net_protocol.hpp"
+#include "srf/net/net_protocol.hpp"
 
 #include <arpa/inet.h>
 #include <netdb.h>
@@ -19,7 +19,7 @@
 #define MSG_NOSIGNAL 0
 #endif
 
-namespace krosc::net {
+namespace srf::net {
 
 namespace {
 
@@ -199,4 +199,4 @@ std::optional<std::string> frame_topic(const std::vector<std::uint8_t>& body) {
 }
 
 
-}  // namespace krosc::net
+}  // namespace srf::net

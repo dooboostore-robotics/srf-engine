@@ -1,12 +1,12 @@
-#include "krosc/parameter.hpp"
+#include "srf/parameter.hpp"
 
-#include "krosc/msgs/rcl_interfaces.hpp"
-#include "krosc/parameter_rpc.hpp"
+#include "srf/msgs/rcl_interfaces.hpp"
+#include "srf/parameter_rpc.hpp"
 
 #include <algorithm>
 #include <utility>
 
-namespace krosc {
+namespace srf {
 
 namespace {
 
@@ -198,9 +198,9 @@ void ParameterManager::publish_event(const ParameterEvent& event) const {
   }
 }
 
-}  // namespace krosc
+}  // namespace srf
 
-namespace krosc {
+namespace srf {
 
 namespace rcl = msgs::rcl_interfaces;
 
@@ -287,4 +287,4 @@ ParamValue param_value_from_message(const msgs::rcl_interfaces::ParameterValue& 
   }
 }
 
-}  // namespace krosc
+}  // namespace srf

@@ -1,4 +1,4 @@
-#include "krosc/nodes/nav2/controller_server.hpp"
+#include "srf/nodes/nav2/controller_server.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -6,10 +6,10 @@
 #include <cstdio>
 #include <utility>
 
-#include "krosc/tf/math.hpp"
-#include "krosc/qos.hpp"
+#include "srf/tf/math.hpp"
+#include "srf/qos.hpp"
 
-namespace krosc::nodes::nav2 {
+namespace srf::nodes::nav2 {
 
 namespace {
 double yaw_of(const msgs::Quaternion& q) { return tfmath::yaw_of(q); }
@@ -335,4 +335,4 @@ void ControllerServer::publish_command(
   }
 }
 
-}  // namespace krosc::nodes::nav2
+}  // namespace srf::nodes::nav2

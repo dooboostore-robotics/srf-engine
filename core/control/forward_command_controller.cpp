@@ -1,11 +1,11 @@
-#include "krosc/control/forward_command_controller.hpp"
+#include "srf/control/forward_command_controller.hpp"
 
 #include <algorithm>
 #include <utility>
 
-#include "krosc/qos.hpp"
+#include "srf/qos.hpp"
 
-namespace krosc::control {
+namespace srf::control {
 
 bool ForwardCommandController::on_init(ControllerContext& context) {
   if (!Controller::on_init(context)) {
@@ -95,4 +95,4 @@ std::vector<std::string> ForwardCommandController::command_interface_names() con
   return names;
 }
 
-}  // namespace krosc::control
+}  // namespace srf::control

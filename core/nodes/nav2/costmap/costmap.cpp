@@ -1,11 +1,11 @@
-#include "krosc/nodes/nav2/costmap/costmap.hpp"
+#include "srf/nodes/nav2/costmap/costmap.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <limits>
 
-namespace krosc::nodes::nav2 {
+namespace srf::nodes::nav2 {
 
 namespace {
 struct Kernel {
@@ -153,4 +153,4 @@ msgs::OccupancyGrid Costmap::to_message(const msgs::Header& header) const {
   return message;
 }
 
-}  // namespace krosc::nodes::nav2
+}  // namespace srf::nodes::nav2

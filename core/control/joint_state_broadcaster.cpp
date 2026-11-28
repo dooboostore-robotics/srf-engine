@@ -1,11 +1,11 @@
-#include "krosc/control/joint_state_broadcaster.hpp"
+#include "srf/control/joint_state_broadcaster.hpp"
 
 #include <utility>
 
-#include "krosc/msgs.hpp"
-#include "krosc/qos.hpp"
+#include "srf/msgs.hpp"
+#include "srf/qos.hpp"
 
-namespace krosc::control {
+namespace srf::control {
 
 bool JointStateBroadcaster::on_init(ControllerContext& context) {
   if (!Controller::on_init(context)) {
@@ -56,4 +56,4 @@ void JointStateBroadcaster::update(double time, double period) {
   context().node->publish("joint_states", std::move(message), QOS_DEFAULT);
 }
 
-}  // namespace krosc::control
+}  // namespace srf::control

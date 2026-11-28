@@ -3,16 +3,16 @@
 #include <utility>
 #include <vector>
 
-#include "krosc/cartographer/probability_grid.hpp"
-#include "krosc/cartographer/scan_matcher.hpp"
+#include "srf/cartographer/probability_grid.hpp"
+#include "srf/cartographer/scan_matcher.hpp"
 
 #include "test_framework.hpp"
 
 namespace {
 
-using krosc::cartographer::Pose2;
-using krosc::cartographer::ProbabilityGrid;
-using krosc::cartographer::ScanPoints;
+using srf::cartographer::Pose2;
+using srf::cartographer::ProbabilityGrid;
+using srf::cartographer::ScanPoints;
 
 std::vector<std::pair<double, double>> walls() {
   std::vector<std::pair<double, double>> points;
@@ -47,16 +47,16 @@ ScanPoints room_scan(const Pose2& sensor) {
 
 }  // namespace
 
-KROSC_TEST(probability_grid_marks_walls_and_clears_free_space) {
+SRF_TEST(probability_grid_marks_walls_and_clears_free_space) {
   auto grid = room_grid();
   CHECK(!grid.empty());
   CHECK(grid.probability(0.025, 1.025) > 0.65);   // 벽 (칸 중심)
   CHECK(grid.probability(0.5, 1.0) < 0.45);   // 빈 곳
 }
 
-KROSC_TEST(probability_grid_message_roundtrip) {
+SRF_TEST(probability_grid_message_roundtrip) {
   auto grid = room_grid();
-  const auto message = grid.to_message(krosc::msgs::Header{1.0, "map"});
+  const auto message = grid.to_message(srf::msgs::Header{1.0, "map"});
   CHECK(message.info.width > 0);
   CHECK(message.info.height > 0);
   CHECK_EQ(message.data.size(), static_cast<std::size_t>(message.info.width) * message.info.height);
@@ -66,12 +66,12 @@ KROSC_TEST(probability_grid_message_roundtrip) {
   CHECK(back.probability(0.5, 1.0) < 0.5);
 }
 
-KROSC_TEST(scan_matcher_finds_the_true_pose_from_a_wrong_guess) {
+SRF_TEST(scan_matcher_finds_the_true_pose_from_a_wrong_guess) {
   const auto grid = room_grid();
   const Pose2 truth{1.0, 1.0, 0.0};
   const auto scan = room_scan(truth);
   const Pose2 guess{1.06, 0.97, 0.05};  // 6cm, 3도쯤 틀린 예상
-  const auto [found, value] = krosc::cartographer::match(grid, scan, guess);
+  const auto [found, value] = srf::cartographer::match(grid, scan, guess);
   CHECK_NEAR(truth[0], found[0], 0.015);
   CHECK_NEAR(truth[1], found[1], 0.015);
   CHECK_NEAR(truth[2], found[2], std::numbers::pi / 180.0);

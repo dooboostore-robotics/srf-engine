@@ -1,6 +1,6 @@
 #include <string>
 
-#include "krosc/urdf.hpp"
+#include "srf/urdf.hpp"
 
 #include "test_framework.hpp"
 
@@ -42,8 +42,8 @@ const char* kUrdf = R"(
 )";
 }
 
-KROSC_TEST(urdf_parses_tree_and_geometry) {
-  const krosc::UrdfRobot robot = krosc::parse_urdf(kUrdf);
+SRF_TEST(urdf_parses_tree_and_geometry) {
+  const srf::UrdfRobot robot = srf::parse_urdf(kUrdf);
   CHECK_EQ(std::string("test_bot"), robot.name);
   CHECK_EQ(std::string("base_footprint"), robot.root);
   CHECK_EQ(4u, robot.links.size());
@@ -53,14 +53,14 @@ KROSC_TEST(urdf_parses_tree_and_geometry) {
   CHECK(base != nullptr);
   if (base != nullptr) {
     CHECK_EQ(1u, base->collisions.size());
-    CHECK(base->collisions[0].geometry.type == krosc::UrdfGeometryType::Box);
+    CHECK(base->collisions[0].geometry.type == srf::UrdfGeometryType::Box);
     CHECK_NEAR(0.2, base->collisions[0].geometry.size[0], 1e-12);
   }
   const auto* wheel = robot.find_link("wheel_link");
   CHECK(wheel != nullptr);
   if (wheel != nullptr) {
     CHECK_EQ(1u, wheel->visuals.size());
-    CHECK(wheel->visuals[0].geometry.type == krosc::UrdfGeometryType::Cylinder);
+    CHECK(wheel->visuals[0].geometry.type == srf::UrdfGeometryType::Cylinder);
     CHECK_NEAR(0.03, wheel->visuals[0].geometry.radius, 1e-12);
   }
   bool found_movable = false;
@@ -72,34 +72,34 @@ KROSC_TEST(urdf_parses_tree_and_geometry) {
   CHECK(found_movable);
 }
 
-KROSC_TEST(urdf_xacro_namespace_substitution) {
+SRF_TEST(urdf_xacro_namespace_substitution) {
   const std::string text = R"(<robot name="x"><link name="${robot_name}base"/></robot>)";
-  const auto robot = krosc::parse_urdf(text, {{"robot_name", "tb3_"}});
+  const auto robot = srf::parse_urdf(text, {{"robot_name", "tb3_"}});
   CHECK_EQ(std::string("tb3_base"), robot.links[0].name);
-  CHECK_THROWS_AS(krosc::parse_urdf(text), krosc::UrdfError);
+  CHECK_THROWS_AS(srf::parse_urdf(text), srf::UrdfError);
 }
 
-KROSC_TEST(urdf_validation_errors) {
-  CHECK_THROWS_AS(krosc::parse_urdf("<not_robot/>"), krosc::UrdfError);
-  CHECK_THROWS_AS(krosc::parse_urdf("<robot name='x'></robot>"), krosc::UrdfError);
-  CHECK_THROWS_AS(krosc::parse_urdf(R"(
+SRF_TEST(urdf_validation_errors) {
+  CHECK_THROWS_AS(srf::parse_urdf("<not_robot/>"), srf::UrdfError);
+  CHECK_THROWS_AS(srf::parse_urdf("<robot name='x'></robot>"), srf::UrdfError);
+  CHECK_THROWS_AS(srf::parse_urdf(R"(
 <robot name="x">
   <link name="a"/>
   <link name="a"/>
 </robot>)"),
-                  krosc::UrdfError);
-  CHECK_THROWS_AS(krosc::parse_urdf(R"(
+                  srf::UrdfError);
+  CHECK_THROWS_AS(srf::parse_urdf(R"(
 <robot name="x">
   <link name="a"/>
   <link name="b"/>
   <joint name="j" type="fixed"><parent link="a"/><child link="b"/></joint>
   <joint name="j" type="fixed"><parent link="a"/><child link="b"/></joint>
 </robot>)"),
-                  krosc::UrdfError);
-  CHECK_THROWS_AS(krosc::parse_urdf(R"(
+                  srf::UrdfError);
+  CHECK_THROWS_AS(srf::parse_urdf(R"(
 <robot name="x">
   <link name="a"/>
   <joint name="j" type="fixed"><parent link="a"/><child link="missing"/></joint>
 </robot>)"),
-                  krosc::UrdfError);
+                  srf::UrdfError);
 }

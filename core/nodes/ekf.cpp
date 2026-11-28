@@ -1,4 +1,4 @@
-#include "krosc/nodes/ekf.hpp"
+#include "srf/nodes/ekf.hpp"
 
 #include <algorithm>
 #include <array>
@@ -6,7 +6,7 @@
 #include <limits>
 #include <utility>
 
-namespace krosc::nodes {
+namespace srf::nodes {
 
 namespace {
 
@@ -399,4 +399,4 @@ void Ekf::publish_filtered(double stamp) {
   }
 }
 
-}  // namespace krosc::nodes
+}  // namespace srf::nodes

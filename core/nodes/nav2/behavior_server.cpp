@@ -1,4 +1,4 @@
-#include "krosc/nodes/nav2/behavior_server.hpp"
+#include "srf/nodes/nav2/behavior_server.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -7,10 +7,10 @@
 #include <thread>
 #include <utility>
 
-#include "krosc/tf/math.hpp"
-#include "krosc/qos.hpp"
+#include "srf/tf/math.hpp"
+#include "srf/qos.hpp"
 
-namespace krosc::nodes::nav2 {
+namespace srf::nodes::nav2 {
 
 BehaviorServer::BehaviorServer(Context& context, std::string name,
                                std::map<std::string, ParamValue> parameters)
@@ -172,4 +172,4 @@ msgs::nav2::WaitResult BehaviorServer::execute_wait(WaitHandle& handle) {
   return result;
 }
 
-}  // namespace krosc::nodes::nav2
+}  // namespace srf::nodes::nav2

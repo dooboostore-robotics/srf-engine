@@ -1,11 +1,11 @@
-#include "krosc/nodes/nav2/controllers/mppi_controller.hpp"
+#include "srf/nodes/nav2/controllers/mppi_controller.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <utility>
 
-namespace krosc::nodes::nav2 {
+namespace srf::nodes::nav2 {
 
 namespace {
 
@@ -256,4 +256,4 @@ Velocity MPPIController::compute_velocity_commands(const Pose2& pose, const Velo
   return command;
 }
 
-}  // namespace krosc::nodes::nav2
+}  // namespace srf::nodes::nav2

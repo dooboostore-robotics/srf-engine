@@ -1,4 +1,4 @@
-#include "krosc/urdf.hpp"
+#include "srf/urdf.hpp"
 
 #include <cctype>
 #include <cstdlib>
@@ -7,7 +7,7 @@
 #include <sstream>
 #include <utility>
 
-namespace krosc {
+namespace srf {
 
 namespace {
 
@@ -448,4 +448,4 @@ UrdfRobot parse_urdf(std::string_view text, const std::map<std::string, std::str
   return robot;
 }
 
-}  // namespace krosc
+}  // namespace srf

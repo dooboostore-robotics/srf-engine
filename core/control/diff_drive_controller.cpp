@@ -1,13 +1,13 @@
-#include "krosc/control/diff_drive_controller.hpp"
+#include "srf/control/diff_drive_controller.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <utility>
 
-#include "krosc/tf/math.hpp"
-#include "krosc/qos.hpp"
+#include "srf/tf/math.hpp"
+#include "srf/qos.hpp"
 
-namespace krosc::control {
+namespace srf::control {
 
 namespace {
 
@@ -195,4 +195,4 @@ void DiffDriveController::publish_odometry(double time, double linear, double an
   }
 }
 
-}  // namespace krosc::control
+}  // namespace srf::control

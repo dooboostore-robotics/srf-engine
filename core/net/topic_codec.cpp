@@ -1,11 +1,11 @@
-#include "krosc/net/topic_codec.hpp"
+#include "srf/net/topic_codec.hpp"
 
 #include <optional>
 #include <type_traits>
 #include <unordered_map>
 
 
-namespace krosc::net {
+namespace srf::net {
 
 using detail::Reader;
 using detail::Writer;
@@ -518,4 +518,4 @@ const TopicType* find_topic_type(std::type_index type) {
   return found == by_type.end() ? nullptr : found->second;
 }
 
-}  // namespace krosc::net
+}  // namespace srf::net

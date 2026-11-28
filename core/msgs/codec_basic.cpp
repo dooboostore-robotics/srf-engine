@@ -1,8 +1,8 @@
-#include "krosc/net/rpc_codec.hpp"
+#include "srf/net/rpc_codec.hpp"
 
-#include "krosc/msgs.hpp"
+#include "srf/msgs.hpp"
 
-namespace krosc::msgs::codec {
+namespace srf::msgs::codec {
 
 void register_basic_rpc_codecs() {
   net::register_rpc_codec<msgs::Empty>(
@@ -59,4 +59,4 @@ void register_basic_rpc_codecs() {
       });
 }
 
-}  // namespace krosc::msgs::codec
+}  // namespace srf::msgs::codec

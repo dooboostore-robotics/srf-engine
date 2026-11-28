@@ -1,10 +1,10 @@
-#include "krosc/nodes/diff_drive_odometry.hpp"
+#include "srf/nodes/diff_drive_odometry.hpp"
 
 #include <cmath>
 #include <cstdint>
 #include <utility>
 
-namespace krosc::nodes {
+namespace srf::nodes {
 
 namespace {
 
@@ -149,4 +149,4 @@ void DiffDriveOdometry::publish_odometry(double stamp, double linear, double ang
   }
 }
 
-}  // namespace krosc::nodes
+}  // namespace srf::nodes
