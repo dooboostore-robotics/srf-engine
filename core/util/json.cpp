@@ -1,5 +1,7 @@
 #include "srf/util/json.hpp"
 
+#include <algorithm>
+
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -408,7 +410,9 @@ const Json::Object& Json::as_object() const {
 }
 
 bool Json::contains(const std::string& key) const {
-  return is_object() && std::get<Object>(value_).count(key) != 0;
+  if (!is_object()) return false;
+  const auto& object = std::get<Object>(value_);
+  return std::any_of(object.begin(), object.end(), [&](const auto& kv) { return kv.first == key; });
 }
 
 const Json& Json::operator[](const std::string& key) const {
@@ -416,16 +420,21 @@ const Json& Json::operator[](const std::string& key) const {
   if (!is_object()) {
     return null;
   }
-  const auto& object = std::get<Object>(value_);
-  const auto found = object.find(key);
-  return found == object.end() ? null : found->second;
+  for (const auto& [k, v] : std::get<Object>(value_)) {
+    if (k == key) return v;
+  }
+  return null;
 }
 
 Json& Json::operator[](const std::string& key) {
   if (!is_object()) {
     value_ = Object{};
   }
-  return std::get<Object>(value_)[key];
+  auto& object = std::get<Object>(value_);
+  for (auto& [k, v] : object) {
+    if (k == key) return v;
+  }
+  return object.emplace_back(key, Json()).second;  // 없으면 맨 뒤에 (넣은 순서 유지)
 }
 
 void Json::push(Json value) {

@@ -130,6 +130,18 @@ SRF_TEST(util_json_non_finite_is_null) {
   CHECK_EQ(std::string(R"({"a":null})"), j.dump());
 }
 
+SRF_TEST(util_json_keeps_key_order) {
+  // LLM 구조화 출력은 스키마 키 순서대로 생성한다 → 넣은 순서·읽은 순서를 지켜야 한다
+  srf::Json j = srf::Json::object();
+  j["intent"] = "drive";
+  j["direction"] = "forward";
+  j["intent"] = "turn";  // 이미 있는 키는 자리 그대로
+  j["meters"] = 1;
+  CHECK_EQ(std::string(R"({"intent":"turn","direction":"forward","meters":1})"), j.dump());
+  CHECK_EQ(std::string(R"({"z":1,"a":2})"), srf::Json::parse(R"({"z":1,"a":2})").value().dump());
+  CHECK(j.contains("direction") && !j.contains("x"));
+}
+
 SRF_TEST(util_yaml_errors_have_line) {
   const auto line_of = [](const std::string& text) {
     try {

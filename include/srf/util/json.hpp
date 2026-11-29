@@ -2,9 +2,10 @@
 
 // 의존성 없는 최소 JSON (파싱·만들기·출력). 웹 RPC, sidecar HTTP 본문, 노드 상태 메시지, YAML 트리(srf/util/yaml.hpp)가 같이 쓴다.
 // 토픽 데이터는 바이너리 프레임을 그대로 쓰고, JSON 은 저빈도·사람이 읽는 곳에만.
+// 객체 키는 넣은 순서를 지킨다 (출력도 그 순서): LLM 구조화 출력(Ollama format)은 스키마 키 순서대로 생성한다.
 
 #include <cstdint>
-#include <map>
+#include <utility>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -16,7 +17,9 @@ namespace srf {
 class Json {
  public:
   using Array = std::vector<Json>;
-  using Object = std::map<std::string, Json>;
+  // ponytail: 키 찾기는 선형 — 사람이 읽는 작은 객체용. 키가 수천 개면 색인을 덧붙인다.
+  // 주의: 비-const operator[] 가 준 참조는 같은 객체에 새 키를 넣으면 무효가 된다 (vector 재할당).
+  using Object = std::vector<std::pair<std::string, Json>>;
   enum class Type { Null, Bool, Number, String, Array, Object };
 
   Json() = default;
