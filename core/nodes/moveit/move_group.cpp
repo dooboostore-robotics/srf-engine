@@ -919,6 +919,9 @@ msgs::moveit::MoveGroupResult MoveGroup::execute_move(const msgs::moveit::MoveGr
     return result;
   }
   cancel_requested_.store(false);
+  // action 경로(웹 MoveIt)는 on_execute 서비스와 달리 컨트롤러를 보장하지 않았다.
+  // VLA/dance/HOME 뒤 arm_command_controller 가 켜져 있으면 trajectory goal 이 거부된다.
+  ensure_trajectory_controller();
   std::array<double, 4> start{};
   std::array<double, 4> goal{};
   std::string error;
