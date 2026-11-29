@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -78,7 +79,7 @@ class MapCatalog final : public Node {
   // 지도를 불러오면 이 role 의 마커(properties.role) 자리를 initialpose 로 알린다 ("" = 끈다). 출발 위치를 지도와 같이 기억한다.
   Parameter<std::string> start_marker_role_;
   Timer initial_pose_timer_;
-  int initial_pose_sends_ = 0;
+  std::atomic<int> initial_pose_sends_{0};
   bool marker_warned_ = false;
   void announce_start(const std::string& name, const std::optional<msgs::Pose>& restored = std::nullopt);
   // 영속
@@ -98,6 +99,7 @@ class MapCatalog final : public Node {
   Parameter<double> pose_save_angle_;
   Parameter<double> pose_settle_;  // load·initialpose 뒤 이만큼은 TF 위치를 적지 않는다 (위치 추정이 자리 잡는 동안)
   Timer restore_timer_;
+  std::atomic<bool> restore_started_{false};
   Timer track_timer_;
   std::mutex state_mutex_;
   std::string state_map_;

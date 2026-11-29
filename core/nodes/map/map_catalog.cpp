@@ -92,7 +92,7 @@ MapCatalog::MapCatalog(Context& context, std::string name, std::map<std::string,
     // 켤 때: 다른 노드(map_server·cartographer)가 다 뜬 뒤 마지막 지도·위치로
     if (restore_.value() != "off") {
       restore_timer_ = create_timer(1.0, [this] {
-        restore_timer_.cancel();
+        if (restore_started_.exchange(true)) return;  // 한 번만
         restore();
       });
     }
@@ -238,12 +238,13 @@ void MapCatalog::sync_markers(const std::string& action, const std::string& name
 // 막 지도를 바꾼 직후에는 odom TF 가 늦을 수 있어 0.5초마다 몇 번 다시 보낸다 (같은 자리라 반복해도 무해).
 void MapCatalog::announce_start(const std::string& name, const std::optional<msgs::Pose>& restored) {
   const auto send = [this](msgs::PoseWithCovarianceStamped initial) {
-    initial_pose_sends_ = 0;
+    initial_pose_sends_.store(0);
     initial_pose_timer_ = create_timer(0.5, [this, initial] {
+      if (initial_pose_sends_.load() >= 6) return;  // 한 번만 6회 (자기 Timer 취소는 move-assign과 경쟁)
       msgs::PoseWithCovarianceStamped message = initial;
       message.header.stamp = now();
       publish("initialpose", message);
-      if (++initial_pose_sends_ >= 6) initial_pose_timer_.cancel();
+      initial_pose_sends_.fetch_add(1);
     });
   };
   if (restored) {  // 꺼지기 전 마지막 위치 — 꺼진 동안 밀렸을 수 있어 출발 마커보다 넓게 (σ 10 cm · 5°)
