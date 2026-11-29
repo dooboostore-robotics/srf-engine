@@ -1,4 +1,5 @@
 // 지도 마커·구역 (map_marker): 3D 구역 판정, 파일, 노드 서비스·수명, 지도와 묶기, costmap 필터, 코덱.
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -251,6 +252,7 @@ SRF_TEST(map_marker_follows_map_catalog) {
 
 SRF_TEST(map_marker_costmap_keepout_and_speed_filter) {
   srf::Context context;
+  std::atomic<double> limit{-1.0};  // 콜백 스레드와 wait_until 이 같이 읽는다
   srf::Node source(context, "source");
   srf::msgs::OccupancyGrid grid;  // 5 x 5 m 빈 지도
   grid.header = srf::msgs::Header{0.0, "map"};
@@ -275,9 +277,8 @@ SRF_TEST(map_marker_costmap_keepout_and_speed_filter) {
   t.transform.rotation.w = 1.0;
   tf.transforms.push_back(t);
   source.publish("tf_static", tf, srf::QOS_LATCHED);
-  double limit = -1.0;
-  source.subscribe<srf::msgs::nav2::SpeedLimit>(
-      "speed_limit", [&](const srf::msgs::nav2::SpeedLimit& m) { limit = m.speed_limit; }, srf::QOS_LATCHED);
+  [[maybe_unused]] auto speed_subscription = source.subscribe<srf::msgs::nav2::SpeedLimit>(
+      "speed_limit", [&](const srf::msgs::nav2::SpeedLimit& m) { limit.store(m.speed_limit); }, srf::QOS_LATCHED);
 
   srf::nodes::nav2::Costmap2DROS costmap(
       context, "global_costmap",
@@ -289,7 +290,7 @@ SRF_TEST(map_marker_costmap_keepout_and_speed_filter) {
   }));
   const auto c = costmap.costmap();
   CHECK(c->cost_at(0.5, 0.5) != srf::nodes::nav2::LETHAL_OBSTACLE);  // 구역 밖은 그대로
-  CHECK(wait_until([&] { return std::abs(limit - 0.12) < 1e-9; }));
+  CHECK(wait_until([&] { return std::abs(limit.load() - 0.12) < 1e-9; }));
 }
 
 SRF_TEST(map_marker_codec_round_trip) {
