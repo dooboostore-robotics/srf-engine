@@ -852,12 +852,17 @@ SRF_TEST(net_peer_relay_chain_and_ring_deliver_once) {
     b.topics().subscribe<srf::msgs::String>("chatter", [&](const srf::msgs::String&) { ++got_b; }, srf::QOS_KEEP_ALL);
     c.topics().subscribe<srf::msgs::String>("chatter", [&](const srf::msgs::String&) { ++got_c; }, srf::QOS_KEEP_ALL);
     std::this_thread::sleep_for(1500ms);  // 연결·구독 목록이 오가게
-    for (int i = 0; i < 3; ++i) a.topics().publish("chatter", srf::msgs::String{"m" + std::to_string(i)}, srf::QOS_KEEP_ALL);
-    std::this_thread::sleep_for(800ms);
     const auto duplicates = [&] {
       return a.peer_network()->duplicates_dropped() + b.peer_network()->duplicates_dropped() +
              c.peer_network()->duplicates_dropped();
     };
+    for (int i = 0; i < 3; ++i) a.topics().publish("chatter", srf::msgs::String{"m" + std::to_string(i)}, srf::QOS_KEEP_ALL);
+    // 느린 기계(TSAN)에서도 중계가 끝날 때까지 기다린다 (고정 대기 → 간헐 실패)
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while ((got_a.load() < 3 || got_b.load() < 3 || got_c.load() < 3 || (ring && duplicates() == 0)) &&
+           std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::sleep_for(50ms);
+    }
     const auto settled = duplicates();
     std::this_thread::sleep_for(500ms);
     std::fprintf(stderr, "%s: a=%d b=%d c=%d duplicates=%llu\n", ring ? "ring" : "chain", got_a.load(), got_b.load(),
