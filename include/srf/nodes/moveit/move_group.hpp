@@ -11,9 +11,6 @@
 
 #include "srf/action.hpp"
 #include "srf/manipulation/arm_chain.hpp"
-#include "srf/nodes/moveit/controllers/controller_manager.hpp"
-#include "srf/nodes/moveit/kinematics/kinematics_base.hpp"
-#include "srf/nodes/moveit/planners/planner_manager.hpp"
 #include "srf/msgs/control_msgs.hpp"
 #include "srf/msgs/moveit_msgs.hpp"
 #include "srf/node.hpp"
@@ -21,18 +18,24 @@
 
 namespace srf::moveit {
 
-// MoveIt move_group의 축소판.
-//   move_action(nav2식 action) + 기존 Viz용 moveit_* 토픽을 함께 제공한다.
-//   무거운 부분은 전부 플러그인으로 분리한다: kinematics / planner / controller_manager.
+// MoveIt move_group의 축소판 (오케스트레이터).
+//   move_action(nav2식 action) + Viz용 moveit_* 토픽/서비스를 제공한다.
+//   planning은 MoveItPlanner, controller 실행은 MoveItExecutor 노드가 맡는다.
+//   여기서는 IK/플래너/컨트롤러를 직접 건드리지 않는다.
 class MoveGroup final : public Node {
  public:
   using MoveHandle = ServerGoalHandle<msgs::moveit::MoveGroupGoal, msgs::moveit::MoveGroupFeedback>;
+  using PlanClient = ActionClient<msgs::moveit::PlanGoal, msgs::moveit::PlanFeedback,
+                                  msgs::moveit::PlanResult>;
+  using PlanHandle = ClientGoalHandle<msgs::moveit::PlanGoal, msgs::moveit::PlanFeedback,
+                                      msgs::moveit::PlanResult>;
+  using ExecuteClient = ActionClient<msgs::moveit::ExecuteGoal, msgs::moveit::ExecuteFeedback,
+                                     msgs::moveit::ExecuteResult>;
+  using ExecuteHandle = ClientGoalHandle<msgs::moveit::ExecuteGoal, msgs::moveit::ExecuteFeedback,
+                                         msgs::moveit::ExecuteResult>;
 
   explicit MoveGroup(Context& context, std::string name = "move_group",
-                     std::map<std::string, ParamValue> parameters = {},
-                     KinematicsRegistry kinematics = builtin_kinematics(),
-                     PlannerRegistry planners = builtin_planners(),
-                     ControllerManagerRegistry controllers = builtin_controller_managers());
+                     std::map<std::string, ParamValue> parameters = {});
   ~MoveGroup() override;
 
   MoveGroup(const MoveGroup&) = delete;
@@ -66,25 +69,29 @@ class MoveGroup final : public Node {
   [[nodiscard]] bool parse_target(const std::string& text, Target& target, std::string& error) const;
   [[nodiscard]] bool has_arm_error_locked() const;
   [[nodiscard]] std::array<int, 5> arm_errors_locked() const;
-  [[nodiscard]] bool solve_ik_locked(const Target& target, const std::array<double, 4>& seed,
-                                     std::array<double, 4>& goal, std::string& error,
-                                     bool fast) const;
-  void ensure_trajectory_controller();
-  [[nodiscard]] std::optional<manipulation::Trajectory> plan_trajectory_locked(
-      const std::array<double, 4>& start, const std::array<double, 4>& goal, bool cartesian,
-      std::string& error) const;
-  [[nodiscard]] bool plan_locked(std::string& error);
-  [[nodiscard]] bool goal_from_request_locked(const msgs::moveit::MoveGroupGoal& request,
-                                              std::array<double, 4>& goal, std::string& error) const;
-  [[nodiscard]] msgs::control::JointTrajectory to_message_locked(
-      const manipulation::Trajectory& trajectory) const;
+
+  // planning 노드에 보낼 goal을 현재 상태에서 만든다 (mutex 보유 상태에서 호출).
+  [[nodiscard]] bool build_plan_goal_locked(const msgs::moveit::MoveGroupGoal& request,
+                                            bool preview, msgs::moveit::PlanGoal& goal,
+                                            std::string& error) const;
+  // planning action 호출. mutex를 잡지 않는다.
+  [[nodiscard]] msgs::moveit::PlanResult plan_request(const msgs::moveit::MoveGroupGoal& request,
+                                                      bool preview);
+  // 현재 target_/joint_goal_ 기준으로 계획하고 preview/상태를 갱신한다.
+  [[nodiscard]] bool plan_current(bool preview, std::string& error);
+  void apply_plan_locked(const msgs::moveit::PlanResult& plan);
+
+  // 실행 action 호출. 성공하면 execute_handle_/executing_를 세팅한다.
+  [[nodiscard]] bool send_execute(const msgs::control::JointTrajectory& trajectory, bool action_owned,
+                                  std::string& error);
+  void on_execute_feedback(const msgs::moveit::ExecuteFeedback& feedback);
+  void finish_execution_locked(const msgs::moveit::ExecuteResult& result);
   void publish_status_locked(const std::string& text);
   void publish_state_locked();
   void publish_preview_locked(int index, bool include_planned_path = true);
   void publish_target_pose_locked();
   void publish_path_locked(const std::string& topic,
                            const std::vector<std::pair<std::string, msgs::Transform>>& links);
-  void stop_execution_locked(const std::string& reason, bool publish_stop);
   [[nodiscard]] msgs::moveit::MoveGroupResult execute_move(
       const msgs::moveit::MoveGroupGoal& request, MoveHandle* handle);
 
@@ -93,26 +100,8 @@ class MoveGroup final : public Node {
   Parameter<std::vector<std::string>> joint_names_;
   Parameter<std::vector<double>> lower_limits_;
   Parameter<std::vector<double>> upper_limits_;
-  Parameter<double> max_joint_speed_;
-  Parameter<double> max_joint_accel_;
-  Parameter<double> cartesian_speed_;
-  Parameter<double> cartesian_accel_;
-  Parameter<double> sample_time_;
   Parameter<double> min_tcp_z_;
   Parameter<std::string> arm_stop_topic_;
-  Parameter<std::string> kinematics_plugin_;
-  Parameter<std::string> planner_plugin_;
-  Parameter<std::string> controller_manager_plugin_;
-  Parameter<std::string> switch_service_;
-  Parameter<std::string> trajectory_controller_;
-  Parameter<std::string> manual_controller_;
-
-  KinematicsRegistry kinematics_registry_;
-  PlannerRegistry planner_registry_;
-  ControllerManagerRegistry controller_registry_;
-  std::unique_ptr<MoveItKinematicsPlugin> kinematics_;
-  std::unique_ptr<MoveItPlannerPlugin> planner_;
-  std::unique_ptr<MoveItControllerManagerPlugin> controller_manager_;
 
   mutable std::mutex mutex_;
   std::string robot_description_;
@@ -120,23 +109,26 @@ class MoveGroup final : public Node {
   bool chain_ready_ = false;
   std::optional<std::array<double, 4>> current_;
   double gripper_ = 0.0;
-  // move_action goal의 grip (m). <0이면 현재 값을 쓴다.
-  double action_grip_ = -1.0;
   std::optional<Target> target_;
   std::optional<std::array<double, 4>> joint_goal_;
+  std::string preset_;
   std::optional<std::array<double, 4>> goal_;
   std::optional<manipulation::Trajectory> trajectory_;
+  std::optional<msgs::control::JointTrajectory> plan_message_;
   std::vector<msgs::Vector3> preview_path_;
   std::array<int, 5> arm_errors_{{0, 0, 0, 0, 0}};
   bool executing_ = false;
   bool action_owned_ = false;
-  double execution_start_ = 0.0;
   int preview_index_ = 0;
+  double execute_progress_ = 0.0;
   double last_state_ = -1e18;
   double last_status_ = -1e18;
   double last_preview_ = -1e18;
   std::string status_text_ = "MoveIt: waiting for robot_description/joint_states";
-  std::shared_ptr<FollowJointTrajectoryHandle> follow_;
+
+  std::unique_ptr<PlanClient> plan_client_;
+  std::unique_ptr<ExecuteClient> execute_client_;
+  std::shared_ptr<ExecuteHandle> execute_handle_;
 
   std::atomic<bool> busy_{false};
   std::atomic<bool> cancel_requested_{false};

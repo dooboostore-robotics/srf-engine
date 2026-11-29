@@ -466,6 +466,243 @@ double ArmChain::tool_yaw(const std::array<double, 4>& q) const {
   return std::atan2(axis.y, axis.x);
 }
 
+namespace {
+
+bool identity_rotation(const msgs::Quaternion& q) {
+  return std::abs(q.x) < 1e-9 && std::abs(q.y) < 1e-9 && std::abs(q.z) < 1e-9 &&
+         std::abs(q.w - 1.0) < 1e-9;
+}
+
+// OpenMANIPULATOR-X 전용 폐형해.
+// URDF(turtlebot3_manipulation)의 기하가 확인될 때만 적용하고, 아니면 -1(수치 IK 폴백).
+//   q1: base z축 yaw, q2/q3/q4: y축 pitch. pitch_down = q2+q3+q4.
+//   q2는 (x,z) 오프셋이 있는 링크, q3/q4는 x축 방향 링크.
+// 반환: 1=해 찾음, 0=적용됐지만 해 없음, -1=이 체인에 해당 없음.
+int analytic_ik(const ArmChain& chain, const msgs::Vector3& target, double desired_pitch,
+                const std::array<double, 4>& seed, bool fast, std::array<double, 4>& solution,
+                std::string& error) {
+  (void)fast;  // 후보가 2개뿐이라 항상 둘 다 비교한다.
+  if (chain.base_link != "base_link" || chain.tip_link != "end_effector_link" ||
+      chain.joint_names.size() != 4 || chain.joint_names[0] != "joint1" ||
+      chain.joint_names[3] != "joint4" || chain.segments.size() != 6) {
+    return -1;
+  }
+  // segments: [0] base_fixed, [1..4] joint1..joint4, [5] end_effector_joint.
+  for (std::size_t i = 0; i < 6; ++i) {
+    if (!identity_rotation(chain.segments[i].origin.rotation)) {
+      return -1;
+    }
+  }
+  if (!identity_rotation(chain.base_to_proximal.rotation) ||
+      !identity_rotation(chain.proximal_joint_origin.rotation)) {
+    return -1;
+  }
+  for (std::size_t i = 1; i <= 4; ++i) {
+    if (chain.segments[i].joint != chain.joint_names[i - 1] || !chain.segments[i].movable) {
+      return -1;
+    }
+  }
+  if (chain.segments[5].movable) {
+    return -1;
+  }
+  const msgs::Vector3& a1 = chain.segments[1].axis;
+  if (std::abs(a1.x) > 1e-9 || std::abs(a1.y) > 1e-9 || a1.z < 0.0) {
+    return -1;
+  }
+  for (std::size_t i = 2; i <= 4; ++i) {
+    const msgs::Vector3& axis = chain.segments[i].axis;
+    if (std::abs(axis.x) > 1e-9 || std::abs(axis.z) > 1e-9 || axis.y < 0.0) {
+      return -1;
+    }
+  }
+  // q1 축(고정 링크 오프셋 + joint1 원점).
+  const double q1x = chain.base_to_proximal.translation.x +
+                     chain.proximal_joint_origin.translation.x;
+  const double q1y = chain.base_to_proximal.translation.y +
+                     chain.proximal_joint_origin.translation.y;
+  // shoulder는 q1 축 위에 있어야 한다.
+  if (std::abs(chain.segments[2].origin.translation.x) > 1e-9 ||
+      std::abs(chain.segments[2].origin.translation.y) > 1e-9) {
+    return -1;
+  }
+  // q3/q4/툴 링크는 x축 방향이어야 한다.
+  if (std::abs(chain.segments[3].origin.translation.y) > 1e-9 ||
+      std::abs(chain.segments[4].origin.translation.y) > 1e-9 ||
+      std::abs(chain.segments[4].origin.translation.z) > 1e-9 ||
+      std::abs(chain.segments[5].origin.translation.y) > 1e-9 ||
+      std::abs(chain.segments[5].origin.translation.z) > 1e-9) {
+    return -1;
+  }
+  const double q1z = chain.base_to_proximal.translation.z +
+                     chain.proximal_joint_origin.translation.z;
+  const double dx_target = target.x - q1x;
+  const double dy_target = target.y - q1y;
+  // 접근 방향(q1)은 두 가지다: radial>0(q1)과 radial<0(q1+π). 팔을 접으면
+  // 베이스 뒤쪽도 q1을 돌리지 않고 닿을 수 있으므로 둘 다 시도한다.
+  const double q1_primary = std::atan2(dy_target, dx_target);
+  const double q1_secondary =
+      q1_primary > 0.0 ? q1_primary - kPi : q1_primary + kPi;
+  const double l2 = std::hypot(chain.segments[3].origin.translation.x,
+                               chain.segments[3].origin.translation.z);
+  const double alpha2 = std::atan2(chain.segments[3].origin.translation.z,
+                                   chain.segments[3].origin.translation.x);
+  const double l3 = std::abs(chain.segments[4].origin.translation.x);
+  const double l4 = std::abs(chain.segments[5].origin.translation.x);
+  const double s = std::sin(desired_pitch);
+  const double c = std::cos(desired_pitch);
+  const double j2z = q1z + chain.segments[2].origin.translation.z;
+  std::array<std::array<double, 4>, 4> candidates{};
+  std::array<std::array<double, 4>, 4> clamped_candidates{};
+  std::size_t count = 0;
+  std::size_t clamped_count = 0;
+  bool q1_inside = false;
+  bool workspace_ok = false;
+  double closest_excess = std::numeric_limits<double>::infinity();
+  int closest_joint = -1;
+  double closest_value = 0.0;
+  bool closest_upper = false;
+  for (const double q1 : {q1_primary, q1_secondary}) {
+    if (q1 < chain.lower[0] || q1 > chain.upper[0]) {
+      continue;
+    }
+    q1_inside = true;
+    const double radial = dx_target * std::cos(q1) + dy_target * std::sin(q1);
+    // wrist(joint4) 위치 = TCP - L4 * tool_x. tool_x = (cos pitch, 0, -sin pitch).
+    const double wrist_r = radial - l4 * c;
+    const double wrist_z = target.z + l4 * s;
+    const double dx = wrist_r;  // shoulder is on the q1 axis (radial 0)
+    const double dz = wrist_z - j2z;
+    const double distance2 = dx * dx + dz * dz;
+    const double cos_delta = (distance2 - l2 * l2 - l3 * l3) / (2.0 * l2 * l3);
+    if (std::abs(cos_delta) > 1.0) {
+      continue;
+    }
+    workspace_ok = true;
+    const double delta = std::acos(std::clamp(cos_delta, -1.0, 1.0));
+    const double beta = std::atan2(dz, dx);
+    for (const double d : {-delta, delta}) {
+      // gamma = -q3 - alpha2 = d  →  q3 = -alpha2 - d
+      const double q3 = -alpha2 - d;
+      const double q2 = alpha2 - (beta - std::atan2(l3 * std::sin(d), l2 + l3 * std::cos(d)));
+      const double q4 = desired_pitch - q2 - q3;
+      const std::array<double, 4> candidate{q1, q2, q3, q4};
+      bool inside = true;
+      double total_excess = 0.0;
+      double worst_excess = 0.0;
+      int worst_joint = -1;
+      bool worst_upper = false;
+      for (std::size_t i = 0; i < 4; ++i) {
+        double excess = 0.0;
+        bool upper = false;
+        if (candidate[i] > chain.upper[i]) {
+          excess = candidate[i] - chain.upper[i];
+          upper = true;
+        } else if (candidate[i] < chain.lower[i]) {
+          excess = chain.lower[i] - candidate[i];
+        }
+        if (excess > 0.0) {
+          inside = false;
+          total_excess += excess;
+          if (excess > worst_excess) {
+            worst_excess = excess;
+            worst_joint = static_cast<int>(i);
+            worst_upper = upper;
+          }
+        }
+      }
+      if (inside) {
+        candidates[count++] = candidate;
+      } else if (total_excess < closest_excess) {
+        closest_excess = total_excess;
+        closest_joint = worst_joint;
+        closest_value = candidate[static_cast<std::size_t>(worst_joint)];
+        closest_upper = worst_upper;
+      }
+      // 관절한계를 1° 남짓 넘는 해는 한계로 스냅한다. 스냅 오차가
+      // 위치 2 mm / 자세 0.57° 안일 때만 받는다. 그 이상 벗어나면 정직하게 실패.
+      if (!inside && worst_excess <= 0.02) {
+        std::array<double, 4> snapped = candidate;
+        for (std::size_t i = 0; i < 4; ++i) {
+          snapped[i] = std::clamp(snapped[i], chain.lower[i], chain.upper[i]);
+        }
+        clamped_candidates[clamped_count++] = snapped;
+      }
+    }
+  }
+  if (!q1_inside) {
+    char message[160];
+    std::snprintf(message, sizeof(message),
+                  "IK 도달 불가 (q1 %.1f° — 베이스 회전 한계 ±%.1f° 밖)",
+                  q1_primary * 180.0 / kPi, chain.upper[0] * 180.0 / kPi);
+    error = message;
+    return 0;
+  }
+  if (!workspace_ok) {
+    error = "IK 도달 불가 (workspace 밖 — 링크 길이)";
+    return 0;
+  }
+  if (count == 0 && clamped_count == 0) {
+    char message[192];
+    const double limit = closest_upper ? chain.upper[static_cast<std::size_t>(closest_joint)]
+                                        : chain.lower[static_cast<std::size_t>(closest_joint)];
+    std::snprintf(message, sizeof(message),
+                  "IK 도달 불가 (joint%d %.1f° — 한계 %.1f°%s)", closest_joint + 1,
+                  closest_value * 180.0 / kPi, limit * 180.0 / kPi,
+                  closest_upper ? " 초과" : " 미만");
+    error = message;
+    return 0;
+  }
+  const auto verify = [&](const std::array<double, 4>& candidate, double position_tolerance,
+                          double pitch_tolerance) {
+    const msgs::Transform tip = chain.fk(candidate);
+    const double px = tip.translation.x - target.x;
+    const double py = tip.translation.y - target.y;
+    const double pz = tip.translation.z - target.z;
+    const double position_error = std::sqrt(px * px + py * py + pz * pz);
+    const double pitch_error = std::abs(chain.pitch_down(candidate) - desired_pitch);
+    return position_error <= position_tolerance && pitch_error <= pitch_tolerance;
+  };
+  std::sort(candidates.begin(), candidates.begin() + static_cast<std::ptrdiff_t>(count),
+            [&seed](const std::array<double, 4>& a, const std::array<double, 4>& b) {
+              return joint_distance(a, seed) < joint_distance(b, seed);
+            });
+  for (std::size_t i = 0; i < count; ++i) {
+    if (verify(candidates[i], 1e-4, 1e-3)) {
+      solution = candidates[i];
+      error.clear();
+      return 1;
+    }
+  }
+  // 한계에 딱 걸친 해: 스냅 후 오차가 DLS 시절 허용치 안이면 받는다.
+  std::sort(clamped_candidates.begin(),
+            clamped_candidates.begin() + static_cast<std::ptrdiff_t>(clamped_count),
+            [&seed](const std::array<double, 4>& a, const std::array<double, 4>& b) {
+              return joint_distance(a, seed) < joint_distance(b, seed);
+            });
+  for (std::size_t i = 0; i < clamped_count; ++i) {
+    if (verify(clamped_candidates[i], 2e-3, 1e-2)) {
+      solution = clamped_candidates[i];
+      error.clear();
+      return 1;
+    }
+  }
+  if (count == 0) {
+    char message[192];
+    const double limit = closest_upper ? chain.upper[static_cast<std::size_t>(closest_joint)]
+                                        : chain.lower[static_cast<std::size_t>(closest_joint)];
+    std::snprintf(message, sizeof(message),
+                  "IK 도달 불가 (joint%d %.1f° — 한계 %.1f°%s)", closest_joint + 1,
+                  closest_value * 180.0 / kPi, limit * 180.0 / kPi,
+                  closest_upper ? " 초과" : " 미만");
+    error = message;
+    return 0;
+  }
+  error = "IK 도달 불가 (analytic: FK 검증 실패 — URDF 기하 불일치)";
+  return 0;
+}
+
+}  // namespace
+
 bool ArmChain::ik(const msgs::Vector3& target, double desired_pitch, const std::array<double, 4>& seed,
                   std::array<double, 4>& solution, std::string& error, bool fast) const {
   if (!valid()) {
@@ -478,6 +715,21 @@ bool ArmChain::ik(const msgs::Vector3& target, double desired_pitch, const std::
     return false;
   }
   desired_pitch = std::clamp(desired_pitch, -1.5, 1.5);
+  {
+    std::array<double, 4> analytic_solution{};
+    std::string analytic_error;
+    const int analytic = analytic_ik(*this, target, desired_pitch, seed, fast, analytic_solution,
+                                     analytic_error);
+    if (analytic == 1) {
+      solution = analytic_solution;
+      error.clear();
+      return true;
+    }
+    if (analytic == 0) {
+      error = analytic_error;
+      return false;
+    }
+  }
 
   // q1 초기 추정: link1 평면에서 목표 방향.
   const msgs::Vector3 in_proximal = tfmath::apply(tfmath::inverse(base_to_proximal), target);

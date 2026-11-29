@@ -80,6 +80,8 @@ add_library(srf_core STATIC
   core/nodes/moveit/planners/joint_space_planner.cpp
   core/nodes/moveit/kinematics/kinematics_plugins.cpp
   core/nodes/moveit/move_group.cpp
+  core/nodes/moveit/moveit_planner.cpp
+  core/nodes/moveit/moveit_executor.cpp
   core/nodes/moveit/planners/planner_manager.cpp
   core/nodes/moveit/planners/planner_plugins.cpp
   core/nodes/moveit/controllers/simple_controller_manager.cpp

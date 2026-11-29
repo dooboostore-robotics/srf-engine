@@ -1,7 +1,5 @@
 #include "srf/nodes/moveit/move_group.hpp"
 
-#include "srf/util/strings.hpp"
-
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -11,10 +9,10 @@
 #include <thread>
 #include <utility>
 
-#include "srf/tf/math.hpp"
 #include "srf/qos.hpp"
-#include "srf/control/controller_manager.hpp"
+#include "srf/tf/math.hpp"
 #include "srf/urdf.hpp"
+#include "srf/util/strings.hpp"
 
 namespace srf::moveit {
 
@@ -22,21 +20,12 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 
-
-std::optional<std::array<double, 4>> preset_goal(const std::string& text) {
+bool is_preset_name(const std::string& text) {
   std::string mode = srf::strings::trim(text);
   for (char& character : mode) {
     character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
   }
-  if (mode == "home") {
-    // all-zero는 바닥을 향하고, STOW와 구분되는 안전한 기본 자세.
-    // 공식 OpenMANIPULATOR-X 리밋(joint2 >= -1.7907) 안쪽 값이어야 한다.
-    return std::array<double, 4>{0.5000, -1.7500, 1.3500, 0.8000};
-  }
-  if (mode == "stow") {
-    return std::array<double, 4>{0.0, -1.7500, 1.3440, 0.9023};
-  }
-  return std::nullopt;
+  return mode == "home" || mode == "stow";
 }
 
 bool parse_double(const std::string& text, double& value) {
@@ -75,11 +64,23 @@ msgs::Path make_path(const std::string& frame,
   return path;
 }
 
+int move_error_from_plan(int code) {
+  switch (code) {
+    case msgs::moveit::PlanResult::NONE:
+      return msgs::moveit::MoveGroupResult::NONE;
+    case msgs::moveit::PlanResult::INVALID_GOAL:
+      return msgs::moveit::MoveGroupResult::INVALID_GOAL;
+    case msgs::moveit::PlanResult::PLANNING_FAILED:
+      return msgs::moveit::MoveGroupResult::PLANNING_FAILED;
+    default:
+      return msgs::moveit::MoveGroupResult::UNKNOWN;
+  }
+}
+
 }  // namespace
 
-MoveGroup::MoveGroup(Context& context, std::string name, std::map<std::string, ParamValue> parameters,
-                     KinematicsRegistry kinematics, PlannerRegistry planners,
-                     ControllerManagerRegistry controllers)
+MoveGroup::MoveGroup(Context& context, std::string name,
+                     std::map<std::string, ParamValue> parameters)
     : Node(context, std::move(name), std::move(parameters)),
       base_link_(declare_parameter<std::string>("base_link", "base_link")),
       tip_link_(declare_parameter<std::string>("tip_link", "end_effector_link")),
@@ -89,37 +90,14 @@ MoveGroup::MoveGroup(Context& context, std::string name, std::map<std::string, P
           "lower_limits", std::vector<double>{-3.141592653589793, -2.20, -2.00, -2.00})),
       upper_limits_(declare_parameter<std::vector<double>>(
           "upper_limits", std::vector<double>{3.141592653589793, 2.20, 2.00, 2.20})),
-      max_joint_speed_(declare_parameter<double>("max_joint_speed", 0.35,
-                                                 [](double value) { return value > 0.0; })),
-      max_joint_accel_(declare_parameter<double>("max_joint_accel", 1.0,
-                                                 [](double value) { return value > 0.0; })),
-      cartesian_speed_(declare_parameter<double>("cartesian_speed", 0.08,
-                                                 [](double value) { return value > 0.0; })),
-      cartesian_accel_(declare_parameter<double>("cartesian_accel", 0.25,
-                                                 [](double value) { return value > 0.0; })),
-      sample_time_(declare_parameter<double>("sample_time", 0.05,
-                                             [](double value) { return value > 0.0; })),
       min_tcp_z_(declare_parameter<double>("min_tcp_z", 0.02)),
-      arm_stop_topic_(declare_parameter<std::string>("arm_stop_topic", "arm_stop")),
-      kinematics_plugin_(declare_parameter<std::string>("kinematics.plugin",
-                                                        "srf_moveit/ArmChainKinematics")),
-      planner_plugin_(declare_parameter<std::string>("planner.plugin",
-                                                     "srf_moveit/CartesianPlanner")),
-      controller_manager_plugin_(declare_parameter<std::string>(
-          "controller_manager.plugin", "srf_moveit/SimpleControllerManager")),
-      switch_service_(declare_parameter<std::string>(
-          "controller_manager.switch_service", "controller_manager/switch_controller")),
-      trajectory_controller_(declare_parameter<std::string>(
-          "controller_manager.trajectory_controller", "joint_trajectory_controller")),
-      manual_controller_(declare_parameter<std::string>(
-          "controller_manager.manual_controller", "arm_command_controller")),
-      kinematics_registry_(std::move(kinematics)),
-      planner_registry_(std::move(planners)),
-      controller_registry_(std::move(controllers)) {
+      arm_stop_topic_(declare_parameter<std::string>("arm_stop_topic", "arm_stop")) {
   if (joint_names_.value().size() != 4 || lower_limits_.value().size() != 4 ||
       upper_limits_.value().size() != 4) {
     logger().error("MoveGroup: joint_names/lower_limits/upper_limits는 4개여야 한다");
   }
+  plan_client_ = std::make_unique<PlanClient>(context, msgs::moveit::PLAN_ACTION);
+  execute_client_ = std::make_unique<ExecuteClient>(context, msgs::moveit::EXECUTE_ACTION);
   robot_description_subscription_ = subscribe<msgs::String>(
       "robot_description", [this](const msgs::String& message) { on_robot_description(message); },
       QOS_LATCHED);
@@ -139,10 +117,10 @@ MoveGroup::MoveGroup(Context& context, std::string name, std::map<std::string, P
       [this](const msgs::moveit::MoveGroupGoal&) { return !busy_.load(); });
   tick_timer_ = create_timer(0.05, [this] { tick(); });
   status_timer_ = create_timer(1.0, [this] { heartbeat(); });
-  logger().info("MoveGroup: base=%s tip=%s joints=%zu kinematics=%s planner=%s controller=%s",
+  logger().info("MoveGroup: base=%s tip=%s joints=%zu planner=%s executor=%s",
                 base_link_.value().c_str(), tip_link_.value().c_str(),
-                joint_names_.value().size(), kinematics_plugin_.value().c_str(),
-                planner_plugin_.value().c_str(), controller_manager_plugin_.value().c_str());
+                joint_names_.value().size(), msgs::moveit::PLAN_ACTION,
+                msgs::moveit::EXECUTE_ACTION);
 }
 
 MoveGroup::~MoveGroup() {
@@ -150,14 +128,14 @@ MoveGroup::~MoveGroup() {
   if (action_) {
     action_->shutdown();
   }
-  std::shared_ptr<FollowJointTrajectoryHandle> follow;
+  std::shared_ptr<ExecuteHandle> execute;
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    follow = follow_;
-    follow_.reset();
+    execute = execute_handle_;
+    execute_handle_.reset();
   }
-  if (follow) {
-    follow->cancel();
+  if (execute) {
+    execute->cancel();
   }
 }
 
@@ -171,6 +149,8 @@ void MoveGroup::on_robot_description(const msgs::String& message) {
   if (!rebuild_chain(error)) {
     logger().error("MoveGroup: %s", error.c_str());
     status_text_ = "MoveGroup: " + error;
+  } else {
+    status_text_ = "MoveIt: planner/executor ready";
   }
   publish_state_locked();
 }
@@ -195,24 +175,6 @@ bool MoveGroup::rebuild_chain(std::string& error) {
       }
     }
     chain_ = std::move(*chain);
-    kinematics_ = kinematics_registry_.create(kinematics_plugin_.value());
-    planner_ = planner_registry_.create(planner_plugin_.value());
-    controller_manager_ = controller_registry_.create(controller_manager_plugin_.value());
-    if (!kinematics_ || !planner_ || !controller_manager_) {
-      error = "MoveIt 플러그인을 찾을 수 없다: kinematics=" + kinematics_plugin_.value() +
-              " planner=" + planner_plugin_.value() + " controller=" +
-              controller_manager_plugin_.value();
-      return false;
-    }
-    manipulation::PlanOptions options;
-    options.max_joint_speed = max_joint_speed_.value();
-    options.max_joint_accel = max_joint_accel_.value();
-    options.sample_time = sample_time_.value();
-    options.cartesian_speed = cartesian_speed_.value();
-    options.cartesian_accel = cartesian_accel_.value();
-    kinematics_->initialize(*this, "kinematics", chain_);
-    planner_->initialize(*this, "planner", chain_, options);
-    controller_manager_->initialize(*this, "controller_manager", joint_names_.value());
     chain_ready_ = true;
     logger().info("MoveGroup: URDF 체인 준비 (segments=%zu)", chain_.segments.size());
     return true;
@@ -272,12 +234,6 @@ void MoveGroup::on_arm_status(const msgs::String& message) {
     ++index;
   }
   arm_errors_ = errors;
-  if (executing_ && has_arm_error_locked()) {
-    stop_execution_locked("ARM ERR — Execute 중지", true);
-    if (follow_) {
-      (void)controller_manager_->cancel(follow_);
-    }
-  }
 }
 
 bool MoveGroup::parse_target(const std::string& text, Target& target, std::string& error) const {
@@ -336,49 +292,166 @@ bool MoveGroup::has_arm_error_locked() const {
 
 std::array<int, 5> MoveGroup::arm_errors_locked() const { return arm_errors_; }
 
-bool MoveGroup::solve_ik_locked(const Target& target, const std::array<double, 4>& seed,
-                                std::array<double, 4>& goal, std::string& error,
-                                bool fast) const {
-  if (!kinematics_) {
-    error = "kinematics 플러그인이 없다";
+bool MoveGroup::build_plan_goal_locked(const msgs::moveit::MoveGroupGoal& request, bool preview,
+                                       msgs::moveit::PlanGoal& goal, std::string& error) const {
+  if (!current_) {
+    error = "joint_states가 없다";
     return false;
   }
-  KinematicsQuery query;
-  query.target = {target.x, target.y, target.z};
-  query.pitch_down = target.pitch;
-  query.seed = seed;
-  query.fast = fast;
-  const auto result = kinematics_->search_position_ik(query);
-  if (!result.success) {
-    error = result.error;
-    return false;
-  }
-  goal = result.solution;
+  goal.request = request;
+  goal.start = *current_;
+  goal.has_start = true;
+  goal.preview = preview;
+  goal.grip = request.grip >= 0.0 ? std::clamp(request.grip, 0.0, 0.03) : gripper_;
   return true;
 }
 
-std::optional<manipulation::Trajectory> MoveGroup::plan_trajectory_locked(
-    const std::array<double, 4>& start, const std::array<double, 4>& goal, bool cartesian,
-    std::string& error) const {
-  if (!planner_) {
-    error = "planner 플러그인이 없다";
-    return std::nullopt;
+msgs::moveit::PlanResult MoveGroup::plan_request(const msgs::moveit::MoveGroupGoal& request,
+                                                 bool preview) {
+  msgs::moveit::PlanResult result;
+  msgs::moveit::PlanGoal goal;
+  std::string error;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!build_plan_goal_locked(request, preview, goal, error)) {
+      result.error_code = msgs::moveit::PlanResult::INVALID_GOAL;
+      result.error_msg = error;
+      return result;
+    }
   }
-  PlanningRequest request;
-  request.start = start;
-  request.goal = goal;
-  request.cartesian = cartesian;
-  request.max_joint_speed = max_joint_speed_.value();
-  request.max_joint_accel = max_joint_accel_.value();
-  request.sample_time = sample_time_.value();
-  request.cartesian_speed = cartesian_speed_.value();
-  request.cartesian_accel = cartesian_accel_.value();
-  auto result = planner_->plan(request);
-  if (!result.success) {
-    error = result.error;
-    return std::nullopt;
+  try {
+    auto handle = plan_client_->send_goal(goal);
+    if (!handle || handle->status() == GoalStatus::Rejected) {
+      result.error_code = msgs::moveit::PlanResult::UNKNOWN;
+      result.error_msg = "planner가 goal을 거부했다";
+      return result;
+    }
+    const ActionResult action = handle->result(10.0);
+    if (!action.result.has_value()) {
+      result.error_code = action.status == GoalStatus::Succeeded
+                              ? msgs::moveit::PlanResult::UNKNOWN
+                              : msgs::moveit::PlanResult::PLANNING_FAILED;
+      result.error_msg = "planner 응답이 없다";
+      return result;
+    }
+    const auto planned = std::any_cast<msgs::moveit::PlanResult>(action.result);
+    return planned;
+  } catch (const std::exception& exception) {
+    result.error_code = msgs::moveit::PlanResult::UNKNOWN;
+    result.error_msg = std::string("planner 호출 실패: ") + exception.what();
+    return result;
   }
-  return std::move(result.trajectory);
+}
+
+bool MoveGroup::plan_current(bool preview, std::string& error) {
+  msgs::moveit::MoveGroupGoal request;
+  bool preview_flag = preview;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!preset_.empty()) {
+      request.preset = preset_;
+    } else if (target_) {
+      request.cartesian = target_->cartesian;
+      request.grip = target_->grip;
+      const msgs::Vector3 point{target_->x, target_->y, target_->z};
+      const msgs::Vector3 proximal =
+          tfmath::apply(tfmath::inverse(chain_.base_to_proximal), point);
+      const double yaw =
+          std::atan2(proximal.y, proximal.x - chain_.proximal_joint_origin.translation.x);
+      request.target_pose.header = msgs::Header{now(), base_link_.value()};
+      request.target_pose.pose.position = {target_->x, target_->y, target_->z};
+      request.target_pose.pose.orientation =
+          tfmath::from_rpy(0.0, -target_->pitch, yaw);
+    } else if (joint_goal_) {
+      request.joint_goal.assign(joint_goal_->begin(), joint_goal_->end());
+      request.cartesian = false;
+      preview_flag = false;
+    } else {
+      publish_status_locked("Plan 실패: moveit_target/moveit_preset이 없다");
+      publish_state_locked();
+      error = "moveit_target/moveit_preset이 없다";
+      return false;
+    }
+    if (!target_ && preset_.empty() && !joint_goal_) {
+      publish_status_locked("Plan 실패: 목표가 없다");
+      publish_state_locked();
+      error = "목표가 없다";
+      return false;
+    }
+  }
+  const auto plan = plan_request(request, preview_flag);
+  if (plan.error_code != msgs::moveit::PlanResult::NONE) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    trajectory_.reset();
+    plan_message_.reset();
+    goal_.reset();
+    preview_path_.clear();
+    error = plan.error_msg;
+    publish_status_locked("Plan 실패: " + error);
+    publish_target_pose_locked();
+    publish_state_locked();
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  apply_plan_locked(plan);
+  return true;
+}
+
+void MoveGroup::apply_plan_locked(const msgs::moveit::PlanResult& plan) {
+  goal_ = plan.goal_joints;
+  if (plan.trajectory.points.empty()) {
+    trajectory_.reset();
+    plan_message_.reset();
+    preview_path_.clear();
+    if (chain_ready_ && current_) {
+      const msgs::Vector3 start_tcp = chain_.tcp(*current_);
+      const msgs::Vector3 goal_tcp = chain_.tcp(plan.goal_joints);
+      constexpr int kPreviewPoints = 16;
+      for (int i = 0; i <= kPreviewPoints; ++i) {
+        const double t = static_cast<double>(i) / static_cast<double>(kPreviewPoints);
+        preview_path_.push_back({start_tcp.x + (goal_tcp.x - start_tcp.x) * t,
+                                 start_tcp.y + (goal_tcp.y - start_tcp.y) * t,
+                                 start_tcp.z + (goal_tcp.z - start_tcp.z) * t});
+      }
+    }
+    preview_index_ = 0;
+    publish_preview_locked(0, false);
+    publish_state_locked();
+    publish_status_locked("Preview: IK ok — Plan을 누르면 궤적을 계산한다");
+    return;
+  }
+  plan_message_ = plan.trajectory;
+  manipulation::Trajectory trajectory;
+  trajectory.cartesian = plan.cartesian;
+  trajectory.fallback = plan.fallback;
+  trajectory.points.reserve(plan.trajectory.points.size());
+  for (const auto& point : plan.trajectory.points) {
+    manipulation::TrajectoryPoint target;
+    for (std::size_t i = 0; i < 4; ++i) {
+      target.position[i] = point.positions[i];
+    }
+    target.time = point.time_from_start;
+    trajectory.tcp_path.push_back(chain_.tcp(target.position));
+    trajectory.points.push_back(target);
+  }
+  trajectory.duration = trajectory.points.empty() ? 0.0 : trajectory.points.back().time;
+  trajectory_ = std::move(trajectory);
+  preview_path_.clear();
+  preview_index_ = static_cast<int>(trajectory_->points.size()) - 1;
+  publish_preview_locked(preview_index_);
+  publish_state_locked();
+  std::ostringstream status;
+  status << "Plan OK: " << trajectory_->points.size() << " pts, " << std::fixed;
+  status.precision(2);
+  status << trajectory_->duration << " s, "
+         << (trajectory_->cartesian ? "Cartesian" : "joint-space");
+  if (trajectory_->fallback) {
+    status << "\nCartesian 실패 → joint-space 대체";
+  }
+  if (!plan.planner_type.empty()) {
+    status << " [" << plan.planner_type << "]";
+  }
+  publish_status_locked(status.str());
 }
 
 void MoveGroup::publish_status_locked(const std::string& text) {
@@ -401,7 +474,8 @@ void MoveGroup::publish_state_locked() {
   const std::size_t points = trajectory_ ? trajectory_->points.size() : 0;
   const double duration = trajectory_ ? trajectory_->duration : 0.0;
   stream << ";points=" << points << ";duration=" << duration << ";index=" << preview_index_;
-  stream << ";executing=" << (executing_ ? 1 : 0) << ";has_plan=" << (trajectory_.has_value() ? 1 : 0);
+  stream << ";executing=" << (executing_ ? 1 : 0)
+         << ";has_plan=" << (trajectory_.has_value() ? 1 : 0);
   stream << ";err=" << (has_arm_error_locked() ? 1 : 0);
   publish("moveit_state", msgs::String{stream.str()}, QOS_DEFAULT);
   last_state_ = now();
@@ -419,7 +493,8 @@ void MoveGroup::publish_target_pose_locked() {
     const msgs::Vector3 proximal = tfmath::apply(tfmath::inverse(chain_.base_to_proximal), point);
     const double yaw =
         std::atan2(proximal.y, proximal.x - chain_.proximal_joint_origin.translation.x);
-    transform = {{target_->x, target_->y, target_->z}, tfmath::from_rpy(0.0, -target_->pitch, yaw)};
+    transform = {{target_->x, target_->y, target_->z},
+                 tfmath::from_rpy(0.0, -target_->pitch, yaw)};
   }
   publish("moveit_target_pose", make_pose(base_link_.value(), transform, now()), QOS_DEFAULT);
 }
@@ -451,8 +526,6 @@ void MoveGroup::publish_preview_locked(int index, bool include_planned_path) {
     publish_path_locked("moveit_arm", chain_.link_transforms(joints));
   }
   if (trajectory_ && !trajectory_->tcp_path.empty()) {
-    // 계획 경로는 바뀔 때만 보낸다. 드래그 미리보기마다 100+ 점을 다시 보내면
-    // 웹 소켓이 막혀 TCP 마커가 버벅인다.
     if (include_planned_path) {
       std::vector<std::pair<std::string, msgs::Transform>> points;
       points.reserve(trajectory_->tcp_path.size());
@@ -472,163 +545,6 @@ void MoveGroup::publish_preview_locked(int index, bool include_planned_path) {
   publish_target_pose_locked();
 }
 
-bool MoveGroup::plan_locked(std::string& error) {
-  if (!chain_ready_) {
-    publish_status_locked("Plan 실패: robot_description/URDF 체인 대기 중");
-    publish_state_locked();
-    return false;
-  }
-  if (!current_) {
-    publish_status_locked("Plan 실패: joint_states 대기 중");
-    publish_state_locked();
-    return false;
-  }
-  if (!target_ && !joint_goal_) {
-    publish_status_locked("Plan 실패: moveit_target/moveit_preset이 없다");
-    publish_state_locked();
-    return false;
-  }
-  if (has_arm_error_locked()) {
-    trajectory_.reset();
-    goal_.reset();
-    publish_status_locked("Plan 실패: ARM ERR — 먼저 Reset (AR)");
-    publish_target_pose_locked();
-    publish_state_locked();
-    return false;
-  }
-  std::array<double, 4> goal{};
-  const bool joint_mode = joint_goal_.has_value();
-  if (joint_mode) {
-    goal = *joint_goal_;
-  } else {
-    std::string ik_error;
-    bool ik_ok = false;
-    if (goal_) {
-      ik_ok = solve_ik_locked(*target_, *goal_, goal, ik_error, true);
-    }
-    if (!ik_ok) {
-      ik_ok = solve_ik_locked(*target_, *current_, goal, ik_error, true);
-    }
-    if (!ik_ok) {
-      ik_ok = solve_ik_locked(*target_, *current_, goal, ik_error, false);
-    }
-    if (!ik_ok) {
-      trajectory_.reset();
-      goal_.reset();
-      preview_path_.clear();
-      error = ik_error;
-      publish_status_locked("Plan 실패: " + error);
-      publish_target_pose_locked();
-      publish_state_locked();
-      return false;
-    }
-  }
-  goal_ = goal;
-  if (!joint_mode && target_->preview) {
-    trajectory_.reset();
-    preview_path_.clear();
-    const msgs::Vector3 start_tcp = chain_.tcp(*current_);
-    const msgs::Vector3 goal_tcp = chain_.tcp(goal);
-    constexpr int kPreviewPoints = 16;
-    for (int i = 0; i <= kPreviewPoints; ++i) {
-      const double t = static_cast<double>(i) / static_cast<double>(kPreviewPoints);
-      preview_path_.push_back({start_tcp.x + (goal_tcp.x - start_tcp.x) * t,
-                               start_tcp.y + (goal_tcp.y - start_tcp.y) * t,
-                               start_tcp.z + (goal_tcp.z - start_tcp.z) * t});
-    }
-    preview_index_ = 0;
-    publish_preview_locked(0, false);
-    publish_state_locked();
-    publish_status_locked("Preview: IK ok — Plan을 누르면 궤적을 계산한다");
-    return true;
-  }
-  preview_path_.clear();
-  auto trajectory =
-      plan_trajectory_locked(*current_, goal, joint_mode ? false : target_->cartesian, error);
-  if (!trajectory) {
-    trajectory_.reset();
-    goal_.reset();
-    publish_status_locked("Plan 실패: " + error);
-    publish_target_pose_locked();
-    publish_state_locked();
-    return false;
-  }
-  trajectory_ = std::move(*trajectory);
-  preview_index_ = static_cast<int>(trajectory_->points.size()) - 1;
-  publish_preview_locked(preview_index_);
-  publish_state_locked();
-  std::ostringstream status;
-  status << "Plan OK: " << trajectory_->points.size() << " pts, " << std::fixed;
-  status.precision(2);
-  status << trajectory_->duration << " s, " << (trajectory_->cartesian ? "Cartesian" : "joint-space");
-  if (trajectory_->fallback) {
-    status << "\nCartesian 실패 → joint-space 대체";
-  }
-  status << " [" << planner_->type() << "]";
-  publish_status_locked(status.str());
-  return true;
-}
-
-bool MoveGroup::goal_from_request_locked(const msgs::moveit::MoveGroupGoal& request,
-                                         std::array<double, 4>& goal, std::string& error) const {
-  if (!current_) {
-    error = "joint_states가 없다";
-    return false;
-  }
-  if (const auto preset = preset_goal(request.preset)) {
-    goal = *preset;
-    return true;
-  }
-  if (request.joint_goal.size() == 4) {
-    for (std::size_t i = 0; i < 4; ++i) {
-      if (request.joint_goal[i] < chain_.lower[i] - 1e-6 ||
-          request.joint_goal[i] > chain_.upper[i] + 1e-6) {
-        error = "joint_goal이 관절 한계를 벗어난다";
-        return false;
-      }
-      goal[i] = request.joint_goal[i];
-    }
-    return true;
-  }
-  Target target;
-  target.x = request.target_pose.pose.position.x;
-  target.y = request.target_pose.pose.position.y;
-  target.z = request.target_pose.pose.position.z;
-  if (target.z < min_tcp_z_.value()) {
-    error = "target z가 바닥/작업영역보다 낮다";
-    return false;
-  }
-  const auto rpy = tfmath::to_rpy(request.target_pose.pose.orientation);
-  target.pitch = -rpy.pitch;
-  target.grip = request.grip >= 0.0 ? std::clamp(request.grip, 0.0, 0.03) : gripper_;
-  target.cartesian = request.cartesian;
-  target.preview = false;
-  std::string ik_error;
-  if (solve_ik_locked(target, *current_, goal, ik_error, true)) {
-    return true;
-  }
-  error = ik_error;
-  return false;
-}
-
-msgs::control::JointTrajectory MoveGroup::to_message_locked(
-    const manipulation::Trajectory& trajectory) const {
-  msgs::control::JointTrajectory message;
-  message.header = msgs::Header{now(), base_link_.value()};
-  message.joint_names = joint_names_.value();
-  message.joint_names.push_back("gripper_left_joint");
-  const double grip = action_grip_ >= 0.0 ? action_grip_ : (target_ ? target_->grip : gripper_);
-  message.points.reserve(trajectory.points.size());
-  for (const auto& point : trajectory.points) {
-    msgs::control::JointTrajectoryPoint target;
-    target.positions.assign(point.position.begin(), point.position.end());
-    target.positions.push_back(grip);
-    target.time_from_start = point.time;
-    message.points.push_back(std::move(target));
-  }
-  return message;
-}
-
 void MoveGroup::on_target(const msgs::String& message) {
   Target target;
   std::string error;
@@ -643,156 +559,178 @@ void MoveGroup::on_target(const msgs::String& message) {
                           std::to_string(target.z) + ")");
     return;
   }
-  std::lock_guard<std::mutex> lock(mutex_);
-  if (executing_ || busy_.load()) {
-    publish_status_locked("Target 거부: Execute 중이다");
-    return;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (executing_ || busy_.load()) {
+      publish_status_locked("Target 거부: Execute 중이다");
+      return;
+    }
+    target_ = target;
+    joint_goal_.reset();
+    preset_.clear();
+    goal_.reset();
+    trajectory_.reset();
+    plan_message_.reset();
+    preview_path_.clear();
+    preview_index_ = 0;
   }
-  action_grip_ = -1.0;
-  target_ = target;
-  joint_goal_.reset();
-  goal_.reset();
-  trajectory_.reset();
-  preview_index_ = 0;
-  if (!plan_locked(error)) {
-    return;
-  }
+  (void)plan_current(target.preview, error);
 }
 
 void MoveGroup::on_preset(const msgs::String& message) {
-  const auto goal = preset_goal(message.data);
-  if (!goal) {
+  if (!is_preset_name(message.data)) {
     std::lock_guard<std::mutex> lock(mutex_);
     publish_status_locked("Preset 오류: home|stow");
     return;
   }
-  std::lock_guard<std::mutex> lock(mutex_);
-  if (executing_ || busy_.load()) {
-    publish_status_locked("Preset 거부: Execute 중이다");
-    return;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (executing_ || busy_.load()) {
+      publish_status_locked("Preset 거부: Execute 중이다");
+      return;
+    }
+    std::string mode = srf::strings::trim(message.data);
+    for (char& character : mode) {
+      character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+    }
+    preset_ = std::move(mode);
+    target_.reset();
+    joint_goal_.reset();
+    goal_.reset();
+    trajectory_.reset();
+    plan_message_.reset();
+    preview_path_.clear();
+    preview_index_ = 0;
   }
-  action_grip_ = -1.0;
-  target_.reset();
-  joint_goal_ = *goal;
-  goal_.reset();
-  trajectory_.reset();
-  preview_index_ = 0;
   std::string error;
-  (void)plan_locked(error);
+  (void)plan_current(false, error);
 }
 
 void MoveGroup::on_plan(const msgs::Empty&) {
-  std::lock_guard<std::mutex> lock(mutex_);
-  if (executing_ || busy_.load()) {
-    publish_status_locked("Plan 거부: Execute 중이다");
-    return;
-  }
-  if (target_) {
-    target_->preview = false;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (executing_ || busy_.load()) {
+      publish_status_locked("Plan 거부: Execute 중이다");
+      return;
+    }
+    if (target_) {
+      target_->preview = false;
+    }
   }
   std::string error;
-  (void)plan_locked(error);
+  (void)plan_current(false, error);
 }
 
-void MoveGroup::ensure_trajectory_controller() {
-  if (switch_service_.value().empty() || trajectory_controller_.value().empty()) {
-    return;
-  }
-  srf::control::SwitchControllerRequest request;
-  request.start_controllers.push_back(trajectory_controller_.value());
-  if (!manual_controller_.value().empty()) {
-    request.stop_controllers.push_back(manual_controller_.value());
-  }
-  request.strictness = 0;  // STOW/HOME 뒤 manual controller 가 없어도 실패하지 않게
+bool MoveGroup::send_execute(const msgs::control::JointTrajectory& trajectory, bool action_owned,
+                             std::string& error) {
   try {
-    const auto response =
-        call_service<srf::control::SwitchControllerRequest, srf::control::SwitchControllerResponse>(
-            switch_service_.value(), request);
-    if (!response.ok) {
-      logger().warn("MoveGroup: %s 활성화 실패: %s", trajectory_controller_.value().c_str(),
-                    response.message.c_str());
+    auto handle = execute_client_->send_goal(
+        msgs::moveit::ExecuteGoal{trajectory},
+        [this](const msgs::moveit::ExecuteFeedback& feedback) { on_execute_feedback(feedback); });
+    if (!handle || handle->status() == GoalStatus::Rejected) {
+      error = "executor가 goal을 거부했다";
+      return false;
     }
-  } catch (const std::exception& error) {
-    logger().warn("MoveGroup: controller switch 실패: %s", error.what());
+    std::lock_guard<std::mutex> lock(mutex_);
+    execute_handle_ = handle;
+    executing_ = true;
+    action_owned_ = action_owned;
+    execute_progress_ = 0.0;
+    preview_index_ = 0;
+    publish_status_locked("Execute 시작");
+    publish_state_locked();
+    return true;
+  } catch (const std::exception& exception) {
+    error = std::string("executor 호출 실패: ") + exception.what();
+    return false;
   }
+}
+
+void MoveGroup::on_execute_feedback(const msgs::moveit::ExecuteFeedback& feedback) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  execute_progress_ = feedback.progress;
+  preview_index_ = feedback.index;
+  publish_preview_locked(feedback.index, false);
+  if (now() - last_state_ >= 0.2) {
+    publish_state_locked();
+  }
+  if (now() - last_status_ >= 0.2) {
+    std::ostringstream status;
+    status << "Execute: " << std::fixed;
+    status.precision(0);
+    status << (feedback.progress * 100.0) << "%";
+    publish_status_locked(status.str());
+    last_status_ = now();
+  }
+}
+
+void MoveGroup::finish_execution_locked(const msgs::moveit::ExecuteResult& result) {
+  executing_ = false;
+  execute_handle_.reset();
+  busy_.store(false);
+  if (result.error_code == msgs::moveit::ExecuteResult::NONE) {
+    publish_status_locked("Execute 완료");
+  } else if (result.error_code == msgs::moveit::ExecuteResult::CANCELLED) {
+    publish_status_locked("Cancel: 정지, 다시 Plan 필요");
+  } else {
+    publish_status_locked("Execute 실패: " +
+                          (result.error_msg.empty() ? std::string("controller 오류")
+                                                    : result.error_msg));
+  }
+  publish_state_locked();
 }
 
 void MoveGroup::on_execute(const msgs::Empty&) {
-  action_grip_ = -1.0;
-  // controller_manager 서비스는 MoveGroup mutex 밖에서 호출한다.
-  // 반대로 잡으면 controller_manager update(자기 mutex) -> joint_states publish ->
-  // MoveGroup mutex 대기와 락 순서가 뒤집혀 데드락이 난다.
-  ensure_trajectory_controller();
-  std::lock_guard<std::mutex> lock(mutex_);
   if (busy_.exchange(true)) {
+    std::lock_guard<std::mutex> lock(mutex_);
     publish_status_locked("Execute: 이미 실행 중");
     return;
   }
-  if (!trajectory_ || trajectory_->points.empty()) {
-    busy_.store(false);
-    publish_status_locked("Execute 실패: 계획이 없다");
-    return;
-  }
-  if (!current_) {
-    busy_.store(false);
-    publish_status_locked("Execute 실패: joint_states가 없다");
-    return;
-  }
-  if (has_arm_error_locked()) {
-    busy_.store(false);
-    publish_status_locked("Execute 실패: ARM ERR — 먼저 Reset (AR)");
-    return;
-  }
-  const auto& first = trajectory_->points.front().position;
-  double difference = 0.0;
-  for (std::size_t i = 0; i < 4; ++i) {
-    difference = std::max(difference, std::abs(first[i] - (*current_)[i]));
-  }
-  if (difference > 0.08) {
-    busy_.store(false);
-    publish_status_locked("Execute 거부: 현재 자세가 계획 시작과 다르다 (replan)");
-    return;
-  }
-  if (!controller_manager_) {
-    busy_.store(false);
-    publish_status_locked("Execute 실패: controller_manager 플러그인이 없다");
-    return;
-  }
-  follow_ = controller_manager_->send(to_message_locked(*trajectory_));
-  if (!follow_ || !follow_->accepted()) {
-    follow_.reset();
-    busy_.store(false);
-    publish_status_locked("Execute 실패: controller가 goal을 거부했다");
-    return;
+  std::optional<msgs::control::JointTrajectory> message;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (executing_) {
+      busy_.store(false);
+      publish_status_locked("Execute: 이미 실행 중");
+      return;
+    }
+    if (!plan_message_) {
+      busy_.store(false);
+      publish_status_locked("Execute 실패: 계획이 없다");
+      return;
+    }
+    if (!current_) {
+      busy_.store(false);
+      publish_status_locked("Execute 실패: joint_states가 없다");
+      return;
+    }
+    if (has_arm_error_locked()) {
+      busy_.store(false);
+      publish_status_locked("Execute 실패: ARM ERR — 먼저 Reset (AR)");
+      return;
+    }
+    message = *plan_message_;
   }
   cancel_requested_.store(false);
-  executing_ = true;
-  action_owned_ = false;
-  execution_start_ = now();
-  preview_index_ = 0;
-  publish_status_locked("Execute 시작");
-  publish_state_locked();
-}
-
-void MoveGroup::stop_execution_locked(const std::string& reason, bool publish_stop) {
-  executing_ = false;
-  if (publish_stop) {
-    publish(arm_stop_topic_.value(), msgs::Empty{}, QOS_DEFAULT);
+  std::string error;
+  if (!send_execute(*message, false, error)) {
+    busy_.store(false);
+    std::lock_guard<std::mutex> lock(mutex_);
+    publish_status_locked("Execute 실패: " + error);
   }
-  publish_status_locked(reason);
-  publish_state_locked();
 }
 
 void MoveGroup::on_cancel(const msgs::Empty&) {
-  std::lock_guard<std::mutex> lock(mutex_);
-  cancel_requested_.store(true);
-  if (follow_ && controller_manager_) {
-    (void)controller_manager_->cancel(follow_);
+  std::shared_ptr<ExecuteHandle> handle;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    cancel_requested_.store(true);
+    handle = execute_handle_;
+    publish_status_locked(handle ? "Cancel 요청" : "Cancel: 실행 중이 아니다");
   }
-  stop_execution_locked("Cancel: 정지, 다시 Plan 필요", true);
-  follow_.reset();
-  if (!action_owned_) {
-    busy_.store(false);
+  publish(arm_stop_topic_.value(), msgs::Empty{}, QOS_DEFAULT);
+  if (handle) {
+    (void)handle->cancel();
   }
 }
 
@@ -826,59 +764,35 @@ bool MoveGroup::on_scrub(const msgs::String& message) {
 }
 
 void MoveGroup::tick() {
+  std::shared_ptr<ExecuteHandle> finished;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!action_owned_ && execute_handle_ &&
+        execute_handle_->status() != GoalStatus::Accepted) {
+      finished = execute_handle_;
+    } else if (executing_ && now() - last_state_ >= 0.5) {
+      publish_state_locked();
+    }
+  }
+  if (!finished) {
+    return;
+  }
+  const ActionResult action = finished->result(1.0);
+  msgs::moveit::ExecuteResult result;
+  if (action.result.has_value()) {
+    try {
+      result = std::any_cast<msgs::moveit::ExecuteResult>(action.result);
+    } catch (const std::bad_any_cast&) {
+      result.error_code = msgs::moveit::ExecuteResult::CONTROLLER_FAILED;
+      result.error_msg = "executor 결과 형식 오류";
+    }
+  } else {
+    result.error_code = msgs::moveit::ExecuteResult::CONTROLLER_FAILED;
+    result.error_msg = "executor 응답이 없다";
+  }
   std::lock_guard<std::mutex> lock(mutex_);
-  if (!executing_ || !trajectory_ || trajectory_->points.empty()) {
-    return;
-  }
-  const auto& points = trajectory_->points;
-  const double duration = trajectory_->duration;
-  const double elapsed = std::clamp(now() - execution_start_, 0.0, duration);
-  std::size_t index = 0;
-  while (index + 1 < points.size() && points[index + 1].time <= elapsed) {
-    ++index;
-  }
-  preview_index_ = static_cast<int>(index);
-  if (!action_owned_ && follow_ && follow_->status() != GoalStatus::Accepted) {
-    const ActionResult action_result = follow_->result(1.0);
-    int code = msgs::control::FollowJointTrajectoryResult::INVALID_GOAL;
-    std::string error;
-    if (action_result.result.has_value()) {
-      try {
-        const auto result =
-            std::any_cast<msgs::control::FollowJointTrajectoryResult>(action_result.result);
-        code = result.error_code;
-        error = result.error_string;
-      } catch (const std::bad_any_cast&) {
-      }
-    }
-    follow_.reset();
-    executing_ = false;
-    action_owned_ = false;
-    busy_.store(false);
-    if (code == msgs::control::FollowJointTrajectoryResult::SUCCESSFUL) {
-      publish_status_locked("Execute 완료");
-    } else {
-      publish_status_locked("Execute 실패: " + error);
-    }
-    publish_preview_locked(preview_index_);
-    publish_state_locked();
-    return;
-  }
-  if (now() - last_preview_ >= 0.1) {
-    publish_preview_locked(preview_index_, false);
-    last_preview_ = now();
-  }
-  if (now() - last_state_ >= 0.2) {
-    publish_state_locked();
-  }
-  if (now() - last_status_ >= 0.2) {
-    std::ostringstream status;
-    status << "Execute: " << std::fixed;
-    status.precision(2);
-    status << elapsed << " / " << duration << " s ("
-           << (duration > 1e-9 ? 100.0 * elapsed / duration : 100.0) << "%)";
-    publish_status_locked(status.str());
-    last_status_ = now();
+  if (execute_handle_ == finished) {
+    finish_execution_locked(result);
   }
 }
 
@@ -890,7 +804,7 @@ void MoveGroup::heartbeat() {
   last_preview_ = now();
   // 아직 목표가 없으면 현재 TCP로 목표 마커를 초기화한다.
   // (안 하면 moveit_target_pose가 발행되지 않아 Viz에서 TCP 원반이 없어 드래그를 시작할 수 없다)
-  if (!target_ && chain_ready_ && current_) {
+  if (!target_ && !joint_goal_ && preset_.empty() && chain_ready_ && current_) {
     Target target;
     const msgs::Vector3 tcp = chain_.tcp(*current_);
     target.x = tcp.x;
@@ -911,7 +825,6 @@ void MoveGroup::heartbeat() {
 
 msgs::moveit::MoveGroupResult MoveGroup::execute_move(const msgs::moveit::MoveGroupGoal& request,
                                                       MoveHandle* handle) {
-  action_grip_ = request.grip >= 0.0 ? std::clamp(request.grip, 0.0, 0.03) : -1.0;
   msgs::moveit::MoveGroupResult result;
   if (busy_.exchange(true)) {
     result.error_code = msgs::moveit::MoveGroupResult::CONTROLLER_FAILED;
@@ -919,18 +832,12 @@ msgs::moveit::MoveGroupResult MoveGroup::execute_move(const msgs::moveit::MoveGr
     return result;
   }
   cancel_requested_.store(false);
-  // action 경로(웹 MoveIt)는 on_execute 서비스와 달리 컨트롤러를 보장하지 않았다.
-  // VLA/dance/HOME 뒤 arm_command_controller 가 켜져 있으면 trajectory goal 이 거부된다.
-  ensure_trajectory_controller();
-  std::array<double, 4> start{};
-  std::array<double, 4> goal{};
-  std::string error;
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!chain_ready_ || !current_) {
+    if (!current_) {
       busy_.store(false);
       result.error_code = msgs::moveit::MoveGroupResult::UNKNOWN;
-      result.error_msg = !chain_ready_ ? "URDF 체인 대기 중" : "joint_states 대기 중";
+      result.error_msg = "joint_states 대기 중";
       publish_status_locked("Move: " + result.error_msg);
       return result;
     }
@@ -941,131 +848,117 @@ msgs::moveit::MoveGroupResult MoveGroup::execute_move(const msgs::moveit::MoveGr
       publish_status_locked("Move: " + result.error_msg);
       return result;
     }
-    start = *current_;
-    if (!goal_from_request_locked(request, goal, error)) {
-      busy_.store(false);
-      result.error_code = msgs::moveit::MoveGroupResult::INVALID_GOAL;
-      result.error_msg = error;
-      publish_status_locked("Move 실패: " + error);
-      return result;
-    }
-    auto trajectory = plan_trajectory_locked(start, goal, request.cartesian, error);
-    if (!trajectory) {
-      busy_.store(false);
-      result.error_code = msgs::moveit::MoveGroupResult::PLANNING_FAILED;
-      result.error_msg = error;
-      publish_status_locked("Move 실패: " + error);
-      return result;
-    }
-    trajectory_ = std::move(*trajectory);
-    goal_ = goal;
-    preview_index_ = static_cast<int>(trajectory_->points.size()) - 1;
-    publish_preview_locked(preview_index_);
-    publish_state_locked();
-    result.trajectory = to_message_locked(*trajectory_);
-    if (request.plan_only) {
-      busy_.store(false);
-      publish_status_locked("Move: plan_only");
-      return result;
-    }
-    if (!controller_manager_) {
-      busy_.store(false);
-      result.error_code = msgs::moveit::MoveGroupResult::CONTROLLER_FAILED;
-      result.error_msg = "controller_manager 플러그인이 없다";
-      return result;
-    }
-    follow_ = controller_manager_->send(result.trajectory);
-    if (!follow_ || !follow_->accepted()) {
-      follow_.reset();
-      busy_.store(false);
-      result.error_code = msgs::moveit::MoveGroupResult::CONTROLLER_FAILED;
-      result.error_msg = "controller가 goal을 거부했다";
-      publish_status_locked("Move 실패: " + result.error_msg);
-      return result;
-    }
-    executing_ = true;
-    action_owned_ = true;
-    execution_start_ = now();
-    publish_status_locked("Execute 시작 (move_action)");
   }
-  double last_feedback = -1e18;
-  double duration = 0.0;
-  double started = 0.0;
+  const auto plan = plan_request(request, false);
+  if (plan.error_code != msgs::moveit::PlanResult::NONE) {
+    busy_.store(false);
+    result.error_code = move_error_from_plan(plan.error_code);
+    result.error_msg = plan.error_msg;
+    std::lock_guard<std::mutex> lock(mutex_);
+    publish_status_locked("Move 실패: " + result.error_msg);
+    return result;
+  }
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    duration = trajectory_ ? trajectory_->duration : 0.0;
-    started = execution_start_;
+    apply_plan_locked(plan);
+    result.trajectory = plan.trajectory;
   }
+  if (request.plan_only) {
+    busy_.store(false);
+    return result;
+  }
+  if (cancel_requested_.load()) {
+    busy_.store(false);
+    result.error_code = msgs::moveit::MoveGroupResult::CANCELLED;
+    result.error_msg = "취소";
+    return result;
+  }
+  std::string error;
+  if (!send_execute(plan.trajectory, true, error)) {
+    busy_.store(false);
+    result.error_code = msgs::moveit::MoveGroupResult::CONTROLLER_FAILED;
+    result.error_msg = error;
+    std::lock_guard<std::mutex> lock(mutex_);
+    publish_status_locked("Move 실패: " + error);
+    return result;
+  }
+  double last_feedback = -1e18;
   for (;;) {
     if (handle != nullptr && handle->is_cancel_requested()) {
       cancel_requested_.store(true);
     }
     if (cancel_requested_.load()) {
-      std::lock_guard<std::mutex> lock(mutex_);
-      if (follow_ && controller_manager_) {
-        (void)controller_manager_->cancel(follow_);
+      std::shared_ptr<ExecuteHandle> executing;
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        executing = execute_handle_;
       }
-      follow_.reset();
-      executing_ = false;
-      action_owned_ = false;
-      busy_.store(false);
-      publish_status_locked("Cancel: 정지, 다시 Plan 필요");
-      result.error_code = msgs::moveit::MoveGroupResult::CANCELLED;
-      result.error_msg = "취소";
-      return result;
+      if (executing) {
+        (void)executing->cancel();
+      }
     }
-    std::shared_ptr<FollowJointTrajectoryHandle> follow;
+    std::shared_ptr<ExecuteHandle> executing;
+    double progress = 0.0;
     {
       std::lock_guard<std::mutex> lock(mutex_);
-      follow = follow_;
+      executing = execute_handle_;
+      progress = execute_progress_;
     }
-    if (!follow || follow->status() != GoalStatus::Accepted) {
+    if (!executing || executing->status() != GoalStatus::Accepted) {
       break;
     }
-    const double current = now();
-    if (handle != nullptr && current - last_feedback >= 0.1) {
-      last_feedback = current;
+    if (handle != nullptr && now() - last_feedback >= 0.1) {
+      last_feedback = now();
       msgs::moveit::MoveGroupFeedback feedback;
       feedback.state = "executing";
-      feedback.progress = duration > 1e-9 ? std::clamp((current - started) / duration, 0.0, 1.0) : 1.0;
+      feedback.progress = progress;
       handle->publish_feedback(feedback);
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
-  std::shared_ptr<FollowJointTrajectoryHandle> follow;
+  std::shared_ptr<ExecuteHandle> executing;
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    follow = follow_;
-    follow_.reset();
-    executing_ = false;
-    action_owned_ = false;
-    busy_.store(false);
+    executing = execute_handle_;
   }
-  int code = msgs::control::FollowJointTrajectoryResult::INVALID_GOAL;
-  std::string message;
-  if (follow) {
-    const ActionResult action_result = follow->result(1.0);
-    if (action_result.result.has_value()) {
+  msgs::moveit::ExecuteResult execute_result;
+  if (executing) {
+    const ActionResult action = executing->result(1.0);
+    if (action.result.has_value()) {
       try {
-        const auto controller_result =
-            std::any_cast<msgs::control::FollowJointTrajectoryResult>(action_result.result);
-        code = controller_result.error_code;
-        message = controller_result.error_string;
+        execute_result = std::any_cast<msgs::moveit::ExecuteResult>(action.result);
       } catch (const std::bad_any_cast&) {
+        execute_result.error_code = msgs::moveit::ExecuteResult::CONTROLLER_FAILED;
+        execute_result.error_msg = "executor 결과 형식 오류";
       }
+    } else {
+      execute_result.error_code = msgs::moveit::ExecuteResult::CONTROLLER_FAILED;
+      execute_result.error_msg = "executor 응답이 없다";
     }
   } else {
-    message = "controller goal이 사라졌다";
+    execute_result.error_code = msgs::moveit::ExecuteResult::CONTROLLER_FAILED;
+    execute_result.error_msg = "executor goal이 사라졌다";
   }
-  std::lock_guard<std::mutex> lock(mutex_);
-  publish_state_locked();
-  if (code == msgs::control::FollowJointTrajectoryResult::SUCCESSFUL) {
-    publish_status_locked("Execute 완료");
-    result.error_code = msgs::moveit::MoveGroupResult::NONE;
-  } else {
-    publish_status_locked("Execute 실패: " + message);
-    result.error_code = msgs::moveit::MoveGroupResult::CONTROLLER_FAILED;
-    result.error_msg = message;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    finish_execution_locked(execute_result);
+  }
+  switch (execute_result.error_code) {
+    case msgs::moveit::ExecuteResult::NONE:
+      result.error_code = msgs::moveit::MoveGroupResult::NONE;
+      break;
+    case msgs::moveit::ExecuteResult::CANCELLED:
+      result.error_code = msgs::moveit::MoveGroupResult::CANCELLED;
+      result.error_msg = "취소";
+      break;
+    case msgs::moveit::ExecuteResult::INVALID_TRAJECTORY:
+      result.error_code = msgs::moveit::MoveGroupResult::INVALID_GOAL;
+      result.error_msg = execute_result.error_msg;
+      break;
+    default:
+      result.error_code = msgs::moveit::MoveGroupResult::CONTROLLER_FAILED;
+      result.error_msg = execute_result.error_msg;
+      break;
   }
   return result;
 }

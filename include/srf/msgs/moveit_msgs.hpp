@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <string>
 #include <vector>
 
@@ -42,5 +43,64 @@ struct MoveGroupResult {
 };
 
 inline constexpr const char* MOVE_ACTION = "move_action";
+
+//---------------------------------------------------------------------------
+// planning / execution 분리 (nav2의 planner_server / controller_server 대응)
+//   moveit/plan    : 목표 자세 → 관절 궤적. 컨트롤러를 건드리지 않는다.
+//   moveit/execute : 완성된 궤적 → joint_trajectory_controller. IK/planning을 하지 않는다.
+//---------------------------------------------------------------------------
+
+struct PlanGoal {
+  MoveGroupGoal request;
+  std::array<double, 4> start{};
+  bool has_start = false;
+  // 궤적에 넣을 그리퍼 위치 [m]. MoveGroup이 현재 값을 채워 보낸다.
+  double grip = 0.0;
+  // true면 IK 해만 돌려주고 궤적은 만들지 않는다 (드래그 미리보기).
+  bool preview = false;
+};
+
+struct PlanFeedback {
+  std::string state;
+};
+
+struct PlanResult {
+  static constexpr int NONE = 0;
+  static constexpr int INVALID_GOAL = 1;
+  static constexpr int PLANNING_FAILED = 2;
+  static constexpr int UNKNOWN = 3;
+
+  int error_code = NONE;
+  std::string error_msg;
+  control::JointTrajectory trajectory;
+  std::array<double, 4> goal_joints{};
+  bool cartesian = false;
+  bool fallback = false;
+  std::string planner_type;
+};
+
+inline constexpr const char* PLAN_ACTION = "moveit/plan";
+
+struct ExecuteGoal {
+  control::JointTrajectory trajectory;
+};
+
+struct ExecuteFeedback {
+  double progress = 0.0;
+  int index = 0;
+  std::string state;
+};
+
+struct ExecuteResult {
+  static constexpr int NONE = 0;
+  static constexpr int INVALID_TRAJECTORY = 1;
+  static constexpr int CONTROLLER_FAILED = 2;
+  static constexpr int CANCELLED = 3;
+
+  int error_code = NONE;
+  std::string error_msg;
+};
+
+inline constexpr const char* EXECUTE_ACTION = "moveit/execute";
 
 }  // namespace srf::msgs::moveit

@@ -10,6 +10,8 @@
 #include "srf/action.hpp"
 #include "srf/context.hpp"
 #include "srf/nodes/moveit/move_group.hpp"
+#include "srf/nodes/moveit/moveit_executor.hpp"
+#include "srf/nodes/moveit/moveit_planner.hpp"
 #include "srf/msgs/control_msgs.hpp"
 #include "srf/msgs/moveit_msgs.hpp"
 #include "srf/node.hpp"
@@ -363,19 +365,21 @@ SRF_TEST(moveit_move_group_action_with_plugins) {
   kinematics.add("test/FakeKinematics", [] { return std::make_unique<FakeKinematics>(); });
   srf::moveit::PlannerRegistry planners;
   planners.add("test/FakePlanner", [] { return std::make_unique<FakePlanner>(); });
-  srf::moveit::MoveGroup move(
-      context, "move_group",
-      {{"base_link", std::string("base_link")},
-       {"tip_link", std::string("end_effector_link")},
-       {"joint_names", std::vector<std::string>{"joint1", "joint2", "joint3", "joint4"}},
-       {"lower_limits", std::vector<double>{-3.14, -3.14, -3.14, -3.14}},
-       {"upper_limits", std::vector<double>{3.14, 3.14, 3.14, 3.14}},
-       {"kinematics.plugin", std::string("test/FakeKinematics")},
-       {"planner.plugin", std::string("test/FakePlanner")},
-       {"controller_manager.plugin", std::string("srf_moveit/SimpleControllerManager")},
-       {"controller_manager.action",
-        std::string("joint_trajectory_controller/follow_joint_trajectory")}},
-      kinematics, planners, srf::moveit::builtin_controller_managers());
+  const std::map<std::string, ParamValue> moveit_parameters{
+      {"base_link", std::string("base_link")},
+      {"tip_link", std::string("end_effector_link")},
+      {"joint_names", std::vector<std::string>{"joint1", "joint2", "joint3", "joint4"}},
+      {"lower_limits", std::vector<double>{-3.14, -3.14, -3.14, -3.14}},
+      {"upper_limits", std::vector<double>{3.14, 3.14, 3.14, 3.14}},
+      {"kinematics.plugin", std::string("test/FakeKinematics")},
+      {"planner.plugin", std::string("test/FakePlanner")},
+      {"controller_manager.plugin", std::string("srf_moveit/SimpleControllerManager")},
+      {"controller_manager.action",
+       std::string("joint_trajectory_controller/follow_joint_trajectory")}};
+  srf::moveit::MoveItPlanner planner(context, "moveit_planner", moveit_parameters, kinematics,
+                                     planners);
+  srf::moveit::MoveItExecutor executor(context, "moveit_executor", moveit_parameters);
+  srf::moveit::MoveGroup move(context, "move_group", moveit_parameters);
 
   srf::Node sim(context, "sim");
   std::atomic<int> state_messages{0};
@@ -413,4 +417,111 @@ SRF_TEST(moveit_move_group_action_with_plugins) {
   CHECK(plan_result.status == srf::GoalStatus::Succeeded);
   CHECK_EQ(srf::msgs::moveit::MoveGroupResult::NONE,
            std::any_cast<srf::msgs::moveit::MoveGroupResult>(plan_result.result).error_code);
+}
+
+namespace {
+
+// OpenMANIPULATOR-X (turtlebot3_manipulation)의 실제 체인과 같은 기하.
+const char* kOpenManipulatorUrdf = R"(
+<robot name="open_manipulator_x_test">
+  <link name="base_link"/>
+  <joint name="base_fixed" type="fixed">
+    <parent link="base_link"/><child link="link1"/>
+    <origin xyz="-0.092 0 0.091" rpy="0 0 0"/>
+  </joint>
+  <link name="link1"/>
+  <joint name="joint1" type="revolute">
+    <parent link="link1"/><child link="link2"/>
+    <origin xyz="0.012 0 0.017" rpy="0 0 0"/><axis xyz="0 0 1"/>
+    <limit lower="-2.827433388230814" upper="2.827433388230814" effort="1" velocity="4.8"/>
+  </joint>
+  <link name="link2"/>
+  <joint name="joint2" type="revolute">
+    <parent link="link2"/><child link="link3"/>
+    <origin xyz="0 0 0.0595" rpy="0 0 0"/><axis xyz="0 1 0"/>
+    <limit lower="-1.790707812546182" upper="1.5707963267948966" effort="1" velocity="4.8"/>
+  </joint>
+  <link name="link3"/>
+  <joint name="joint3" type="revolute">
+    <parent link="link3"/><child link="link4"/>
+    <origin xyz="0.024 0 0.128" rpy="0 0 0"/><axis xyz="0 1 0"/>
+    <limit lower="-0.9424777960769379" upper="1.382300767579509" effort="1" velocity="4.8"/>
+  </joint>
+  <link name="link4"/>
+  <joint name="joint4" type="revolute">
+    <parent link="link4"/><child link="link5"/>
+    <origin xyz="0.124 0 0" rpy="0 0 0"/><axis xyz="0 1 0"/>
+    <limit lower="-1.790707812546182" upper="2.0420352248333655" effort="1" velocity="4.8"/>
+  </joint>
+  <link name="link5"/>
+  <joint name="end_effector_joint" type="fixed">
+    <parent link="link5"/><child link="end_effector_link"/>
+    <origin xyz="0.126 0 0" rpy="0 0 0"/>
+  </joint>
+  <link name="end_effector_link"/>
+</robot>
+)";
+
+}  // namespace
+
+SRF_TEST(arm_chain_analytic_ik_roundtrip) {
+  const auto robot = srf::parse_urdf(kOpenManipulatorUrdf);
+  std::string error;
+  auto chain = srf::manipulation::ArmChain::from_urdf(
+      robot, "base_link", "end_effector_link", {"joint1", "joint2", "joint3", "joint4"}, error);
+  CHECK(chain.has_value());
+  if (!chain) {
+    return;
+  }
+  const auto zero = chain->fk({0.0, 0.0, 0.0, 0.0});
+  CHECK_NEAR(0.194, zero.translation.x, 1e-9);
+  CHECK_NEAR(0.0, zero.translation.y, 1e-9);
+  CHECK_NEAR(0.2955, zero.translation.z, 1e-9);
+
+  const std::array<std::array<double, 4>, 5> samples{{
+      {0.0, 0.0, 0.0, 0.0},
+      {0.5, -1.2, 1.0, 0.5},
+      {0.0, -0.4, 1.0, 0.4},   // 접힌 자세: radial < 0
+      {-1.0, 0.3, -0.5, 0.6},
+      {2.5, -0.9, 0.4, 0.9},   // q1 > 90°
+  }};
+  for (const auto& q : samples) {
+    const double pitch = q[1] + q[2] + q[3];
+    const auto target = chain->tcp(q);
+    std::array<double, 4> solution{};
+    std::string why;
+    CHECK(chain->ik(target, pitch, {0.0, 0.0, 0.0, 0.0}, solution, why));
+    if (!why.empty()) {
+      continue;
+    }
+    const auto tip = chain->fk(solution);
+    CHECK_NEAR(target.x, tip.translation.x, 1e-6);
+    CHECK_NEAR(target.y, tip.translation.y, 1e-6);
+    CHECK_NEAR(target.z, tip.translation.z, 1e-6);
+    CHECK_NEAR(pitch, chain->pitch_down(solution), 1e-6);
+  }
+
+  std::array<double, 4> solution{};
+  std::string why;
+  CHECK(!chain->ik({0.6, 0.0, 0.4}, 0.6, {0.0, 0.0, 0.0, 0.0}, solution, why));
+  CHECK(why.find("workspace") != std::string::npos);
+
+  // 2026-11 재현 타겟: 위치는 workspace 안이지만 wrist(q4) 한계를 넘는다.
+  CHECK(!chain->ik({-0.1466, 0.0048, 0.2003}, 82.88 * 3.14159265358979323846 / 180.0,
+                   {0.0, 0.0, 0.0, 0.0}, solution, why));
+  CHECK(why.find("joint4") != std::string::npos);
+
+  // joint3 한계를 0.4° 넘는 목표: 한계로 스냅하되 2 mm / 0.57° 안이면 받는다.
+  const srf::msgs::Vector3 edge{0.1851, 0.0594, 0.325};
+  const double edge_pitch = -78.18 * 3.14159265358979323846 / 180.0;
+  CHECK(chain->ik(edge, edge_pitch, {0.0, 0.0, 0.0, 0.0}, solution, why));
+  const auto edge_tip = chain->fk(solution);
+  CHECK_NEAR(edge.x, edge_tip.translation.x, 2e-3);
+  CHECK_NEAR(edge.y, edge_tip.translation.y, 2e-3);
+  CHECK_NEAR(edge.z, edge_tip.translation.z, 2e-3);
+  CHECK_NEAR(edge_pitch, chain->pitch_down(solution), 1e-2);
+  for (std::size_t i = 0; i < 4; ++i) {
+    CHECK(solution[i] >= chain->lower[i] - 1e-9);
+    CHECK(solution[i] <= chain->upper[i] + 1e-9);
+  }
 }
