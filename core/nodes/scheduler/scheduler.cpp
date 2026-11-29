@@ -1,0 +1,403 @@
+#include "srf/nodes/scheduler/scheduler.hpp"
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+namespace srf::nodes {
+namespace {
+
+srf::Json fail(const std::string& error) {
+  srf::Json out = srf::Json::object();
+  out["ok"] = false;
+  out["error"] = error;
+  return out;
+}
+
+srf::Json ok() {
+  srf::Json out = srf::Json::object();
+  out["ok"] = true;
+  return out;
+}
+
+bool finished_status(GoalStatus status) { return status != GoalStatus::Accepted; }
+
+}  // namespace
+
+Scheduler::Scheduler(Context& context, std::string name, std::map<std::string, ParamValue> parameters)
+    : Node(context, std::move(name), std::move(parameters)) {
+  file_ = declare_parameter<std::string>("file", std::string(""));
+  default_action_ = declare_parameter<std::string>("default_action", std::string("coordinator/task"));
+  history_limit_ = declare_parameter("history_limit", 200, [](const std::int64_t& v) { return v > 0; });
+  tick_period_ = declare_parameter<double>("tick_period", 1.0, [](const double& v) { return v >= 0.0; });
+  prefix_ = this->name() + "/";
+  load();
+  for (const char* method : {"add", "update", "remove", "list", "history", "run", "cancel"}) {
+    create_service<msgs::String, msgs::String>(prefix_ + method, [this, m = std::string(method)](const msgs::String& request) {
+      return msgs::String{call(m, srf::Json::parse(request.data).value_or(srf::Json::object())).dump()};
+    });
+  }
+  if (tick_period_.value() > 0.0) {
+    timer_ = create_timer(tick_period_.value(), [this] { tick(std::time(nullptr)); });
+  }
+  changed();
+  logger().info("Scheduler: ready jobs=%zu file=%s service=%s{add,update,remove,list,history,run,cancel}", jobs_.size(),
+                file_.value().c_str(), prefix_.c_str());
+}
+
+Scheduler::~Scheduler() {
+  timer_ = Timer{};
+  std::lock_guard<std::mutex> lock(mutex_);
+  for (auto& [name, run] : running_) {
+    if (run.handle) (void)run.handle->cancel();
+  }
+}
+
+srf::Json Scheduler::call(const std::string& method, const srf::Json& request) {
+  srf::Json out;
+  if (method == "add") out = add(request);
+  else if (method == "update") out = update(request);
+  else if (method == "remove") out = remove(request);
+  else if (method == "list") return list();
+  else if (method == "history") return history(request);
+  else if (method == "run") out = run_now(request);
+  else if (method == "cancel") out = cancel(request);
+  else return fail("모르는 요청: " + method);
+  if (out["ok"].as_bool()) changed();
+  return out;
+}
+
+Scheduler::Client& Scheduler::client(const std::string& action) {
+  auto& slot = clients_[action];
+  if (!slot) slot = std::make_unique<Client>(context(), action);
+  return *slot;
+}
+
+srf::Json Scheduler::job_json(const Job& job) const {
+  srf::Json out = srf::Json::object();
+  out["name"] = job.name;
+  out["cron"] = job.cron;
+  out["action"] = job.action;
+  out["goal"] = job.goal;
+  out["enabled"] = job.enabled;
+  out["timeout"] = job.timeout;
+  out["created"] = local_minute(job.created);
+  std::string error;
+  const auto cron = Cron::parse(job.cron, error);
+  const auto next = cron && job.enabled ? cron->next_after(std::time(nullptr)) : std::nullopt;
+  out["next_run"] = next ? local_minute(*next) : std::string{};
+  out["running"] = running_.count(job.name) != 0;
+  for (const auto& run : history_) {
+    if (run.job != job.name) continue;
+    out["last_state"] = run.state;
+    out["last_run"] = local_minute(run.started);
+    break;
+  }
+  return out;
+}
+
+srf::Json Scheduler::run_json(const Run& run) {
+  srf::Json out = srf::Json::object();
+  out["run_id"] = static_cast<std::int64_t>(run.id);
+  out["job"] = run.job;
+  out["trigger"] = run.trigger;
+  out["state"] = run.state;
+  out["started"] = local_minute(run.started);
+  out["finished"] = local_minute(run.finished);
+  out["seconds"] = static_cast<std::int64_t>((run.finished != 0 ? run.finished : std::time(nullptr)) - run.started);
+  out["feedback"] = srf::Json::parse(run.feedback).value_or(srf::Json(run.feedback));
+  out["result"] = srf::Json::parse(run.result).value_or(srf::Json(run.result));
+  return out;
+}
+
+srf::Json Scheduler::add(const srf::Json& request) {
+  Job job;
+  job.name = request["name"].as_string();
+  job.cron = request["cron"].as_string();
+  job.goal = request["goal"].as_string();
+  job.action = request["action"].as_string(default_action_.value());
+  job.enabled = request["enabled"].as_bool(true);
+  job.timeout = request["timeout"].as_double(3600.0);
+  job.created = std::time(nullptr);
+  if (job.name.empty()) return fail("name 이 없다");
+  if (job.goal.empty()) return fail("goal 이 없다");
+  std::string error;
+  if (!Cron::parse(job.cron, error)) return fail("cron: " + error);
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (std::any_of(jobs_.begin(), jobs_.end(), [&](const Job& j) { return j.name == job.name; })) {
+    return fail("같은 이름이 있다: " + job.name);
+  }
+  jobs_.push_back(job);
+  srf::Json out = ok();
+  out["job"] = job_json(job);
+  return out;
+}
+
+srf::Json Scheduler::update(const srf::Json& request) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  const std::string name = request["name"].as_string();
+  auto it = std::find_if(jobs_.begin(), jobs_.end(), [&](const Job& j) { return j.name == name; });
+  if (it == jobs_.end()) return fail("없는 작업: " + name);
+  Job job = *it;
+  if (request.contains("cron")) {
+    std::string error;
+    if (!Cron::parse(request["cron"].as_string(), error)) return fail("cron: " + error);
+    job.cron = request["cron"].as_string();
+  }
+  if (request.contains("goal")) job.goal = request["goal"].as_string();
+  if (request.contains("action")) job.action = request["action"].as_string();
+  if (request.contains("enabled")) job.enabled = request["enabled"].as_bool();
+  if (request.contains("timeout")) job.timeout = request["timeout"].as_double(job.timeout);
+  if (job.goal.empty()) return fail("goal 이 없다");
+  *it = job;
+  srf::Json out = ok();
+  out["job"] = job_json(job);
+  return out;
+}
+
+srf::Json Scheduler::remove(const srf::Json& request) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  const std::string name = request["name"].as_string();
+  auto it = std::find_if(jobs_.begin(), jobs_.end(), [&](const Job& j) { return j.name == name; });
+  if (it == jobs_.end()) return fail("없는 작업: " + name);
+  if (auto run = running_.find(name); run != running_.end()) {
+    if (run->second.handle) (void)run->second.handle->cancel();
+    finish(run->second, "cancelled", std::time(nullptr));
+    running_.erase(run);
+  }
+  jobs_.erase(it);
+  return ok();
+}
+
+srf::Json Scheduler::list() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  srf::Json out = ok();
+  out["now"] = local_minute(std::time(nullptr));
+  out["jobs"] = srf::Json::array();
+  for (const auto& job : jobs_) out["jobs"].push(job_json(job));
+  out["running"] = srf::Json::array();
+  for (const auto& [name, run] : running_) out["running"].push(run_json(run));
+  return out;
+}
+
+srf::Json Scheduler::history(const srf::Json& request) const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  const std::string name = request["name"].as_string();
+  const auto limit = static_cast<std::size_t>(std::max<std::int64_t>(1, request["limit"].as_int(20)));
+  srf::Json out = ok();
+  out["runs"] = srf::Json::array();
+  for (const auto& [job, run] : running_) {
+    if (name.empty() || job == name) out["runs"].push(run_json(run));
+  }
+  for (const auto& run : history_) {
+    if (out["runs"].as_array().size() >= limit) break;
+    if (name.empty() || run.job == name) out["runs"].push(run_json(run));
+  }
+  return out;
+}
+
+srf::Json Scheduler::run_now(const srf::Json& request) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  const std::string name = request["name"].as_string();
+  auto it = std::find_if(jobs_.begin(), jobs_.end(), [&](const Job& j) { return j.name == name; });
+  if (it == jobs_.end()) return fail("없는 작업: " + name);
+  if (running_.count(name) != 0) return fail("이미 돌고 있다: " + name);
+  return start(*it, "manual", std::time(nullptr));
+}
+
+srf::Json Scheduler::cancel(const srf::Json& request) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  const std::string name = request["name"].as_string();
+  auto it = running_.find(name);
+  if (it == running_.end()) return fail("돌고 있지 않다: " + name);
+  if (it->second.handle) (void)it->second.handle->cancel();
+  // 결과(cancelled)는 tick 이 받는다. 서버가 응답이 없을 수도 있으니 여기서 끝낸다.
+  finish(it->second, "cancelled", std::time(nullptr));
+  running_.erase(it);
+  return ok();
+}
+
+// 잠금 안에서
+srf::Json Scheduler::start(Job& job, const std::string& trigger, std::time_t now) {
+  Run run;
+  run.id = next_run_++;
+  run.job = job.name;
+  run.trigger = trigger;
+  run.started = now;
+  run.state = "running";
+  try {
+    const std::string name = job.name;
+    run.handle = client(job.action).send_goal(msgs::String{job.goal}, [this, name](const msgs::String& feedback) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (auto it = running_.find(name); it != running_.end()) it->second.feedback = feedback.data;
+    });
+  } catch (const std::exception& error) {
+    run.result = std::string("action 없음: ") + error.what();
+    finish(run, "failed", now);
+    return fail(run.result);
+  }
+  if (!run.handle->accepted()) {
+    run.result = job.action + " 가 goal 을 받지 않았다";
+    finish(run, "failed", now);
+    return fail(run.result);
+  }
+  srf::Json out = ok();
+  out["run_id"] = static_cast<std::int64_t>(run.id);
+  logger().info("Scheduler: %s 시작 (%s) → %s \"%s\"", job.name.c_str(), trigger.c_str(), job.action.c_str(),
+                job.goal.c_str());
+  running_[job.name] = std::move(run);
+  return out;
+}
+
+// 잠금 안에서: 기록으로 옮긴다
+void Scheduler::finish(Run& run, const std::string& state, std::time_t now) {
+  run.state = state;
+  run.finished = now;
+  run.handle.reset();
+  Run done = run;
+  history_.push_front(std::move(done));
+  while (history_.size() > static_cast<std::size_t>(history_limit_.value())) history_.pop_back();
+  logger().info("Scheduler: %s 끝 (%s)", run.job.c_str(), state.c_str());
+}
+
+void Scheduler::tick(std::time_t now) {
+  bool dirty = false;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    // 1) 돌고 있는 회차: 끝났나, 시간 초과인가
+    for (auto it = running_.begin(); it != running_.end();) {
+      Run& run = it->second;
+      const auto job = std::find_if(jobs_.begin(), jobs_.end(), [&](const Job& j) { return j.name == run.job; });
+      const double timeout = job != jobs_.end() ? job->timeout : 3600.0;
+      if (run.handle && finished_status(run.handle->status())) {
+        const auto result = run.handle->result(0.0);
+        const auto* data = std::any_cast<msgs::String>(&result.result);
+        run.result = data != nullptr ? data->data : std::string{};
+        const srf::Json reply = srf::Json::parse(run.result).value_or(srf::Json());
+        // 결과가 JSON {"stage":...} 또는 {"ok":...} 면 그걸로 성공·실패를 가른다 (coordinator 는 stage)
+        std::string state = result.status == GoalStatus::Succeeded ? "done"
+                            : result.status == GoalStatus::Canceled ? "cancelled"
+                                                                     : "failed";
+        if (state == "done" && reply.is_object()) {
+          const std::string stage = reply["stage"].as_string();
+          if (stage == "error" || stage == "hold" || (reply.contains("ok") && !reply["ok"].as_bool())) state = "failed";
+          if (stage == "cancelled") state = "cancelled";
+        }
+        finish(run, state, now);
+        it = running_.erase(it);
+        dirty = true;
+      } else if (static_cast<double>(now - run.started) > timeout) {
+        if (run.handle) (void)run.handle->cancel();
+        run.result = "시간 제한 " + std::to_string(static_cast<int>(timeout)) + " s 초과";
+        finish(run, "timeout", now);
+        it = running_.erase(it);
+        dirty = true;
+      } else {
+        ++it;
+      }
+    }
+    // 2) 때가 된 작업 (분마다 한 번)
+    for (auto& job : jobs_) {
+      std::string error;
+      const auto cron = Cron::parse(job.cron, error);
+      if (!job.enabled || !cron || !cron->matches(now) || job.last_fired / 60 == now / 60) continue;
+      job.last_fired = now;
+      dirty = true;
+      if (running_.count(job.name) != 0) {
+        Run skipped;
+        skipped.id = next_run_++;
+        skipped.job = job.name;
+        skipped.trigger = "schedule";
+        skipped.started = now;
+        skipped.result = "앞 회차가 아직 돌고 있다";
+        finish(skipped, "skipped", now);
+        continue;
+      }
+      (void)start(job, "schedule", now);
+      if (cron->once()) job.enabled = false;  // @at 은 한 번만
+    }
+  }
+  if (dirty) changed();
+}
+
+void Scheduler::changed() {
+  srf::Json status = list();
+  status["history"] = history(srf::Json::object())["runs"];
+  publish<msgs::String>(prefix_ + "status", msgs::String{status.dump()}, QOS_LATCHED);
+  if (file_.value().empty()) return;
+  srf::Json saved = srf::Json::object();
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    saved["jobs"] = srf::Json::array();
+    for (const auto& job : jobs_) {
+      srf::Json j = srf::Json::object();
+      j["name"] = job.name;
+      j["cron"] = job.cron;
+      j["action"] = job.action;
+      j["goal"] = job.goal;
+      j["enabled"] = job.enabled;
+      j["timeout"] = job.timeout;
+      j["created"] = static_cast<std::int64_t>(job.created);
+      saved["jobs"].push(std::move(j));
+    }
+    saved["history"] = srf::Json::array();
+    for (const auto& run : history_) {
+      srf::Json r = run_json(run);
+      r["started_epoch"] = static_cast<std::int64_t>(run.started);
+      r["finished_epoch"] = static_cast<std::int64_t>(run.finished);
+      saved["history"].push(std::move(r));
+    }
+  }
+  const std::filesystem::path path(file_.value());
+  std::error_code ec;
+  if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path(), ec);
+  const auto temp = path.string() + ".tmp";
+  {
+    std::ofstream out(temp);
+    out << saved.dump() << "\n";
+  }
+  std::filesystem::rename(temp, path, ec);  // 쓰다 죽어도 앞 파일이 남게
+  if (ec) logger().warn("Scheduler: 저장 실패 %s: %s", path.string().c_str(), ec.message().c_str());
+}
+
+void Scheduler::load() {
+  if (file_.value().empty()) return;
+  std::ifstream in(file_.value());
+  if (!in) return;
+  std::stringstream text;
+  text << in.rdbuf();
+  const auto saved = srf::Json::parse(text.str());
+  if (!saved) {
+    logger().warn("Scheduler: %s 가 JSON 이 아니다 — 비우고 시작", file_.value().c_str());
+    return;
+  }
+  for (const auto& j : (*saved)["jobs"].as_array()) {
+    Job job;
+    job.name = j["name"].as_string();
+    job.cron = j["cron"].as_string();
+    job.action = j["action"].as_string(default_action_.value());
+    job.goal = j["goal"].as_string();
+    job.enabled = j["enabled"].as_bool(true);
+    job.timeout = j["timeout"].as_double(3600.0);
+    job.created = static_cast<std::time_t>(j["created"].as_int(0));
+    std::string error;
+    if (job.name.empty() || !Cron::parse(job.cron, error)) continue;
+    jobs_.push_back(std::move(job));
+  }
+  for (const auto& r : (*saved)["history"].as_array()) {
+    Run run;
+    run.id = static_cast<std::uint64_t>(r["run_id"].as_int(0));
+    run.job = r["job"].as_string();
+    run.trigger = r["trigger"].as_string();
+    run.state = r["state"].as_string();
+    run.started = static_cast<std::time_t>(r["started_epoch"].as_int(0));
+    run.finished = static_cast<std::time_t>(r["finished_epoch"].as_int(0));
+    run.feedback = r["feedback"].is_string() ? r["feedback"].as_string() : r["feedback"].dump();
+    run.result = r["result"].is_string() ? r["result"].as_string() : r["result"].dump();
+    next_run_ = std::max(next_run_, run.id + 1);
+    history_.push_back(std::move(run));
+  }
+}
+
+}  // namespace srf::nodes

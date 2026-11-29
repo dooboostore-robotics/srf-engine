@@ -42,6 +42,8 @@ add_library(srf_core STATIC
   core/nodes/velocity_smoother.cpp
   core/nodes/navigator.cpp
   core/nodes/map/map_catalog.cpp
+  core/nodes/scheduler/cron.cpp
+  core/nodes/scheduler/scheduler.cpp
   core/nodes/map/map_saver.cpp
   core/nodes/map/map_server.cpp
   core/nodes/map/map_marker.cpp
@@ -110,6 +112,7 @@ if(SRF_BUILD_TESTS)
     tests/test_map_marker.cpp
     tests/test_util.cpp
     tests/test_explore.cpp
+    tests/test_scheduler.cpp
     tests/test_net.cpp
     tests/test_nav2.cpp
     tests/test_control.cpp
