@@ -42,6 +42,8 @@ class MoveItPlanner final : public Node {
   [[nodiscard]] bool goal_from_request_locked(const msgs::moveit::PlanGoal& goal,
                                               std::array<double, 4>& joints,
                                               std::string& error) const;
+  [[nodiscard]] bool nearest_pitch_hint_locked(const msgs::moveit::PlanGoal& goal,
+                                               double requested_pitch, std::string& hint) const;
   [[nodiscard]] msgs::moveit::PlanResult plan(const msgs::moveit::PlanGoal& goal,
                                               PlanHandle* handle);
 
@@ -61,6 +63,7 @@ class MoveItPlanner final : public Node {
 
   KinematicsRegistry kinematics_registry_;
   PlannerRegistry planner_registry_;
+  manipulation::PlanOptions options_;
   std::unique_ptr<MoveItKinematicsPlugin> kinematics_;
   std::unique_ptr<MoveItPlannerPlugin> planner_;
 

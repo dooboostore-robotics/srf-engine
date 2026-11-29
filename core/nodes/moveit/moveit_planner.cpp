@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <utility>
 
 #include "srf/qos.hpp"
@@ -13,6 +14,8 @@
 namespace srf::moveit {
 
 namespace {
+
+constexpr double kPi = 3.14159265358979323846;
 
 std::optional<std::array<double, 4>> preset_goal(const std::string& text) {
   std::string mode = srf::strings::trim(text);
@@ -72,6 +75,14 @@ MoveItPlanner::MoveItPlanner(Context& context, std::string name,
                                           msgs::moveit::PlanResult>>(
       context, msgs::moveit::PLAN_ACTION,
       [this](PlanHandle& handle) { return plan(handle.goal(), &handle); });
+  {
+    std::string list;
+    for (const auto& item : planner_registry_.names()) {
+      if (!list.empty()) list += ",";
+      list += item;
+    }
+    publish("moveit/planner_list", msgs::String{list}, QOS_LATCHED);
+  }
   logger().info("MoveItPlanner: base=%s tip=%s joints=%zu kinematics=%s planner=%s",
                 base_link_.value().c_str(), tip_link_.value().c_str(),
                 joint_names_.value().size(), kinematics_plugin_.value().c_str(),
@@ -122,14 +133,13 @@ bool MoveItPlanner::rebuild_chain(std::string& error) {
               " planner=" + planner_plugin_.value();
       return false;
     }
-    manipulation::PlanOptions options;
-    options.max_joint_speed = max_joint_speed_.value();
-    options.max_joint_accel = max_joint_accel_.value();
-    options.sample_time = sample_time_.value();
-    options.cartesian_speed = cartesian_speed_.value();
-    options.cartesian_accel = cartesian_accel_.value();
+    options_.max_joint_speed = max_joint_speed_.value();
+    options_.max_joint_accel = max_joint_accel_.value();
+    options_.sample_time = sample_time_.value();
+    options_.cartesian_speed = cartesian_speed_.value();
+    options_.cartesian_accel = cartesian_accel_.value();
     kinematics_->initialize(*this, "kinematics", chain_);
-    planner_->initialize(*this, "planner", chain_, options);
+    planner_->initialize(*this, "planner", chain_, options_);
     chain_ready_ = true;
     logger().info("MoveItPlanner: URDF 체인 준비 (segments=%zu)", chain_.segments.size());
     return true;
@@ -185,11 +195,100 @@ bool MoveItPlanner::goal_from_request_locked(const msgs::moveit::PlanGoal& goal,
     return false;
   }
   const auto rpy = tfmath::to_rpy(request.target_pose.pose.orientation);
-  const double pitch = -rpy.pitch;
+  // pitch_down 규약: +가 아래. orientation의 rpy.pitch와 같은 부호다.
+  const double pitch = rpy.pitch;
+  const double yaw = rpy.yaw;
   const msgs::Vector3 target{request.target_pose.pose.position.x,
                              request.target_pose.pose.position.y, z};
-  return solve_ik_locked(target, pitch, goal.start, joints, error);
+  const auto yaw_error = [this, yaw](const std::array<double, 4>& solution) {
+    double difference = chain_.tool_yaw(solution) - yaw;
+    while (difference > kPi) difference -= 2.0 * kPi;
+    while (difference < -kPi) difference += 2.0 * kPi;
+    return difference;
+  };
+  if (solve_ik_locked(target, pitch, goal.start, joints, error)) {
+    if (std::abs(yaw_error(joints)) <= 0.12) {
+      return true;
+    }
+    // seed가 반대쪽 팔꿈치/베이스를 골랐을 수 있다. 목표 yaw를 seed로 한 번 더.
+    if (yaw >= chain_.lower[0] && yaw <= chain_.upper[0]) {
+      std::array<double, 4> retry_seed = goal.start;
+      retry_seed[0] = yaw;
+      std::array<double, 4> retry{};
+      std::string retry_error;
+      if (solve_ik_locked(target, pitch, retry_seed, retry, retry_error) &&
+          std::abs(yaw_error(retry)) <= 0.12) {
+        joints = retry;
+        return true;
+      }
+    }
+    char message[192];
+    std::snprintf(message, sizeof(message),
+                  "IK 도달 불가 (tool yaw %.0f° ≠ 목표 %.0f° — 베이스/접근 방향 한계)",
+                  chain_.tool_yaw(joints) * 180.0 / kPi, yaw * 180.0 / kPi);
+    error = message;
+    return false;
+  }
+  std::string hint;
+  if (nearest_pitch_hint_locked(goal, pitch, hint)) {
+    error += " — " + hint;
+  }
+  return false;
 }
+
+bool MoveItPlanner::nearest_pitch_hint_locked(const msgs::moveit::PlanGoal& goal,
+                                              double requested_pitch,
+                                              std::string& hint) const {
+  const auto& position = goal.request.target_pose.pose.position;
+  const msgs::Vector3 target{position.x, position.y, position.z};
+  const double yaw = tfmath::to_rpy(goal.request.target_pose.pose.orientation).yaw;
+  const double base = std::clamp(requested_pitch, -1.5, 1.5);
+  const auto reachable = [this, &target, &yaw, &goal](double candidate) {
+    std::array<double, 4> solution{};
+    std::string ignored;
+    if (!solve_ik_locked(target, candidate, goal.start, solution, ignored)) {
+      return false;
+    }
+    double difference = chain_.tool_yaw(solution) - yaw;
+    while (difference > kPi) difference -= 2.0 * kPi;
+    while (difference < -kPi) difference += 2.0 * kPi;
+    return std::abs(difference) <= 0.12;
+  };
+  double nearest = std::numeric_limits<double>::quiet_NaN();
+  for (int step = 1; step <= 85 && !std::isfinite(nearest); ++step) {
+    for (const double sign : {-1.0, 1.0}) {
+      const double candidate = std::clamp(base + sign * step * kPi / 180.0, -1.5, 1.5);
+      if (std::abs(candidate - base) < 1e-9) {
+        continue;
+      }
+      if (reachable(candidate)) {
+        nearest = candidate;
+        break;
+      }
+    }
+  }
+  if (!std::isfinite(nearest)) {
+    return false;
+  }
+  // 반대 부호도 가능하면 같이 알려준다. (아래/위를 반대로 잡은 경우)
+  double mirror = -base;
+  bool have_mirror = false;
+  if (std::abs(mirror - base) > 0.02 && std::abs(mirror - nearest) > 0.02 &&
+      reachable(mirror)) {
+    have_mirror = true;
+  }
+  char message[128];
+  if (have_mirror) {
+    std::snprintf(message, sizeof(message), "Pitch %.0f° 또는 %.0f°로 조정하면 가능",
+                  nearest * 180.0 / kPi, mirror * 180.0 / kPi);
+  } else {
+    std::snprintf(message, sizeof(message), "Pitch %.0f°로 조정하면 가능",
+                  nearest * 180.0 / kPi);
+  }
+  hint = message;
+  return true;
+}
+
 
 msgs::moveit::PlanResult MoveItPlanner::plan(const msgs::moveit::PlanGoal& goal,
                                              PlanHandle* handle) {
@@ -220,16 +319,30 @@ msgs::moveit::PlanResult MoveItPlanner::plan(const msgs::moveit::PlanGoal& goal,
     result.error_msg = "planner 플러그인이 없다";
     return result;
   }
+  MoveItPlannerPlugin* selected = planner_.get();
+  std::unique_ptr<MoveItPlannerPlugin> selected_owned;
+  if (!goal.request.planner_id.empty() && goal.request.planner_id != planner_plugin_.value()) {
+    selected_owned = planner_registry_.create(goal.request.planner_id);
+    if (!selected_owned) {
+      result.error_code = msgs::moveit::PlanResult::INVALID_GOAL;
+      result.error_msg = "planner를 찾을 수 없다: " + goal.request.planner_id;
+      return result;
+    }
+    selected_owned->initialize(*this, "planner", chain_, options_);
+    selected = selected_owned.get();
+  }
   PlanningRequest request;
   request.start = goal.start;
   request.goal = joints;
   request.cartesian = goal.request.cartesian;
-  request.max_joint_speed = max_joint_speed_.value();
-  request.max_joint_accel = max_joint_accel_.value();
+  // 사용자가 UI에서 지정한 속도 배율. 1.0=기본, 2.0=두 배.
+  const double speed = std::clamp(goal.request.speed, 0.1, 4.0);
+  request.max_joint_speed = max_joint_speed_.value() * speed;
+  request.max_joint_accel = max_joint_accel_.value() * speed;
   request.sample_time = sample_time_.value();
-  request.cartesian_speed = cartesian_speed_.value();
-  request.cartesian_accel = cartesian_accel_.value();
-  auto planned = planner_->plan(request);
+  request.cartesian_speed = cartesian_speed_.value() * speed;
+  request.cartesian_accel = cartesian_accel_.value() * speed;
+  auto planned = selected->plan(request);
   if (!planned.success) {
     result.error_code = msgs::moveit::PlanResult::PLANNING_FAILED;
     result.error_msg = planned.error;
@@ -237,7 +350,7 @@ msgs::moveit::PlanResult MoveItPlanner::plan(const msgs::moveit::PlanGoal& goal,
   }
   result.cartesian = planned.trajectory.cartesian;
   result.fallback = planned.trajectory.fallback;
-  result.planner_type = planner_->type();
+  result.planner_type = selected->type();
   result.trajectory.header = msgs::Header{now(), base_link_.value()};
   result.trajectory.joint_names = joint_names_.value();
   result.trajectory.joint_names.push_back("gripper_left_joint");

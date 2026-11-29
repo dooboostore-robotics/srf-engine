@@ -71,6 +71,7 @@ class MoveGroup final : public Node {
   [[nodiscard]] std::array<int, 5> arm_errors_locked() const;
 
   // planning 노드에 보낼 goal을 현재 상태에서 만든다 (mutex 보유 상태에서 호출).
+  void sync_request_locked(const msgs::moveit::MoveGroupGoal& request);
   [[nodiscard]] bool build_plan_goal_locked(const msgs::moveit::MoveGroupGoal& request,
                                             bool preview, msgs::moveit::PlanGoal& goal,
                                             std::string& error) const;
@@ -82,7 +83,8 @@ class MoveGroup final : public Node {
   void apply_plan_locked(const msgs::moveit::PlanResult& plan);
 
   // 실행 action 호출. 성공하면 execute_handle_/executing_를 세팅한다.
-  [[nodiscard]] bool send_execute(const msgs::control::JointTrajectory& trajectory, bool action_owned,
+  [[nodiscard]] bool send_execute(const msgs::control::JointTrajectory& trajectory,
+                                  const std::string& controller, bool action_owned,
                                   std::string& error);
   void on_execute_feedback(const msgs::moveit::ExecuteFeedback& feedback);
   void finish_execution_locked(const msgs::moveit::ExecuteResult& result);

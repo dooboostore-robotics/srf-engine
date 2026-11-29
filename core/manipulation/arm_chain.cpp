@@ -558,6 +558,7 @@ int analytic_ik(const ArmChain& chain, const msgs::Vector3& target, double desir
   bool q1_inside = false;
   bool workspace_ok = false;
   double closest_excess = std::numeric_limits<double>::infinity();
+  double closest_joint_excess = 0.0;
   int closest_joint = -1;
   double closest_value = 0.0;
   bool closest_upper = false;
@@ -614,6 +615,7 @@ int analytic_ik(const ArmChain& chain, const msgs::Vector3& target, double desir
         candidates[count++] = candidate;
       } else if (total_excess < closest_excess) {
         closest_excess = total_excess;
+        closest_joint_excess = worst_excess;
         closest_joint = worst_joint;
         closest_value = candidate[static_cast<std::size_t>(worst_joint)];
         closest_upper = worst_upper;
@@ -646,9 +648,9 @@ int analytic_ik(const ArmChain& chain, const msgs::Vector3& target, double desir
     const double limit = closest_upper ? chain.upper[static_cast<std::size_t>(closest_joint)]
                                         : chain.lower[static_cast<std::size_t>(closest_joint)];
     std::snprintf(message, sizeof(message),
-                  "IK 도달 불가 (joint%d %.1f° — 한계 %.1f°%s)", closest_joint + 1,
+                  "IK 도달 불가 (joint%d %.1f° — 한계 %.1f° %s %.1f°)", closest_joint + 1,
                   closest_value * 180.0 / kPi, limit * 180.0 / kPi,
-                  closest_upper ? " 초과" : " 미만");
+                  closest_upper ? "초과" : "미만", closest_joint_excess * 180.0 / kPi);
     error = message;
     return 0;
   }
@@ -691,9 +693,9 @@ int analytic_ik(const ArmChain& chain, const msgs::Vector3& target, double desir
     const double limit = closest_upper ? chain.upper[static_cast<std::size_t>(closest_joint)]
                                         : chain.lower[static_cast<std::size_t>(closest_joint)];
     std::snprintf(message, sizeof(message),
-                  "IK 도달 불가 (joint%d %.1f° — 한계 %.1f°%s)", closest_joint + 1,
+                  "IK 도달 불가 (joint%d %.1f° — 한계 %.1f° %s %.1f°)", closest_joint + 1,
                   closest_value * 180.0 / kPi, limit * 180.0 / kPi,
-                  closest_upper ? " 초과" : " 미만");
+                  closest_upper ? "초과" : "미만", closest_joint_excess * 180.0 / kPi);
     error = message;
     return 0;
   }

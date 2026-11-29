@@ -292,6 +292,36 @@ bool MoveGroup::has_arm_error_locked() const {
 
 std::array<int, 5> MoveGroup::arm_errors_locked() const { return arm_errors_; }
 
+void MoveGroup::sync_request_locked(const msgs::moveit::MoveGroupGoal& request) {
+  // move_action은 moveit_target 토픽을 거치지 않는다. goal을 UI 목표 상태로 옮겨야
+  // Plan 실패 후 target 마커가 옛 위치/자세로 되돌아가지 않는다.
+  target_.reset();
+  joint_goal_.reset();
+  preset_.clear();
+  if (!request.preset.empty()) {
+    preset_ = request.preset;
+    return;
+  }
+  if (request.joint_goal.size() == 4) {
+    joint_goal_ = std::array<double, 4>{request.joint_goal[0], request.joint_goal[1],
+                                        request.joint_goal[2], request.joint_goal[3]};
+    return;
+  }
+  const auto& position = request.target_pose.pose.position;
+  if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z)) {
+    return;
+  }
+  Target target;
+  target.x = position.x;
+  target.y = position.y;
+  target.z = position.z;
+  target.pitch = tfmath::to_rpy(request.target_pose.pose.orientation).pitch;
+  target.grip = request.grip >= 0.0 ? std::clamp(request.grip, 0.0, 0.03) : gripper_;
+  target.cartesian = request.cartesian;
+  target.preview = false;
+  target_ = target;
+}
+
 bool MoveGroup::build_plan_goal_locked(const msgs::moveit::MoveGroupGoal& request, bool preview,
                                        msgs::moveit::PlanGoal& goal, std::string& error) const {
   if (!current_) {
@@ -361,7 +391,7 @@ bool MoveGroup::plan_current(bool preview, std::string& error) {
       request.target_pose.header = msgs::Header{now(), base_link_.value()};
       request.target_pose.pose.position = {target_->x, target_->y, target_->z};
       request.target_pose.pose.orientation =
-          tfmath::from_rpy(0.0, -target_->pitch, yaw);
+          tfmath::from_rpy(0.0, target_->pitch, yaw);
     } else if (joint_goal_) {
       request.joint_goal.assign(joint_goal_->begin(), joint_goal_->end());
       request.cartesian = false;
@@ -386,7 +416,9 @@ bool MoveGroup::plan_current(bool preview, std::string& error) {
     plan_message_.reset();
     goal_.reset();
     preview_path_.clear();
+    preview_index_ = 0;
     error = plan.error_msg;
+    publish_path_locked("moveit_path", {});  // 실패한 목표에 옛 궤적이 남지 않게
     publish_status_locked("Plan 실패: " + error);
     publish_target_pose_locked();
     publish_state_locked();
@@ -494,7 +526,7 @@ void MoveGroup::publish_target_pose_locked() {
     const double yaw =
         std::atan2(proximal.y, proximal.x - chain_.proximal_joint_origin.translation.x);
     transform = {{target_->x, target_->y, target_->z},
-                 tfmath::from_rpy(0.0, -target_->pitch, yaw)};
+                 tfmath::from_rpy(0.0, target_->pitch, yaw)};
   }
   publish("moveit_target_pose", make_pose(base_link_.value(), transform, now()), QOS_DEFAULT);
 }
@@ -621,11 +653,12 @@ void MoveGroup::on_plan(const msgs::Empty&) {
   (void)plan_current(false, error);
 }
 
-bool MoveGroup::send_execute(const msgs::control::JointTrajectory& trajectory, bool action_owned,
+bool MoveGroup::send_execute(const msgs::control::JointTrajectory& trajectory,
+                             const std::string& controller, bool action_owned,
                              std::string& error) {
   try {
     auto handle = execute_client_->send_goal(
-        msgs::moveit::ExecuteGoal{trajectory},
+        msgs::moveit::ExecuteGoal{trajectory, controller},
         [this](const msgs::moveit::ExecuteFeedback& feedback) { on_execute_feedback(feedback); });
     if (!handle || handle->status() == GoalStatus::Rejected) {
       error = "executor가 goal을 거부했다";
@@ -713,7 +746,7 @@ void MoveGroup::on_execute(const msgs::Empty&) {
   }
   cancel_requested_.store(false);
   std::string error;
-  if (!send_execute(*message, false, error)) {
+  if (!send_execute(*message, "", false, error)) {
     busy_.store(false);
     std::lock_guard<std::mutex> lock(mutex_);
     publish_status_locked("Execute 실패: " + error);
@@ -848,6 +881,7 @@ msgs::moveit::MoveGroupResult MoveGroup::execute_move(const msgs::moveit::MoveGr
       publish_status_locked("Move: " + result.error_msg);
       return result;
     }
+    sync_request_locked(request);
   }
   const auto plan = plan_request(request, false);
   if (plan.error_code != msgs::moveit::PlanResult::NONE) {
@@ -855,7 +889,15 @@ msgs::moveit::MoveGroupResult MoveGroup::execute_move(const msgs::moveit::MoveGr
     result.error_code = move_error_from_plan(plan.error_code);
     result.error_msg = plan.error_msg;
     std::lock_guard<std::mutex> lock(mutex_);
+    trajectory_.reset();
+    plan_message_.reset();
+    goal_.reset();
+    preview_path_.clear();
+    preview_index_ = 0;
+    publish_path_locked("moveit_path", {});
     publish_status_locked("Move 실패: " + result.error_msg);
+    publish_target_pose_locked();
+    publish_state_locked();
     return result;
   }
   {
@@ -874,7 +916,7 @@ msgs::moveit::MoveGroupResult MoveGroup::execute_move(const msgs::moveit::MoveGr
     return result;
   }
   std::string error;
-  if (!send_execute(plan.trajectory, true, error)) {
+  if (!send_execute(plan.trajectory, request.controller, true, error)) {
     busy_.store(false);
     result.error_code = msgs::moveit::MoveGroupResult::CONTROLLER_FAILED;
     result.error_msg = error;

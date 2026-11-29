@@ -20,6 +20,8 @@ struct MoveGroupGoal {
   bool plan_only = false;
   // <0이면 현재 그리퍼 위치 유지. 단위 m (0~0.03).
   double grip = -1.0;
+  // 계획 속도 배율 (1.0=기본). 0.1~4.0으로 제한한다.
+  double speed = 1.0;
   // "home" | "stow" | 빈 문자열. preset이 있으면 target_pose/joint_goal보다 우선한다.
   std::string preset;
 };
@@ -83,6 +85,8 @@ inline constexpr const char* PLAN_ACTION = "moveit/plan";
 
 struct ExecuteGoal {
   control::JointTrajectory trajectory;
+  // controller_manager 플러그인 타입. 비우면 실행 노드 기본값.
+  std::string controller;
 };
 
 struct ExecuteFeedback {

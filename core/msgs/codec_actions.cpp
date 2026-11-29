@@ -98,6 +98,7 @@ void register_action_rpc_codecs() {
     w.u8(goal->plan_only ? 1U : 0U);
     w.f64(goal->grip);
     w.str(goal->preset);
+    w.f64(goal->speed);
     return std::move(w.data);
   };
   move_group.decode_goal = [](const std::uint8_t* data, std::size_t size) -> std::any {
@@ -111,6 +112,9 @@ void register_action_rpc_codecs() {
     goal.plan_only = r.u8() != 0;
     goal.grip = r.f64();
     goal.preset = r.str();
+    if (r.remaining() >= 8) {
+      goal.speed = r.f64();  // 구버전 goal에는 없다 (기본 1.0)
+    }
     if (!r.ok()) {
       return {};
     }

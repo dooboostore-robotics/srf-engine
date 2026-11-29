@@ -40,6 +40,14 @@ MoveItExecutor::MoveItExecutor(Context& context, std::string name,
       QOS_DEFAULT);
   arm_status_subscription_ = subscribe<msgs::String>(
       "arm_status", [this](const msgs::String& message) { on_arm_status(message); }, QOS_DEFAULT);
+  {
+    std::string list;
+    for (const auto& item : controller_registry_.names()) {
+      if (!list.empty()) list += ",";
+      list += item;
+    }
+    publish("moveit/controller_list", msgs::String{list}, QOS_LATCHED);
+  }
   action_ = std::make_unique<ActionServer<msgs::moveit::ExecuteGoal, msgs::moveit::ExecuteFeedback,
                                           msgs::moveit::ExecuteResult>>(
       context, msgs::moveit::EXECUTE_ACTION,
@@ -188,13 +196,26 @@ msgs::moveit::ExecuteResult MoveItExecutor::execute(const msgs::moveit::ExecuteG
     result.error_msg = "현재 자세가 계획 시작과 다르다 (replan)";
     return result;
   }
-  if (!controller_manager_) {
+  MoveItControllerManagerPlugin* manager = controller_manager_.get();
+  std::unique_ptr<MoveItControllerManagerPlugin> selected_owned;
+  if (!goal.controller.empty() && goal.controller != controller_manager_plugin_.value()) {
+    selected_owned = controller_registry_.create(goal.controller);
+    if (!selected_owned) {
+      busy_.store(false);
+      result.error_code = msgs::moveit::ExecuteResult::CONTROLLER_FAILED;
+      result.error_msg = "controller_manager 플러그인을 찾을 수 없다: " + goal.controller;
+      return result;
+    }
+    selected_owned->initialize(*this, "controller_manager", joint_names_.value());
+    manager = selected_owned.get();
+  }
+  if (!manager) {
     busy_.store(false);
     result.error_code = msgs::moveit::ExecuteResult::CONTROLLER_FAILED;
     result.error_msg = "controller_manager 플러그인이 없다";
     return result;
   }
-  auto follow = controller_manager_->send(trajectory);
+  auto follow = manager->send(trajectory);
   if (!follow || !follow->accepted()) {
     busy_.store(false);
     result.error_code = msgs::moveit::ExecuteResult::CONTROLLER_FAILED;
@@ -210,7 +231,7 @@ msgs::moveit::ExecuteResult MoveItExecutor::execute(const msgs::moveit::ExecuteG
   double last_feedback = -1e18;
   for (;;) {
     if (handle != nullptr && handle->is_cancel_requested()) {
-      (void)controller_manager_->cancel(follow);
+      (void)manager->cancel(follow);
       std::lock_guard<std::mutex> lock(mutex_);
       follow_.reset();
       busy_.store(false);
