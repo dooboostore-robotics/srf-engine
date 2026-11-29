@@ -33,7 +33,7 @@ struct PeerNetworkOptions {
   double rpc_timeout_sec = 5.0;
 
   // 접근 토큰 (선택). 비우면 인증 없이 붙는다. 설정하면 같은 토큰을 가진 피어만 붙는다
-  // (SHA-256 챌린지-응답이라 토큰 자체는 네트워크로 나가지 않는다). 통신 내용을 암호화하지는 않는다.
+  // (HMAC-SHA256 챌린지-응답이라 토큰 자체는 네트워크로 나가지 않는다). 통신 내용을 암호화하지는 않는다.
   std::string token;
 
   // 큰 메시지가 명령을 막지 않게 (느린 링크용 조절값, 기본은 둘 다 끔).
@@ -71,7 +71,9 @@ struct DiscoveredPeer {
 
 // 여러 SRF 프로세스 사이의 토픽 mesh.
 // 로컬 TopicRegistry publish를 가로채 discover/subscribe된 peer에게 보내고,
-// peer에서 온 토픽은 로컬 토픽으로 다시 발행한다 (재브로드캐스트 방지).
+// peer에서 온 토픽은 로컬 토픽으로 다시 발행한다 → 그 피어 말고 다른 피어에게는 중계된다 (사슬·별로 전체에 퍼진다).
+// 고리(A–B–C–A)에서는 처음 발행자 ID·순번(origin, seq)으로 이미 본 프레임을 버려 한 번씩만 전달한다.
+// 자세한 설명: documents/peer-network.md
 //
 // 서비스/액션/파라미터 RPC도 같은 연결 위에 올라간다. 서비스는 type-erased payload로
 // 포워딩되고, 액션은 send_goal/cancel_goal 서비스 + /_action/event 이벤트로 전달된다.
@@ -102,6 +104,11 @@ class PeerNetwork {
 
   // 원격 피어가 광고한 서비스 이름 (디버깅/진단용).
   [[nodiscard]] std::vector<std::string> remote_services() const;
+
+  // 중계 고리에서 다른 길로 다시 온 토픽 프레임 수 (버렸다). 고리가 없으면 0, 있으면 늘지만 끝없이 늘지는 않는다.
+  [[nodiscard]] std::uint64_t duplicates_dropped() const;
+  // 이 프로세스의 피어 ID (토픽 프레임의 origin)
+  [[nodiscard]] std::uint64_t origin_id() const;
 
  private:
   std::unique_ptr<Impl> impl_;

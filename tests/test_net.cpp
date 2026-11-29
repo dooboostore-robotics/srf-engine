@@ -827,3 +827,52 @@ SRF_TEST(net_peer_large_frames_are_fragmented_and_reassembled) {
   client.shutdown();
   server.shutdown();
 }
+
+// 사슬(A–B–C)은 중계로 끝까지 가고, 고리(A–B–C–A)에서도 한 번 발행은 각 프로세스에 한 번씩만 (계속 돌지 않는다)
+SRF_TEST(net_peer_relay_chain_and_ring_deliver_once) {
+  const auto listen = [](const std::string& name) {
+    srf::Context::Options options;
+    options.network.name = name;
+    options.network.host = "127.0.0.1";
+    options.network.port = 0;
+    options.network.announce = false;
+    return options;
+  };
+  for (const bool ring : {false, true}) {
+    srf::Context a(listen("a"));
+    auto b_options = listen("b");
+    b_options.network.servers = {"127.0.0.1:" + std::to_string(a.peer_network()->port())};
+    srf::Context b(b_options);
+    auto c_options = listen("c");
+    c_options.network.servers = {"127.0.0.1:" + std::to_string(b.peer_network()->port())};
+    if (ring) c_options.network.servers.push_back("127.0.0.1:" + std::to_string(a.peer_network()->port()));
+    srf::Context c(c_options);
+    std::atomic<int> got_a{0}, got_b{0}, got_c{0};
+    a.topics().subscribe<srf::msgs::String>("chatter", [&](const srf::msgs::String&) { ++got_a; }, srf::QOS_KEEP_ALL);
+    b.topics().subscribe<srf::msgs::String>("chatter", [&](const srf::msgs::String&) { ++got_b; }, srf::QOS_KEEP_ALL);
+    c.topics().subscribe<srf::msgs::String>("chatter", [&](const srf::msgs::String&) { ++got_c; }, srf::QOS_KEEP_ALL);
+    std::this_thread::sleep_for(1500ms);  // 연결·구독 목록이 오가게
+    for (int i = 0; i < 3; ++i) a.topics().publish("chatter", srf::msgs::String{"m" + std::to_string(i)}, srf::QOS_KEEP_ALL);
+    std::this_thread::sleep_for(800ms);
+    const auto duplicates = [&] {
+      return a.peer_network()->duplicates_dropped() + b.peer_network()->duplicates_dropped() +
+             c.peer_network()->duplicates_dropped();
+    };
+    const auto settled = duplicates();
+    std::this_thread::sleep_for(500ms);
+    std::fprintf(stderr, "%s: a=%d b=%d c=%d duplicates=%llu\n", ring ? "ring" : "chain", got_a.load(), got_b.load(),
+                 got_c.load(), static_cast<unsigned long long>(duplicates()));
+    CHECK_EQ(3, got_a.load());  // 자기 발행 3 (되돌아온 것 없음)
+    CHECK_EQ(3, got_b.load());
+    CHECK_EQ(3, got_c.load());
+    CHECK_EQ(settled, duplicates());  // 더 늘지 않는다 = 돌고 있지 않다
+    if (ring) {
+      CHECK(settled > 0);  // 다른 길로 온 사본을 버렸다
+    } else {
+      CHECK_EQ(std::uint64_t{0}, settled);
+    }
+    c.shutdown();
+    b.shutdown();
+    a.shutdown();
+  }
+}

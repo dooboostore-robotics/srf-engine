@@ -27,6 +27,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -45,15 +46,20 @@ namespace srf::net {
 
 namespace {
 
-// 피어 토픽 프레임. payload = [u16 depth (0 = KEEP_ALL)][u8 durability][메시지].
-// 발행자의 QoS를 그대로 실어 보내, 받는 쪽이 토픽 이름으로 QoS를 추측하지 않게 한다.
+// 피어 토픽 프레임. payload = [u16 depth (0 = KEEP_ALL)][u8 durability][u64 origin][u32 seq][메시지].
+//   depth·durability: 발행자의 QoS를 그대로 실어 보내, 받는 쪽이 토픽 이름으로 QoS를 추측하지 않게 한다.
+//   origin·seq: 처음 발행한 프로세스(PeerNetwork)의 무작위 ID와 그 안의 순번. 받은 토픽은 다른 피어에게
+//     중계되므로(사슬·별 구성에서 전체로 퍼진다) 고리(A–B–C–A)에서 같은 메시지가 계속 돌 수 있다 →
+//     이미 본 (origin, seq)와 자기 origin 이 되돌아온 것은 버린다. 중계할 때는 원래 origin·seq 를 그대로.
 constexpr std::uint8_t kPeerTopic = kFramePeerTopic;
-constexpr std::size_t kQosHeaderSize = 3;
+constexpr std::size_t kQosHeaderSize = 15;
+constexpr std::size_t kSeenPerOrigin = 4096;  // origin 마다 기억하는 최근 순번 수 (그보다 늦게 도는 중복은 없다고 본다)
 constexpr std::uint8_t kPeerControl = kFramePeerControl;
 // 피어 프로토콜 버전. 프레임 형식이 바뀌면 올린다. 다르면 연결 직후 분명한 오류와 함께 끊는다.
 // (1: 버전 없던 시절, 2: QoS 헤더 + hello/토큰 핸드셰이크)
 // v3: 토큰 인증을 HMAC-SHA256(토큰, nonce) + 상수 시간 비교로 (v2: SHA-256(토큰+nonce), 문자열 비교)
-constexpr int kPeerProtocolVersion = 3;
+// v4: 피어 토픽에 origin·seq (중계 고리에서 중복·무한 순환을 막는다)
+constexpr int kPeerProtocolVersion = 4;
 // 피어 하나의 보내기 큐 상한. 넘치면 KEEP_LAST 토픽 프레임부터 버리고,
 // 버릴 수 없는 프레임(KEEP_ALL 토픽, RPC, 제어)은 자리가 날 때까지 발행자를 잠깐 기다리게 한다.
 constexpr std::size_t kMaxQueue = 4096;
@@ -78,19 +84,28 @@ bool peer_debug() {
 // peer로 다시 나가지 못하게 막던 문제를 고친다. 이제 "원래 보낸 peer"에게만 되돌려 보내지 않는다.
 thread_local const void* t_origin_peer = nullptr;
 thread_local std::string t_origin_topic;
+// 지금 로컬로 다시 발행하는 피어 토픽의 처음 발행자·순번 (중계할 때 그대로 싣는다)
+thread_local std::uint64_t t_origin_id = 0;
+thread_local std::uint32_t t_origin_seq = 0;
 
 struct ReceiveGuard {
-  ReceiveGuard(const void* peer, std::string topic)
-      : previous_peer(t_origin_peer), previous_topic(t_origin_topic) {
+  ReceiveGuard(const void* peer, std::string topic, std::uint64_t origin = 0, std::uint32_t seq = 0)
+      : previous_peer(t_origin_peer), previous_topic(t_origin_topic), previous_id(t_origin_id), previous_seq(t_origin_seq) {
     t_origin_peer = peer;
     t_origin_topic = std::move(topic);
+    t_origin_id = origin;
+    t_origin_seq = seq;
   }
   ~ReceiveGuard() {
     t_origin_peer = previous_peer;
     t_origin_topic = previous_topic;
+    t_origin_id = previous_id;
+    t_origin_seq = previous_seq;
   }
   const void* previous_peer;
   std::string previous_topic;
+  std::uint64_t previous_id;
+  std::uint32_t previous_seq;
 };
 
 std::string endpoint_text(const std::string& host, std::uint16_t port) {
@@ -176,10 +191,23 @@ std::string join_lines(const std::vector<std::string>& lines) {
   return out;
 }
 
-void write_qos(RpcWriter& writer, QoS qos) {
+void write_qos(RpcWriter& writer, QoS qos, std::uint64_t origin, std::uint32_t seq) {
   const std::size_t depth = qos.depth.value_or(0);
   writer.u16(static_cast<std::uint16_t>(depth > 0xFFFFu ? 0xFFFFu : depth));
   writer.u8(qos.latched() ? 1U : 0U);
+  writer.u32(static_cast<std::uint32_t>(origin & 0xFFFFFFFFu));
+  writer.u32(static_cast<std::uint32_t>(origin >> 32));
+  writer.u32(seq);
+}
+
+// 헤더의 origin·seq (little endian, write_qos 와 같은 순서)
+std::pair<std::uint64_t, std::uint32_t> read_origin(const Frame& frame) {
+  const auto u32 = [&](std::size_t at) {
+    std::uint32_t value = 0;
+    for (int i = 0; i < 4; ++i) value |= static_cast<std::uint32_t>(frame.payload[at + static_cast<std::size_t>(i)]) << (8 * i);
+    return value;
+  };
+  return {static_cast<std::uint64_t>(u32(3)) | (static_cast<std::uint64_t>(u32(7)) << 32), u32(11)};
 }
 
 QoS read_qos(const Frame& frame) {
@@ -303,6 +331,34 @@ struct PeerNetwork::Impl {
   std::map<std::string, std::deque<std::shared_ptr<const Frame>>> latched;
   std::set<std::string> missing_codecs;  // 코덱 없는 타입 경고는 한 번만
   std::map<std::string, std::string> remote_topics;  // 원격이 알린 토픽 → 타입 이름 (latched_mutex)
+  // 중계 고리 막기: 이 프로세스의 ID·순번, origin 마다 최근에 본 순번 (seen_mutex)
+  const std::uint64_t origin_id = [] {
+    std::random_device device;
+    std::uint64_t id = 0;
+    while (id == 0) id = (static_cast<std::uint64_t>(device()) << 32) ^ device();
+    return id;
+  }();
+  std::atomic<std::uint32_t> next_seq{1};
+  std::mutex seen_mutex;
+  struct Seen {
+    std::unordered_set<std::uint32_t> set;
+    std::deque<std::uint32_t> order;
+  };
+  std::unordered_map<std::uint64_t, Seen> seen;
+  std::atomic<std::uint64_t> duplicates{0};
+  // 처음 보는 (origin, seq) 면 기억하고 true. 이미 봤거나 내가 발행한 것이 되돌아왔으면 false.
+  bool first_time(std::uint64_t origin, std::uint32_t seq) {
+    if (origin == origin_id) return false;
+    std::lock_guard<std::mutex> lock(seen_mutex);
+    auto& entry = seen[origin];
+    if (!entry.set.insert(seq).second) return false;
+    entry.order.push_back(seq);
+    if (entry.order.size() > kSeenPerOrigin) {
+      entry.set.erase(entry.order.front());
+      entry.order.pop_front();
+    }
+    return true;
+  }
   std::mutex active_mutex;
   std::condition_variable active_cv;
   int active_threads = 0;
@@ -1144,7 +1200,9 @@ struct PeerNetwork::Impl {
     frame.topic = topic;
     frame.kind = codec->kind;
     RpcWriter writer;
-    write_qos(writer, qos);
+    // 내가 처음 발행하면 내 ID·새 순번, 받은 것을 중계하면 원래 ID·순번 그대로
+    const bool relay = t_origin_peer != nullptr && t_origin_id != 0;
+    write_qos(writer, qos, relay ? t_origin_id : origin_id, relay ? t_origin_seq : next_seq.fetch_add(1));
     codec->encode(writer, message.get());
     frame.payload = std::move(writer.data);
     auto shared = std::make_shared<const Frame>(std::move(frame));
@@ -1284,6 +1342,14 @@ struct PeerNetwork::Impl {
     if (frame.type != kPeerTopic || frame.payload.size() < kQosHeaderSize) {
       return;
     }
+    // 고리로 돌아 다시 온 것·내가 보낸 것이 되돌아온 것은 버린다 (다른 길로 먼저 받았다)
+    {
+      const auto [origin, seq] = read_origin(frame);
+      if (!first_time(origin, seq)) {
+        duplicates.fetch_add(1, std::memory_order_relaxed);
+        return;
+      }
+    }
     const TopicType* codec = find_topic_type(frame.kind);
     if (codec == nullptr) {
       return;
@@ -1298,7 +1364,8 @@ struct PeerNetwork::Impl {
         remapped != options.receive_remap.end()) {
       topic = remapped->second;
     }
-    ReceiveGuard guard(&peer, topic);
+    const auto [origin, seq] = read_origin(frame);
+    ReceiveGuard guard(&peer, topic, origin, seq);
     codec->publish(context.topics(), topic, message, read_qos(frame));
   }
 };
@@ -1639,5 +1706,9 @@ std::vector<std::string> PeerNetwork::peer_endpoints() const {
 }
 
 bool PeerNetwork::receiving() { return t_origin_peer != nullptr; }
+
+std::uint64_t PeerNetwork::duplicates_dropped() const { return impl_ ? impl_->duplicates.load() : 0; }
+
+std::uint64_t PeerNetwork::origin_id() const { return impl_ ? impl_->origin_id : 0; }
 
 }  // namespace srf::net
