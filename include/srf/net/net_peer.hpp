@@ -38,7 +38,7 @@ struct PeerNetworkOptions {
 
   // 큰 메시지가 명령을 막지 않게 (느린 링크용 조절값, 기본은 둘 다 끔).
   //   둘은 같이 켠다: 조각만 켜면 이득 없이 큰 메시지 왕복만 느려진다 (리눅스 1 MiB RTT 1.7 → 2.5 ms).
-  //   예: fragment_threshold = 128 * 1024, socket_send_buffer = 128 * 1024 (benchmarks/README.md)
+  //   예: fragment_threshold = 128 * 1024, socket_send_buffer = 128 * 1024 (documents/benchmarks/README.md)
   //   fragment_threshold: 이 크기를 넘는 프레임은 64 KiB 조각으로 나눠 작은 프레임과 번갈아 보낸다 (0 = 끔).
   //   socket_send_buffer: 커널 송신 버퍼 (0 = OS 기본/자동). 작을수록 이미 커널에 쌓인 큰 데이터 뒤에서
   //                       명령이 덜 기다린다. 빠른 유선/loopback에서는 OS 기본이 처리량에 유리하다.
