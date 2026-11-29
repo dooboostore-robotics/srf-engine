@@ -1,5 +1,7 @@
 #include "srf/nodes/map/map_catalog.hpp"
 
+#include "srf/nodes/map/map_marker.hpp"
+
 #include "srf/msgs/nav2_srv.hpp"
 #include "srf/msgs/rcl_interfaces.hpp"
 
@@ -45,6 +47,7 @@ MapCatalog::MapCatalog(Context& context, std::string name, std::map<std::string,
   cartographer_node_ =
       declare_parameter<std::string>("cartographer_node", std::string("cartographer_node"));
   map_marker_ = declare_parameter<std::string>("map_marker", std::string("map_marker"));
+  start_marker_role_ = declare_parameter<std::string>("start_marker_role", std::string("start"));
 
   create_service<msgs::nav2::LoadMapRequest, msgs::nav2::LoadMapResponse>(
       this->name() + "/load_map", [this](const msgs::nav2::LoadMapRequest& request) { return on_load(request); });
@@ -85,6 +88,36 @@ void MapCatalog::sync_markers(const std::string& action, const std::string& name
       logger().warn("지도 마커를 묶지 못했다 (%s 노드가 없나?): %s", node.c_str(), error.what());
     }
   }
+}
+
+// 지도 폴더 markers.yaml 에 role=start 마커가 있으면 그 자리를 initialpose 로 (2D Pose Estimate 와 같다).
+// 막 지도를 바꾼 직후에는 odom TF 가 늦을 수 있어 0.5초마다 몇 번 다시 보낸다 (같은 자리라 반복해도 무해).
+void MapCatalog::announce_start(const std::string& name) {
+  const std::string role = start_marker_role_.value();
+  const auto path = directory() / name / "markers.yaml";
+  if (role.empty() || !std::filesystem::exists(path)) return;
+  std::optional<msgs::MapMarker> start;
+  try {
+    for (const auto& marker : load_markers(path.string()).markers) {
+      if (marker_property(marker.properties, "role") == role) start = marker;
+    }
+  } catch (const std::exception& error) {
+    logger().warn("출발 위치 마커를 못 읽었다: %s", error.what());
+    return;
+  }
+  if (!start) return;
+  msgs::PoseWithCovarianceStamped initial;
+  initial.header.frame_id = start->frame_id.empty() ? map_frame_.value() : start->frame_id;
+  initial.pose.pose = start->pose;
+  logger().info("출발 위치 '%s' (%.2f, %.2f) 를 initialpose 로", start->name.c_str(), start->pose.position.x,
+                start->pose.position.y);
+  initial_pose_sends_ = 0;
+  initial_pose_timer_ = create_timer(0.5, [this, initial] {
+    msgs::PoseWithCovarianceStamped message = initial;
+    message.header.stamp = now();
+    publish("initialpose", message);
+    if (++initial_pose_sends_ >= 6) initial_pose_timer_.cancel();
+  });
 }
 
 std::filesystem::path MapCatalog::directory() const {
@@ -234,6 +267,7 @@ msgs::nav2::LoadMapResponse MapCatalog::on_load(const msgs::nav2::LoadMapRequest
     }
     set_slam_mode("localization");
     sync_markers("load", name);
+    announce_start(name);
     publish_map_name();
     publish_status("loaded " + name);
     refresh();

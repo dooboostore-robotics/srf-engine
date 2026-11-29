@@ -2,6 +2,8 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <mutex>
+#include <vector>
 #include <string>
 #include <thread>
 
@@ -358,5 +360,49 @@ SRF_TEST(map_marker_autosaves_into_current_map_file) {
   std::this_thread::sleep_for(std::chrono::milliseconds(20));
   server.upsert(blip);
   CHECK(fs::last_write_time(file) == before);
+  fs::remove_all(directory);
+}
+
+SRF_TEST(map_catalog_announces_start_marker_as_initialpose) {
+  const fs::path directory = temp_dir("start");
+  srf::msgs::OccupancyGrid grid;
+  grid.header = srf::msgs::Header{0.0, "map"};
+  grid.info.resolution = 0.05;
+  grid.info.width = 20;
+  grid.info.height = 10;
+  grid.info.origin.orientation.w = 1.0;
+  grid.data.assign(200, 0);
+  srf::nodes::save_map(grid, (directory / "room" / "map").string());
+  MapMarkers saved;
+  MapMarker start;
+  start.name = "start";
+  start.kind = "home";
+  start.pose.position = {1.25, -0.5, 0.0};
+  start.pose.orientation.w = 1.0;
+  start.properties = {{"role", "start"}};
+  saved.markers.push_back(start);
+  srf::nodes::save_markers(saved, (directory / "room" / "markers.yaml").string());
+
+  srf::Context context;
+  srf::nodes::MapServer server(context, "map_server", {{"maps_directory", directory.string()}});
+  srf::nodes::MapMarker markers(context, "map_marker");
+  srf::nodes::MapCatalog catalog(context, "map_catalog", {{"maps_directory", directory.string()}, {"list_period", 10.0}});
+  srf::Node client(context, "client");
+  std::mutex mutex;
+  std::vector<srf::msgs::PoseWithCovarianceStamped> poses;
+  auto sub = client.subscribe<srf::msgs::PoseWithCovarianceStamped>("initialpose", [&](const auto& m) {
+    std::lock_guard<std::mutex> lock(mutex);
+    poses.push_back(m);
+  });
+  client.call_service<srf::msgs::nav2::LoadMapRequest, srf::msgs::nav2::LoadMapResponse>(
+      "map_catalog/load_map", srf::msgs::nav2::LoadMapRequest{"room"});
+  std::this_thread::sleep_for(std::chrono::milliseconds(1300));
+  std::lock_guard<std::mutex> lock(mutex);
+  CHECK(poses.size() >= 2);  // 몇 번 다시 보낸다
+  if (!poses.empty()) {
+    CHECK_NEAR(1.25, poses.back().pose.pose.position.x, 1e-9);
+    CHECK_NEAR(-0.5, poses.back().pose.pose.position.y, 1e-9);
+    CHECK_EQ(std::string("map"), poses.back().header.frame_id);
+  }
   fs::remove_all(directory);
 }

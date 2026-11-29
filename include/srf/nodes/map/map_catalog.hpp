@@ -65,7 +65,12 @@ class MapCatalog final : public Node {
   Parameter<std::string> map_status_topic_;
   Parameter<std::string> cartographer_node_;
   Parameter<std::string> map_marker_;
+  // 지도를 불러오면 이 role 의 마커(properties.role) 자리를 initialpose 로 알린다 ("" = 끈다). 출발 위치를 지도와 같이 기억한다.
+  Parameter<std::string> start_marker_role_;
+  Timer initial_pose_timer_;
+  int initial_pose_sends_ = 0;
   bool marker_warned_ = false;
+  void announce_start(const std::string& name);
 
   mutable std::mutex mutex_;
   std::string loaded_name_;
