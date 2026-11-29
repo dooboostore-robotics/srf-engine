@@ -157,11 +157,13 @@ SRF_TEST(map_marker_yaml_round_trip) {
 
 SRF_TEST(map_marker_node_upsert_remove_lifetime) {
   srf::Context context;
-  srf::nodes::MapMarker server(context, "map_marker");
-  srf::Node client(context, "client");
+  // latest/updates는 구독 콜백보다 오래 살아야 한다. client보다 먼저 선언한다.
   MapMarkers latest;
   int updates = 0;
-  client.subscribe<MapMarkers>("map_markers", [&](const MapMarkers& m) { latest = m; ++updates; }, srf::QOS_LATCHED);
+  srf::nodes::MapMarker server(context, "map_marker");
+  srf::Node client(context, "client");
+  [[maybe_unused]] auto subscription =
+      client.subscribe<MapMarkers>("map_markers", [&](const MapMarkers& m) { latest = m; ++updates; }, srf::QOS_LATCHED);
   CHECK((client.call_service<MapMarkers, srf::msgs::Bool>("map_marker/upsert", sample()).data));
   CHECK(wait_until([&] { return latest.markers.size() == 2 && latest.zones.size() == 4; }));
   MapMarkers update;  // 같은 이름이면 갱신
