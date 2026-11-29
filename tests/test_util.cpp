@@ -1,3 +1,5 @@
+#include <filesystem>
+#include <cstdio>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -140,6 +142,21 @@ SRF_TEST(util_json_keeps_key_order) {
   CHECK_EQ(std::string(R"({"intent":"turn","direction":"forward","meters":1})"), j.dump());
   CHECK_EQ(std::string(R"({"z":1,"a":2})"), srf::Json::parse(R"({"z":1,"a":2})").value().dump());
   CHECK(j.contains("direction") && !j.contains("x"));
+}
+
+SRF_TEST(util_yaml_dump_round_trip) {
+  // 스케줄 파일처럼: 객체 목록, crontab 별표, 한글, 따옴표·콜론·줄바꿈, 숫자·불, 빈 것, 값 목록
+  const auto source = srf::Json::parse(R"({"jobs":[{"name":"daily_sort","cron":"0 9 * * *","goal":"전부 분리수거해: \"캔\"\n다음","enabled":true,"timeout":3600,"ratio":0.25},{"name":"b","cron":"@daily","tags":["a","b c"],"extra":{},"none":null}],"empty":[],"nested":{"inner":{"x":-1.5}}})");
+  CHECK(source.has_value());
+  const std::string text = srf::yaml::dump(*source);
+  const auto back = srf::yaml::parse(text);
+  if (back.dump() != source->dump()) std::fprintf(stderr, "%s\n%s\n", text.c_str(), back.dump().c_str());
+  CHECK_EQ(source->dump(), back.dump());
+  // 파일 (임시 파일 → 이름 바꾸기) + 머리 주석
+  const auto path = (std::filesystem::temp_directory_path() / "srf_test_dump.yaml").string();
+  srf::yaml::save(*source, path, "시험 파일\n두 번째 줄");
+  CHECK_EQ(source->dump(), srf::yaml::load(path).dump());
+  std::filesystem::remove(path);
 }
 
 SRF_TEST(util_yaml_errors_have_line) {

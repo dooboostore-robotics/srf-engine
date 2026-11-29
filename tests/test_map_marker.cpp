@@ -2,12 +2,15 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <sstream>
+#include <fstream>
 #include <mutex>
 #include <vector>
 #include <string>
 #include <thread>
 
 #include "srf/context.hpp"
+#include "srf/util/json.hpp"
 #include "srf/msgs/nav2_msgs.hpp"
 #include "srf/msgs/nav2_srv.hpp"
 #include "srf/net/topic_codec.hpp"
@@ -403,6 +406,123 @@ SRF_TEST(map_catalog_announces_start_marker_as_initialpose) {
     CHECK_NEAR(1.25, poses.back().pose.pose.position.x, 1e-9);
     CHECK_NEAR(-0.5, poses.back().pose.pose.position.y, 1e-9);
     CHECK_EQ(std::string("map"), poses.back().header.frame_id);
+  }
+  fs::remove_all(directory);
+}
+
+// 영속: 지도·위치를 map.json 에 바로 적고, 다시 켜면 그 지도·위치로 시작한다
+SRF_TEST(map_catalog_persists_last_map_and_pose) {
+  const fs::path directory = temp_dir("state");
+  srf::msgs::OccupancyGrid grid;
+  grid.header = srf::msgs::Header{0.0, "map"};
+  grid.info.resolution = 0.05;
+  grid.info.width = 20;
+  grid.info.height = 10;
+  grid.info.origin.orientation.w = 1.0;
+  grid.data.assign(200, 0);
+  srf::nodes::save_map(grid, (directory / "room" / "map").string());
+  MapMarkers saved;
+  MapMarker start;
+  start.name = "start";
+  start.kind = "home";
+  start.pose.position = {1.25, -0.5, 0.0};
+  start.pose.orientation.w = 1.0;
+  start.properties = {{"role", "start"}};
+  saved.markers.push_back(start);
+  srf::nodes::save_markers(saved, (directory / "room" / "markers.yaml").string());
+  const std::string state = (directory / "map.json").string();
+  const auto read_state = [&] {
+    std::ifstream file(state);
+    std::stringstream text;
+    text << file.rdbuf();
+    return srf::Json::parse(text.str()).value_or(srf::Json());
+  };
+  const auto initialpose = [](double x, double y) {
+    srf::msgs::PoseWithCovarianceStamped p;
+    p.header = srf::msgs::Header{0.0, "map"};
+    p.pose.pose.position = {x, y, 0.0};
+    p.pose.pose.orientation.w = 1.0;
+    return p;
+  };
+  {
+    srf::Context context;
+    srf::nodes::MapServer server(context, "map_server", {{"maps_directory", directory.string()}});
+    srf::nodes::MapMarker markers(context, "map_marker");
+    srf::nodes::MapCatalog catalog(context, "map_catalog",
+                                   {{"maps_directory", directory.string()}, {"list_period", 10.0}, {"state_file", state},
+                                    {"pose_settle", 0.0}, {"pose_save_period", 0.1}});
+    srf::Node client(context, "client");
+    std::this_thread::sleep_for(std::chrono::milliseconds(1200));  // 지도 상태가 없다 → 아무것도 안 불러온다
+    CHECK(catalog.loaded_name().empty());
+    client.call_service<srf::msgs::nav2::LoadMapRequest, srf::msgs::nav2::LoadMapResponse>(
+        "map_catalog/load_map", srf::msgs::nav2::LoadMapRequest{"room"});
+    CHECK_EQ(std::string("room"), read_state()["map"].as_string());  // 불러오자마자 저장
+    std::this_thread::sleep_for(std::chrono::milliseconds(3200));  // 출발 마커 알림이 끝나도록
+    client.publish("initialpose", initialpose(2.0, 0.4));  // 사람이 위치를 고쳐 줌 → 바로 저장
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    auto s1 = read_state();
+    CHECK_NEAR(2.0, s1["pose"]["x"].as_double(), 1e-9);
+    CHECK_EQ(std::string("initialpose"), s1["pose_source"].as_string());
+    // 움직이면 (TF map→base_footprint) 따라 저장
+    srf::msgs::TFMessage tf;
+    srf::msgs::TransformStamped t;
+    t.header = srf::msgs::Header{0.0, "map"};
+    t.child_frame_id = "base_footprint";
+    t.transform.translation = {2.6, 0.1, 0.0};
+    t.transform.rotation.w = 1.0;
+    tf.transforms.push_back(t);
+    client.publish("tf_static", tf, srf::QOS_LATCHED);
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    auto s2 = read_state();
+    CHECK_NEAR(2.6, s2["pose"]["x"].as_double(), 1e-9);
+    CHECK_EQ(std::string("tracked"), s2["pose_source"].as_string());
+  }
+  // 다시 켬: 마지막 지도 + 마지막 위치 (σ 10 cm)
+  {
+    srf::Context context;
+    srf::nodes::MapServer server(context, "map_server", {{"maps_directory", directory.string()}});
+    srf::nodes::MapMarker markers(context, "map_marker");
+    srf::Node client(context, "client");
+    std::mutex mutex;
+    std::vector<srf::msgs::PoseWithCovarianceStamped> poses;
+    auto sub = client.subscribe<srf::msgs::PoseWithCovarianceStamped>("initialpose", [&](const auto& m) {
+      std::lock_guard<std::mutex> lock(mutex);
+      poses.push_back(m);
+    });
+    srf::nodes::MapCatalog catalog(context, "map_catalog",
+                                   {{"maps_directory", directory.string()}, {"list_period", 10.0}, {"state_file", state}});
+    std::this_thread::sleep_for(std::chrono::milliseconds(2200));
+    CHECK_EQ(std::string("room"), catalog.loaded_name());
+    std::lock_guard<std::mutex> lock(mutex);
+    CHECK(!poses.empty());
+    if (!poses.empty()) {
+      CHECK_NEAR(2.6, poses.back().pose.pose.position.x, 1e-9);
+      CHECK_NEAR(0.01, poses.back().pose.covariance[0], 1e-9);
+    }
+  }
+  // restore=map: 지도만 이어 받고 위치는 출발 마커 (시뮬레이터처럼 켤 때마다 출발점에 놓이는 로봇)
+  {
+    srf::Context context;
+    srf::nodes::MapServer server(context, "map_server", {{"maps_directory", directory.string()}});
+    srf::nodes::MapMarker markers(context, "map_marker");
+    srf::Node client(context, "client");
+    std::mutex mutex;
+    std::vector<srf::msgs::PoseWithCovarianceStamped> poses;
+    auto sub = client.subscribe<srf::msgs::PoseWithCovarianceStamped>("initialpose", [&](const auto& m) {
+      std::lock_guard<std::mutex> lock(mutex);
+      poses.push_back(m);
+    });
+    srf::nodes::MapCatalog catalog(context, "map_catalog",
+                                   {{"maps_directory", directory.string()}, {"list_period", 10.0}, {"state_file", state},
+                                    {"restore", std::string("map")}});
+    std::this_thread::sleep_for(std::chrono::milliseconds(2200));
+    CHECK_EQ(std::string("room"), catalog.loaded_name());
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      CHECK(!poses.empty() && std::abs(poses.back().pose.pose.position.x - 1.25) < 1e-9);
+    }
+    client.call_service<srf::msgs::Empty, srf::msgs::Empty>("map_catalog/unload_map", srf::msgs::Empty{});
+    CHECK(read_state()["map"].as_string().empty());  // 내리면 지도 없음으로
   }
   fs::remove_all(directory);
 }

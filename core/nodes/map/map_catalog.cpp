@@ -8,11 +8,15 @@
 #include <algorithm>
 #include <ctime>
 #include <filesystem>
+#include <cmath>
+#include <fstream>
 #include <sstream>
 #include <string>
 #include <utility>
 
 #include "srf/qos.hpp"
+#include "srf/tf/math.hpp"
+#include "srf/util/json.hpp"
 
 namespace srf::nodes {
 
@@ -48,6 +52,17 @@ MapCatalog::MapCatalog(Context& context, std::string name, std::map<std::string,
       declare_parameter<std::string>("cartographer_node", std::string("cartographer_node"));
   map_marker_ = declare_parameter<std::string>("map_marker", std::string("map_marker"));
   start_marker_role_ = declare_parameter<std::string>("start_marker_role", std::string("start"));
+  state_file_ = declare_parameter<std::string>("state_file", std::string(""));
+  restore_ = declare_parameter<std::string>("restore", std::string("map_and_pose"), [](const std::string& v) {
+    return v == "map_and_pose" || v == "map" || v == "off";
+  });
+  startup_map_ = declare_parameter<std::string>("startup_map", std::string(""));
+  default_map_ = declare_parameter<std::string>("default_map", std::string(""));
+  robot_base_frame_ = declare_parameter<std::string>("robot_base_frame", std::string("base_footprint"));
+  pose_save_period_ = declare_parameter<double>("pose_save_period", 1.0, positive);
+  pose_save_distance_ = declare_parameter<double>("pose_save_distance", 0.05, positive);
+  pose_save_angle_ = declare_parameter<double>("pose_save_angle", 3.0 * 3.14159265358979323846 / 180.0, positive);
+  pose_settle_ = declare_parameter<double>("pose_settle", 5.0, [](const double& v) { return v >= 0.0; });
 
   create_service<msgs::nav2::LoadMapRequest, msgs::nav2::LoadMapResponse>(
       this->name() + "/load_map", [this](const msgs::nav2::LoadMapRequest& request) { return on_load(request); });
@@ -63,7 +78,136 @@ MapCatalog::MapCatalog(Context& context, std::string name, std::map<std::string,
   refresh();
   publish_status("ready");
   publish_map_name();
-  logger().info("MapCatalog: maps=%s", directory().string().c_str());
+  if (!state_file_.value().empty()) {
+    tf_buffer_ = std::make_unique<Buffer>();
+    tf_listener_ = std::make_unique<TransformListener>(*tf_buffer_, *this);
+    // 사람이 준 위치(화면 2D Pose)·내가 알린 위치를 바로 적는다
+    initial_pose_subscription_ = subscribe<msgs::PoseWithCovarianceStamped>(
+        "initialpose", [this](const msgs::PoseWithCovarianceStamped& message) {
+          if (loaded_name().empty() || message.header.frame_id != map_frame_.value()) return;
+          set_state_pose(message.pose.pose, "initialpose");
+          settle_until_ = now() + pose_settle_.value();
+        });
+    track_timer_ = create_timer(pose_save_period_.value(), [this] { track_pose(); });
+    // 켤 때: 다른 노드(map_server·cartographer)가 다 뜬 뒤 마지막 지도·위치로
+    if (restore_.value() != "off") {
+      restore_timer_ = create_timer(1.0, [this] {
+        restore_timer_.cancel();
+        restore();
+      });
+    }
+  }
+  logger().info("MapCatalog: maps=%s state=%s restore=%s", directory().string().c_str(), state_file_.value().c_str(),
+                restore_.value().c_str());
+}
+
+void MapCatalog::restore() {
+  std::string name = startup_map_.value();
+  std::optional<msgs::Pose> pose;
+  Json saved;
+  if (std::filesystem::exists(state_file_.value())) {
+    try {
+      std::ifstream file(state_file_.value());
+      std::stringstream text;
+      text << file.rdbuf();
+      saved = Json::parse(text.str()).value_or(Json());
+    } catch (const std::exception& error) {
+      logger().warn("지도 상태 파일을 못 읽었다: %s", error.what());
+    }
+  }
+  if (name.empty()) name = saved["map"].as_string();
+  if (!name.empty() && !std::filesystem::exists(directory() / name / "map.yaml")) {
+    logger().warn("마지막 지도 '%s' 가 없다 — default_map 으로", name.c_str());
+    name.clear();
+  }
+  if (name.empty()) name = default_map_.value();
+  if (name.empty()) {
+    logger().info("불러올 지도가 없다 (지도 상태 파일·default_map 없음)");
+    return;
+  }
+  // 위치는 같은 지도에서 적은 것만 (다른 지도의 좌표는 뜻이 없다)
+  if (restore_.value() == "map_and_pose" && saved["map"].as_string() == name && saved["pose"].is_object()) {
+    msgs::Pose p;
+    p.position = {saved["pose"]["x"].as_double(), saved["pose"]["y"].as_double(), 0.0};
+    p.orientation = tfmath::from_yaw(saved["pose"]["yaw"].as_double());
+    pose = p;
+  }
+  logger().info("마지막 지도로 시작: %s (%s)", name.c_str(), pose ? "마지막 위치" : "출발 마커");
+  (void)load_map(name, pose);
+}
+
+void MapCatalog::track_pose() {
+  if (loaded_name().empty() || !tf_buffer_ || now() < settle_until_) return;
+  msgs::TransformStamped t;
+  try {
+    t = tf_buffer_->lookup_transform(map_frame_.value(), robot_base_frame_.value());
+  } catch (const std::exception&) {
+    return;
+  }
+  msgs::Pose pose;
+  pose.position = {t.transform.translation.x, t.transform.translation.y, 0.0};
+  pose.orientation = t.transform.rotation;
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (state_pose_) {
+      const double moved = std::hypot(pose.position.x - state_pose_->position.x, pose.position.y - state_pose_->position.y);
+      const double turned = std::abs(std::remainder(tfmath::yaw_of(pose.orientation) - tfmath::yaw_of(state_pose_->orientation), 2.0 * 3.14159265358979323846));
+      if (moved < pose_save_distance_.value() && turned < pose_save_angle_.value()) return;
+    }
+  }
+  set_state_pose(pose, "tracked");
+}
+
+void MapCatalog::set_state_map(const std::string& name) {
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (state_map_ != name) state_pose_.reset();  // 다른 지도의 위치는 버린다
+    state_map_ = name;
+  }
+  save_state();
+}
+
+void MapCatalog::set_state_pose(const msgs::Pose& pose, const std::string& source) {
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    state_pose_ = pose;
+    state_pose_source_ = source;
+  }
+  save_state();
+}
+
+void MapCatalog::save_state() {
+  if (state_file_.value().empty()) return;
+  Json state = Json::object();
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    state["map"] = state_map_;
+    if (state_pose_) {
+      state["pose"]["x"] = state_pose_->position.x;
+      state["pose"]["y"] = state_pose_->position.y;
+      state["pose"]["yaw"] = tfmath::yaw_of(state_pose_->orientation);
+      state["pose"]["frame"] = map_frame_.value();
+      state["pose_source"] = state_pose_source_;
+    } else {
+      state["pose"] = Json();
+    }
+  }
+  const std::time_t wall = std::time(nullptr);
+  std::tm local{};
+  localtime_r(&wall, &local);
+  char stamp[32];
+  std::strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &local);
+  state["updated"] = stamp;
+  const std::filesystem::path path(state_file_.value());
+  std::error_code ec;
+  if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path(), ec);
+  const auto temp = path.string() + ".tmp";
+  {
+    std::ofstream file(temp);
+    file << state.dump() << "\n";
+  }
+  std::filesystem::rename(temp, path, ec);  // 쓰다가 꺼져도 앞 파일이 남는다
+  if (ec) logger().warn("지도 상태 저장 실패 %s: %s", path.string().c_str(), ec.message().c_str());
 }
 
 // 지도 마커를 지도와 같이 불러오기·저장·비우기. map_marker 노드가 없으면 한 번만 알리고 넘어간다.
@@ -92,7 +236,26 @@ void MapCatalog::sync_markers(const std::string& action, const std::string& name
 
 // 지도 폴더 markers.yaml 에 role=start 마커가 있으면 그 자리를 initialpose 로 (2D Pose Estimate 와 같다).
 // 막 지도를 바꾼 직후에는 odom TF 가 늦을 수 있어 0.5초마다 몇 번 다시 보낸다 (같은 자리라 반복해도 무해).
-void MapCatalog::announce_start(const std::string& name) {
+void MapCatalog::announce_start(const std::string& name, const std::optional<msgs::Pose>& restored) {
+  const auto send = [this](msgs::PoseWithCovarianceStamped initial) {
+    initial_pose_sends_ = 0;
+    initial_pose_timer_ = create_timer(0.5, [this, initial] {
+      msgs::PoseWithCovarianceStamped message = initial;
+      message.header.stamp = now();
+      publish("initialpose", message);
+      if (++initial_pose_sends_ >= 6) initial_pose_timer_.cancel();
+    });
+  };
+  if (restored) {  // 꺼지기 전 마지막 위치 — 꺼진 동안 밀렸을 수 있어 출발 마커보다 넓게 (σ 10 cm · 5°)
+    msgs::PoseWithCovarianceStamped initial;
+    initial.header.frame_id = map_frame_.value();
+    initial.pose.pose = *restored;
+    initial.pose.covariance[0] = initial.pose.covariance[7] = 0.10 * 0.10;
+    initial.pose.covariance[35] = (5.0 * 3.14159265358979323846 / 180.0) * (5.0 * 3.14159265358979323846 / 180.0);
+    logger().info("마지막 위치 (%.2f, %.2f) 를 initialpose 로", restored->position.x, restored->position.y);
+    send(initial);
+    return;
+  }
   const std::string role = start_marker_role_.value();
   const auto path = directory() / name / "markers.yaml";
   if (role.empty() || !std::filesystem::exists(path)) return;
@@ -114,13 +277,7 @@ void MapCatalog::announce_start(const std::string& name) {
   initial.pose.covariance[35] = (3.0 * 3.14159265358979323846 / 180.0) * (3.0 * 3.14159265358979323846 / 180.0);
   logger().info("출발 위치 '%s' (%.2f, %.2f) 를 initialpose 로", start->name.c_str(), start->pose.position.x,
                 start->pose.position.y);
-  initial_pose_sends_ = 0;
-  initial_pose_timer_ = create_timer(0.5, [this, initial] {
-    msgs::PoseWithCovarianceStamped message = initial;
-    message.header.stamp = now();
-    publish("initialpose", message);
-    if (++initial_pose_sends_ >= 6) initial_pose_timer_.cancel();
-  });
+  send(initial);
 }
 
 std::filesystem::path MapCatalog::directory() const {
@@ -238,12 +395,16 @@ bool MapCatalog::set_slam_mode(const std::string& mode) {
 
 
 msgs::nav2::LoadMapResponse MapCatalog::on_load(const msgs::nav2::LoadMapRequest& request) {
-  msgs::nav2::LoadMapResponse response;
   std::string name = request.map_url;
   const std::string suffix = "/map.yaml";
   if (name.size() > suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0) {
     name = name.substr(0, name.size() - suffix.size());
   }
+  return load_map(name, std::nullopt);
+}
+
+msgs::nav2::LoadMapResponse MapCatalog::load_map(const std::string& name, const std::optional<msgs::Pose>& restored) {
+  msgs::nav2::LoadMapResponse response;
   if (!safe_name(name)) {
     publish_status("invalid map name: " + name);
     response.result = msgs::nav2::LoadMapResponse::RESULT_INVALID_MAP_DATA;
@@ -270,7 +431,10 @@ msgs::nav2::LoadMapResponse MapCatalog::on_load(const msgs::nav2::LoadMapRequest
     }
     set_slam_mode("localization");
     sync_markers("load", name);
-    announce_start(name);
+    set_state_map(name);
+    if (restored) set_state_pose(*restored, "restored");
+    settle_until_ = now() + pose_settle_.value();
+    announce_start(name, restored);
     publish_map_name();
     publish_status("loaded " + name);
     refresh();
@@ -309,6 +473,7 @@ msgs::nav2::SaveMapResponse MapCatalog::on_save(const msgs::nav2::SaveMapRequest
       loaded_name_ = name;
     }
     sync_markers("save", name);
+    set_state_map(name);  // 만든 지도 = 지금 지도 (같은 좌표계라 위치도 이어 적는다)
     publish_map_name();
     publish_status("saved " + name);
     refresh();
@@ -358,6 +523,7 @@ msgs::nav2::DeleteMapResponse MapCatalog::on_delete(const msgs::nav2::DeleteMapR
     }
     set_slam_mode("idle");
     sync_markers("clear", name);
+    set_state_map("");
     publish_map_name();
   }
   response.result = true;
@@ -379,6 +545,7 @@ msgs::Empty MapCatalog::on_unload(const msgs::Empty&) {
   }
   set_slam_mode("idle");
   sync_markers("clear", {});
+  set_state_map("");
   publish_map_name();
   publish_status("map unloaded");
   refresh();
@@ -414,6 +581,7 @@ msgs::Bool MapCatalog::on_set_slam_mode(const msgs::String& request) {
       }
       publish_map_name();
     }
+    set_state_map("");  // 새 지도를 만드는 중 — 저장하면 그 이름이 지금 지도가 된다
   }
   publish_status(applied ? "slam mode: " + mode : "slam mode 실패: " + mode);
   return msgs::Bool{applied};

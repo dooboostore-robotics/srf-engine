@@ -21,7 +21,12 @@ namespace srf::nodes {
 //   작업(job) = {이름, cron, action(기본 default_action 파라미터 = coordinator/task), goal(String), 켜짐, 시간 제한}
 //   회차(run) = 한 번 실행: 시작·끝 시각, 계기(schedule|manual), 상태(running|done|failed|cancelled|timeout|skipped),
 //               마지막 진행(feedback), 결과(result). 같은 작업이 아직 돌고 있으면 그 회차는 skipped.
-//   action 으로 보내므로 진행·결과·취소를 그대로 받는다. 작업·기록은 file 파라미터(JSON)에 저장해 다시 켜도 남는다.
+//   action 으로 보내므로 진행·결과·취소를 그대로 받는다.
+// 영속 (directory 파라미터, 다시 켜도 이어진다):
+//   <directory>/schedule.yaml   작업 목록 — 추가·수정·삭제하면 바로 저장 (임시 파일 → 이름 바꾸기)
+//   <directory>/<이름>.log       회차 기록 — 시작 · 진행 단계가 바뀔 때 · 끝(상태·걸린 시간·결과)을 한 줄씩 덧붙인다.
+//                               다시 켜면 끝 줄들로 기록을 되살린다. 작업을 지워도 로그는 남는다.
+//   작업 이름은 파일 이름이라 영문·숫자·_·- 만.
 //
 // service (String JSON → String JSON {"ok", ...} | {"ok":false,"error"}):
 //   <name>/add     {"name","cron","goal","action"?,"enabled"?,"timeout"?}   → {"job"}
@@ -32,7 +37,7 @@ namespace srf::nodes {
 //   <name>/run     {"name"}  지금 강제 실행                                → {"run_id"}
 //   <name>/cancel  {"name"}  돌고 있는 회차 강제 취소
 // topic: <name>/status (String JSON, 래치) — 작업 목록·돌고 있는 회차·최근 기록. 바뀔 때마다.
-// param: file (빈 문자열 = 저장 안 함), default_action, history_limit (200), tick_period (1 s, 0 = 시험용으로 직접 tick)
+// param: directory (빈 문자열 = 저장 안 함), default_action, history_limit (200), tick_period (1 s, 0 = 시험용으로 직접 tick)
 class Scheduler final : public Node {
  public:
   explicit Scheduler(Context& context, std::string name = "scheduler",
@@ -70,6 +75,7 @@ class Scheduler final : public Node {
     std::string state;
     std::string feedback;
     std::string result;
+    std::string last_stage;  // 로그에 진행 단계가 바뀔 때만 적는다
     std::shared_ptr<Handle> handle;
   };
 
@@ -87,9 +93,11 @@ class Scheduler final : public Node {
   static srf::Json run_json(const Run& run);
   void changed();  // 저장 + status 발행 (잠금 밖에서)
   void load();
+  // <directory>/<job>.log 에 한 줄: "YYYY-MM-DD HH:MM:SS <event> <json>"
+  void append_log(const std::string& job, const std::string& event, const srf::Json& data) const;
   Client& client(const std::string& action);
 
-  Parameter<std::string> file_;
+  Parameter<std::string> directory_;
   Parameter<std::string> default_action_;
   Parameter<std::int64_t> history_limit_;
   Parameter<double> tick_period_;

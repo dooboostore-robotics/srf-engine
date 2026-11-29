@@ -2,6 +2,8 @@
 #include <chrono>
 #include <ctime>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -85,13 +87,13 @@ SRF_TEST(cron_parse_and_next) {
 }
 
 SRF_TEST(scheduler_runs_records_skips_cancels_and_persists) {
-  const auto file = std::filesystem::temp_directory_path() / "srf_test_scheduler.json";
-  std::filesystem::remove(file);
+  const auto dir = std::filesystem::temp_directory_path() / "srf_test_schedule";
+  std::filesystem::remove_all(dir);
   srf::Context context;
   Worker worker(context);
   {
     srf::nodes::Scheduler scheduler(context, "scheduler",
-                                    {{"tick_period", 0.0}, {"file", file.string()}, {"default_action", std::string("worker/task")}});
+                                    {{"tick_period", 0.0}, {"directory", dir.string()}, {"default_action", std::string("worker/task")}});
     srf::Json job = srf::Json::object();
     job["name"] = "sort";
     job["cron"] = "0 9 * * *";
@@ -103,6 +105,10 @@ SRF_TEST(scheduler_runs_records_skips_cancels_and_persists) {
     bad["name"] = "bad";
     bad["cron"] = "nope";
     CHECK(!scheduler.call("add", bad)["ok"].as_bool());
+    bad["cron"] = "@daily";
+    bad["name"] = "../escape";  // 이름이 파일 이름이 된다
+    CHECK(!scheduler.call("add", bad)["ok"].as_bool());
+    CHECK(std::filesystem::exists(dir / "schedule.yaml"));  // 추가하자마자 저장
 
     scheduler.tick(at(2026, 11, 30, 8, 59));  // 아직
     CHECK(worker.goals.empty());
@@ -147,7 +153,15 @@ SRF_TEST(scheduler_runs_records_skips_cancels_and_persists) {
     CHECK_EQ(std::size_t{1}, list["jobs"].as_array().size());
   }
   // 다시 켜도 작업·기록이 남는다
-  srf::nodes::Scheduler again(context, "scheduler2", {{"tick_period", 0.0}, {"file", file.string()}});
+  // 로그: 회차마다 start · (진행 단계) · end
+  {
+    std::ifstream log(dir / "sort.log");
+    std::string text((std::istreambuf_iterator<char>(log)), std::istreambuf_iterator<char>());
+    CHECK(text.find(" start ") != std::string::npos && text.find(" end ") != std::string::npos);
+    CHECK(text.find("\"state\":\"skipped\"") != std::string::npos && text.find("\"state\":\"done\"") != std::string::npos);
+    CHECK(text.find(" progress ") != std::string::npos && text.find("\"stage\":\"working\"") != std::string::npos);
+  }
+  srf::nodes::Scheduler again(context, "scheduler2", {{"tick_period", 0.0}, {"directory", dir.string()}});
   const auto jobs = again.call("list", srf::Json::object())["jobs"].as_array();
   CHECK(jobs.size() == 1 && jobs.front()["cron"].as_string() == "30 18 * * 1-5" && !jobs.front()["enabled"].as_bool());
   CHECK_EQ(std::string("done"), last_state(again, "sort"));
@@ -155,5 +169,6 @@ SRF_TEST(scheduler_runs_records_skips_cancels_and_persists) {
   gone["name"] = "sort";
   CHECK(again.call("remove", gone)["ok"].as_bool());
   CHECK(again.call("list", srf::Json::object())["jobs"].as_array().empty());
-  std::filesystem::remove(file);
+  CHECK(std::filesystem::exists(dir / "sort.log"));  // 지워도 기록은 남는다
+  std::filesystem::remove_all(dir);
 }

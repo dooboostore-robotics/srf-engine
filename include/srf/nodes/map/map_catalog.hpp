@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -10,6 +11,8 @@
 
 #include "srf/msgs/nav2_srv.hpp"
 #include "srf/node.hpp"
+#include "srf/tf/tf.hpp"
+#include "srf/tf/tf_ros.hpp"
 
 namespace srf::nodes {
 
@@ -26,6 +29,13 @@ namespace srf::nodes {
 // - map_status (String, latch): 마지막 결과
 // - 지도 마커(map_marker 노드)와 묶는다: 불러오면 <지도 폴더>/markers.yaml을 load, 저장하면 save,
 //   내리거나 지우면 clear. 파라미터 map_marker(기본 "map_marker", 빈 문자열이면 묶지 않음).
+// 영속 (state_file, 예: maps/map.json — 다시 켜면 마지막 지도·위치로 시작한다):
+//   {"map": 지금 지도 이름, "pose": {"x","y","yaw","frame"}, "pose_source": initialpose|tracked|restored, "updated": 시각}
+//   바로 저장: 지도 load·save·unload·delete·mapping 전환, initialpose, 움직일 때 (pose_save_period 마다 보고
+//   pose_save_distance·pose_save_angle 넘게 바뀌었으면). 임시 파일 → 이름 바꾸기 (쓰다 꺼져도 앞 파일이 남는다).
+//   켤 때 (restore): startup_map(강제) > 파일의 map > default_map 을 불러오고,
+//     restore=map_and_pose 면 파일의 위치를 initialpose 로 (σ 10 cm · 5°, 꺼진 동안 밀렸을 수 있다),
+//     restore=map 이면 지도의 출발 마커로 (시뮬레이터: 켤 때마다 로봇이 출발점에 다시 놓인다), off 면 안 불러온다.
 class MapCatalog final : public Node {
  public:
   explicit MapCatalog(Context& context, std::string name = "map_catalog",
@@ -70,7 +80,33 @@ class MapCatalog final : public Node {
   Timer initial_pose_timer_;
   int initial_pose_sends_ = 0;
   bool marker_warned_ = false;
-  void announce_start(const std::string& name);
+  void announce_start(const std::string& name, const std::optional<msgs::Pose>& restored = std::nullopt);
+  // 영속
+  msgs::nav2::LoadMapResponse load_map(const std::string& name, const std::optional<msgs::Pose>& restored);
+  void restore();
+  void track_pose();
+  void set_state_map(const std::string& name);
+  void set_state_pose(const msgs::Pose& pose, const std::string& source);
+  void save_state();
+  Parameter<std::string> state_file_;
+  Parameter<std::string> restore_;
+  Parameter<std::string> startup_map_;
+  Parameter<std::string> default_map_;
+  Parameter<std::string> robot_base_frame_;
+  Parameter<double> pose_save_period_;
+  Parameter<double> pose_save_distance_;
+  Parameter<double> pose_save_angle_;
+  Parameter<double> pose_settle_;  // load·initialpose 뒤 이만큼은 TF 위치를 적지 않는다 (위치 추정이 자리 잡는 동안)
+  Timer restore_timer_;
+  Timer track_timer_;
+  std::mutex state_mutex_;
+  std::string state_map_;
+  std::optional<msgs::Pose> state_pose_;
+  std::string state_pose_source_;
+  double settle_until_ = 0.0;  // load·initialpose 직후 TF 가 자리 잡을 때까지 위치를 적지 않는다
+  std::unique_ptr<Buffer> tf_buffer_;
+  std::unique_ptr<TransformListener> tf_listener_;
+  Subscription<msgs::PoseWithCovarianceStamped> initial_pose_subscription_;
 
   mutable std::mutex mutex_;
   std::string loaded_name_;

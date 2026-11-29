@@ -1,5 +1,13 @@
 #include "srf/util/yaml.hpp"
 
+#include <filesystem>
+
+#include <cstdio>
+
+#include <cmath>
+
+#include <algorithm>
+
 #include <cctype>
 #include <cstdlib>
 #include <fstream>
@@ -298,6 +306,118 @@ Json load(const std::string& path) {
   std::stringstream text;
   text << file.rdbuf();
   return parse(text.str());
+}
+
+
+namespace {
+
+std::string quote(const std::string& text) {
+  std::string out = "\"";
+  for (const char c : text) {
+    if (c == '"' || c == '\\') out += '\\', out += c;
+    else if (c == '\n') out += "\\n";
+    else if (c == '\t') out += "\\t";
+    else out += c;
+  }
+  return out + "\"";
+}
+
+bool plain_key(const std::string& key) {
+  if (key.empty()) return false;
+  for (const char c : key) {
+    if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-' || c == '.' || c == '/')) return false;
+  }
+  return true;
+}
+
+std::string number(double value) {
+  char buffer[64];
+  if (std::isfinite(value) && value == std::floor(value) && std::abs(value) < 1e15) {
+    std::snprintf(buffer, sizeof(buffer), "%.0f", value);
+  } else {
+    std::snprintf(buffer, sizeof(buffer), "%.15g", value);
+  }
+  return buffer;
+}
+
+bool nested(const Json& value) {
+  return (value.is_object() && !value.as_object().empty()) || (value.is_array() && !value.as_array().empty() &&
+         std::any_of(value.as_array().begin(), value.as_array().end(),
+                     [](const Json& item) { return item.is_object() || item.is_array(); }));
+}
+
+// 한 줄에 쓸 수 있는 값 (스칼라 · 빈 객체/목록 · 값만 든 목록)
+std::string inline_value(const Json& value) {
+  if (value.is_null()) return "null";
+  if (value.is_bool()) return value.as_bool() ? "true" : "false";
+  if (value.is_number()) return number(value.as_double());
+  if (value.is_string()) return quote(value.as_string());
+  if (value.is_object()) return "{}";
+  std::string out = "[";
+  for (std::size_t i = 0; i < value.as_array().size(); ++i) out += (i ? ", " : "") + inline_value(value.as_array()[i]);
+  return out + "]";
+}
+
+void emit(const Json& value, int indent, std::string& out);
+
+void emit_object(const Json& value, int indent, std::string& out, bool first_inline) {
+  bool first = true;
+  for (const auto& [key, item] : value.as_object()) {
+    if (!(first && first_inline)) out += std::string(static_cast<std::size_t>(indent), ' ');
+    first = false;
+    out += (plain_key(key) ? key : quote(key)) + ":";
+    if (nested(item)) {
+      out += "\n";
+      emit(item, indent + 2, out);
+    } else {
+      out += " " + inline_value(item) + "\n";
+    }
+  }
+}
+
+void emit(const Json& value, int indent, std::string& out) {
+  if (value.is_object() && !value.as_object().empty()) {
+    emit_object(value, indent, out, false);
+  } else if (value.is_array() && nested(value)) {
+    for (const auto& item : value.as_array()) {
+      out += std::string(static_cast<std::size_t>(indent), ' ') + "- ";
+      if (item.is_object() && !item.as_object().empty()) {
+        emit_object(item, indent + 2, out, true);
+      } else if (nested(item)) {
+        out += "\n";
+        emit(item, indent + 2, out);
+      } else {
+        out += inline_value(item) + "\n";
+      }
+    }
+  } else {
+    out += std::string(static_cast<std::size_t>(indent), ' ') + inline_value(value) + "\n";
+  }
+}
+
+}  // namespace
+
+std::string dump(const Json& value) {
+  std::string out;
+  emit(value, 0, out);
+  return out;
+}
+
+void save(const Json& value, const std::string& path, const std::string& header) {
+  const std::filesystem::path target(path);
+  std::error_code ec;
+  if (target.has_parent_path()) std::filesystem::create_directories(target.parent_path(), ec);
+  const std::string temp = path + ".tmp";
+  {
+    std::ofstream file(temp);
+    if (!file) throw std::runtime_error("yaml: 쓸 수 없다: " + temp);
+    std::istringstream lines(header);
+    for (std::string line; std::getline(lines, line);) file << "# " << line << "\n";
+    file << dump(value);
+    if (!file) throw std::runtime_error("yaml: 쓰기 실패: " + temp);
+  }
+  std::filesystem::rename(temp, target, ec);
+  if (ec) throw std::runtime_error("yaml: 이름 바꾸기 실패: " + path + " (" + ec.message() + ")");
 }
 
 }  // namespace srf::yaml

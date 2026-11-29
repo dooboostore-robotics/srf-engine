@@ -1,9 +1,12 @@
 #include "srf/nodes/scheduler/scheduler.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+
+#include "srf/util/yaml.hpp"
 
 namespace srf::nodes {
 namespace {
@@ -27,7 +30,7 @@ bool finished_status(GoalStatus status) { return status != GoalStatus::Accepted;
 
 Scheduler::Scheduler(Context& context, std::string name, std::map<std::string, ParamValue> parameters)
     : Node(context, std::move(name), std::move(parameters)) {
-  file_ = declare_parameter<std::string>("file", std::string(""));
+  directory_ = declare_parameter<std::string>("directory", std::string(""));
   default_action_ = declare_parameter<std::string>("default_action", std::string("coordinator/task"));
   history_limit_ = declare_parameter("history_limit", 200, [](const std::int64_t& v) { return v > 0; });
   tick_period_ = declare_parameter<double>("tick_period", 1.0, [](const double& v) { return v >= 0.0; });
@@ -42,8 +45,8 @@ Scheduler::Scheduler(Context& context, std::string name, std::map<std::string, P
     timer_ = create_timer(tick_period_.value(), [this] { tick(std::time(nullptr)); });
   }
   changed();
-  logger().info("Scheduler: ready jobs=%zu file=%s service=%s{add,update,remove,list,history,run,cancel}", jobs_.size(),
-                file_.value().c_str(), prefix_.c_str());
+  logger().info("Scheduler: ready jobs=%zu history=%zu directory=%s service=%s{add,update,remove,list,history,run,cancel}",
+                jobs_.size(), history_.size(), directory_.value().c_str(), prefix_.c_str());
 }
 
 Scheduler::~Scheduler() {
@@ -121,6 +124,10 @@ srf::Json Scheduler::add(const srf::Json& request) {
   job.timeout = request["timeout"].as_double(3600.0);
   job.created = std::time(nullptr);
   if (job.name.empty()) return fail("name 이 없다");
+  if (!std::all_of(job.name.begin(), job.name.end(),
+                   [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-'; })) {
+    return fail("name 은 영문·숫자·_·- 만 (로그 파일 이름이 된다): " + job.name);
+  }
   if (job.goal.empty()) return fail("goal 이 없다");
   std::string error;
   if (!Cron::parse(job.cron, error)) return fail("cron: " + error);
@@ -230,7 +237,19 @@ srf::Json Scheduler::start(Job& job, const std::string& trigger, std::time_t now
     const std::string name = job.name;
     run.handle = client(job.action).send_goal(msgs::String{job.goal}, [this, name](const msgs::String& feedback) {
       std::lock_guard<std::mutex> lock(mutex_);
-      if (auto it = running_.find(name); it != running_.end()) it->second.feedback = feedback.data;
+      auto it = running_.find(name);
+      if (it == running_.end()) return;
+      it->second.feedback = feedback.data;
+      const srf::Json progress = srf::Json::parse(feedback.data).value_or(srf::Json());
+      const std::string stage = progress["stage"].as_string();
+      if (!stage.empty() && stage != it->second.last_stage) {  // 진행 단계가 바뀔 때만 (피드백은 수십 Hz 일 수 있다)
+        it->second.last_stage = stage;
+        srf::Json line = srf::Json::object();
+        line["run_id"] = static_cast<std::int64_t>(it->second.id);
+        line["stage"] = stage;
+        line["feedback"] = progress;
+        append_log(name, "progress", line);
+      }
     });
   } catch (const std::exception& error) {
     run.result = std::string("action 없음: ") + error.what();
@@ -242,6 +261,12 @@ srf::Json Scheduler::start(Job& job, const std::string& trigger, std::time_t now
     finish(run, "failed", now);
     return fail(run.result);
   }
+  srf::Json started = srf::Json::object();
+  started["run_id"] = static_cast<std::int64_t>(run.id);
+  started["trigger"] = trigger;
+  started["action"] = job.action;
+  started["goal"] = job.goal;
+  append_log(job.name, "start", started);
   srf::Json out = ok();
   out["run_id"] = static_cast<std::int64_t>(run.id);
   logger().info("Scheduler: %s 시작 (%s) → %s \"%s\"", job.name.c_str(), trigger.c_str(), job.action.c_str(),
@@ -256,6 +281,10 @@ void Scheduler::finish(Run& run, const std::string& state, std::time_t now) {
   run.finished = now;
   run.handle.reset();
   Run done = run;
+  srf::Json line = run_json(done);
+  line["started_epoch"] = static_cast<std::int64_t>(done.started);
+  line["finished_epoch"] = static_cast<std::int64_t>(done.finished);
+  append_log(done.job, "end", line);
   history_.push_front(std::move(done));
   while (history_.size() > static_cast<std::size_t>(history_limit_.value())) history_.pop_back();
   logger().info("Scheduler: %s 끝 (%s)", run.job.c_str(), state.c_str());
@@ -325,10 +354,11 @@ void Scheduler::changed() {
   srf::Json status = list();
   status["history"] = history(srf::Json::object())["runs"];
   publish<msgs::String>(prefix_ + "status", msgs::String{status.dump()}, QOS_LATCHED);
-  if (file_.value().empty()) return;
+  if (directory_.value().empty()) return;
   srf::Json saved = srf::Json::object();
   {
     std::lock_guard<std::mutex> lock(mutex_);
+    saved["next_run_id"] = static_cast<std::int64_t>(next_run_);
     saved["jobs"] = srf::Json::array();
     for (const auto& job : jobs_) {
       srf::Json j = srf::Json::object();
@@ -338,66 +368,86 @@ void Scheduler::changed() {
       j["goal"] = job.goal;
       j["enabled"] = job.enabled;
       j["timeout"] = job.timeout;
-      j["created"] = static_cast<std::int64_t>(job.created);
+      j["created"] = local_minute(job.created);
+      j["created_epoch"] = static_cast<std::int64_t>(job.created);
       saved["jobs"].push(std::move(j));
     }
-    saved["history"] = srf::Json::array();
-    for (const auto& run : history_) {
-      srf::Json r = run_json(run);
-      r["started_epoch"] = static_cast<std::int64_t>(run.started);
-      r["finished_epoch"] = static_cast<std::int64_t>(run.finished);
-      saved["history"].push(std::move(r));
-    }
   }
-  const std::filesystem::path path(file_.value());
+  try {
+    srf::yaml::save(saved, (std::filesystem::path(directory_.value()) / "schedule.yaml").string(),
+                    "srf scheduler 작업 목록 — 추가·수정·삭제하면 바로 저장된다. 회차 기록은 같은 폴더의 <이름>.log");
+  } catch (const std::exception& error) {
+    logger().warn("Scheduler: 저장 실패: %s", error.what());
+  }
+}
+
+void Scheduler::append_log(const std::string& job, const std::string& event, const srf::Json& data) const {
+  if (directory_.value().empty()) return;
   std::error_code ec;
-  if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path(), ec);
-  const auto temp = path.string() + ".tmp";
-  {
-    std::ofstream out(temp);
-    out << saved.dump() << "\n";
-  }
-  std::filesystem::rename(temp, path, ec);  // 쓰다 죽어도 앞 파일이 남게
-  if (ec) logger().warn("Scheduler: 저장 실패 %s: %s", path.string().c_str(), ec.message().c_str());
+  std::filesystem::create_directories(directory_.value(), ec);
+  std::ofstream file(std::filesystem::path(directory_.value()) / (job + ".log"), std::ios::app);
+  const std::time_t now = std::time(nullptr);
+  std::tm tm{};
+  localtime_r(&now, &tm);
+  char stamp[32];
+  std::strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &tm);
+  file << stamp << " " << event << " " << data.dump() << "\n";
 }
 
 void Scheduler::load() {
-  if (file_.value().empty()) return;
-  std::ifstream in(file_.value());
-  if (!in) return;
-  std::stringstream text;
-  text << in.rdbuf();
-  const auto saved = srf::Json::parse(text.str());
-  if (!saved) {
-    logger().warn("Scheduler: %s 가 JSON 이 아니다 — 비우고 시작", file_.value().c_str());
-    return;
+  if (directory_.value().empty()) return;
+  const std::filesystem::path dir(directory_.value());
+  // 작업 목록
+  if (std::filesystem::exists(dir / "schedule.yaml")) {
+    try {
+      const srf::Json saved = srf::yaml::load((dir / "schedule.yaml").string());
+      next_run_ = std::max<std::uint64_t>(next_run_, static_cast<std::uint64_t>(saved["next_run_id"].as_int(1)));
+      for (const auto& j : saved["jobs"].as_array()) {
+        Job job;
+        job.name = j["name"].as_string();
+        job.cron = j["cron"].as_string();
+        job.action = j["action"].as_string(default_action_.value());
+        job.goal = j["goal"].as_string();
+        job.enabled = j["enabled"].as_bool(true);
+        job.timeout = j["timeout"].as_double(3600.0);
+        job.created = static_cast<std::time_t>(j["created_epoch"].as_int(0));
+        std::string error;
+        if (job.name.empty() || !Cron::parse(job.cron, error)) {
+          logger().warn("Scheduler: schedule.yaml 의 작업을 건너뜀 (%s): %s", job.name.c_str(), error.c_str());
+          continue;
+        }
+        jobs_.push_back(std::move(job));
+      }
+    } catch (const std::exception& error) {
+      logger().warn("Scheduler: schedule.yaml 을 못 읽었다 — 비우고 시작: %s", error.what());
+    }
   }
-  for (const auto& j : (*saved)["jobs"].as_array()) {
-    Job job;
-    job.name = j["name"].as_string();
-    job.cron = j["cron"].as_string();
-    job.action = j["action"].as_string(default_action_.value());
-    job.goal = j["goal"].as_string();
-    job.enabled = j["enabled"].as_bool(true);
-    job.timeout = j["timeout"].as_double(3600.0);
-    job.created = static_cast<std::time_t>(j["created"].as_int(0));
-    std::string error;
-    if (job.name.empty() || !Cron::parse(job.cron, error)) continue;
-    jobs_.push_back(std::move(job));
+  // 회차 기록: 로그의 end 줄들 (지운 작업의 로그도)
+  std::error_code ec;
+  for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+    if (entry.path().extension() != ".log") continue;
+    std::ifstream file(entry.path());
+    for (std::string line; std::getline(file, line);) {
+      const auto at = line.find(" end ");
+      if (at == std::string::npos) continue;
+      const auto r = srf::Json::parse(line.substr(at + 5));
+      if (!r) continue;
+      Run run;
+      run.id = static_cast<std::uint64_t>((*r)["run_id"].as_int(0));
+      run.job = (*r)["job"].as_string(entry.path().stem().string());
+      run.trigger = (*r)["trigger"].as_string();
+      run.state = (*r)["state"].as_string();
+      run.started = static_cast<std::time_t>((*r)["started_epoch"].as_int(0));
+      run.finished = static_cast<std::time_t>((*r)["finished_epoch"].as_int(0));
+      run.feedback = (*r)["feedback"].is_string() ? (*r)["feedback"].as_string() : (*r)["feedback"].dump();
+      run.result = (*r)["result"].is_string() ? (*r)["result"].as_string() : (*r)["result"].dump();
+      next_run_ = std::max(next_run_, run.id + 1);
+      history_.push_back(std::move(run));
+    }
   }
-  for (const auto& r : (*saved)["history"].as_array()) {
-    Run run;
-    run.id = static_cast<std::uint64_t>(r["run_id"].as_int(0));
-    run.job = r["job"].as_string();
-    run.trigger = r["trigger"].as_string();
-    run.state = r["state"].as_string();
-    run.started = static_cast<std::time_t>(r["started_epoch"].as_int(0));
-    run.finished = static_cast<std::time_t>(r["finished_epoch"].as_int(0));
-    run.feedback = r["feedback"].is_string() ? r["feedback"].as_string() : r["feedback"].dump();
-    run.result = r["result"].is_string() ? r["result"].as_string() : r["result"].dump();
-    next_run_ = std::max(next_run_, run.id + 1);
-    history_.push_back(std::move(run));
-  }
+  // 회차 번호는 생긴 순서대로 늘어난다 → 최근 것이 앞 (시계가 바뀌어도 순서가 같다)
+  std::sort(history_.begin(), history_.end(), [](const Run& a, const Run& b) { return a.id > b.id; });
+  while (history_.size() > static_cast<std::size_t>(history_limit_.value())) history_.pop_back();
 }
 
 }  // namespace srf::nodes
