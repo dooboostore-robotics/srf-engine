@@ -1,3 +1,4 @@
+#include "srf/util/hash.hpp"
 #include "srf/net/net_peer.hpp"
 
 #include "srf/log/log.hpp"
@@ -31,7 +32,6 @@
 
 #include "srf/context.hpp"
 #include "srf/net/topic_codec.hpp"
-#include "sha256.hpp"
 #include "srf/log/log.hpp"
 #include "srf/qos.hpp"
 #include "srf/net/rpc.hpp"
@@ -52,7 +52,8 @@ constexpr std::size_t kQosHeaderSize = 3;
 constexpr std::uint8_t kPeerControl = kFramePeerControl;
 // 피어 프로토콜 버전. 프레임 형식이 바뀌면 올린다. 다르면 연결 직후 분명한 오류와 함께 끊는다.
 // (1: 버전 없던 시절, 2: QoS 헤더 + hello/토큰 핸드셰이크)
-constexpr int kPeerProtocolVersion = 2;
+// v3: 토큰 인증을 HMAC-SHA256(토큰, nonce) + 상수 시간 비교로 (v2: SHA-256(토큰+nonce), 문자열 비교)
+constexpr int kPeerProtocolVersion = 3;
 // 피어 하나의 보내기 큐 상한. 넘치면 KEEP_LAST 토픽 프레임부터 버리고,
 // 버릴 수 없는 프레임(KEEP_ALL 토픽, RPC, 제어)은 자리가 날 때까지 발행자를 잠깐 기다리게 한다.
 constexpr std::size_t kMaxQueue = 4096;
@@ -677,13 +678,7 @@ struct PeerNetwork::Impl {
 
   // ---- 핸드셰이크: hello(버전, nonce, 인증 여부) → (토큰을 쓰면) auth → ready ----
   void send_hello(Peer& peer) {
-    std::random_device random;
-    std::uniform_int_distribution<int> digit(0, 15);
-    static constexpr char kHex[] = "0123456789abcdef";
-    peer.nonce.clear();
-    for (int i = 0; i < 32; ++i) {
-      peer.nonce.push_back(kHex[digit(random)]);
-    }
+    peer.nonce = srf::hash::random_hex(16);  // 128비트 챌린지
     send_control(peer, "__hello",
                  "srf\nversion=" + std::to_string(kPeerProtocolVersion) + "\nnonce=" + peer.nonce +
                      "\nauth=" + (options.token.empty() ? "0" : "1") + "\nname=" + options.name);
@@ -737,8 +732,8 @@ struct PeerNetwork::Impl {
       }
       peer.hello_ok = true;
       if (!options.token.empty()) {
-        // 토큰 자체는 보내지 않는다: SHA-256(토큰 + 상대 nonce)로 안다는 것만 보인다.
-        send_control(peer, "__auth", detail::sha256_hex(options.token + fields["nonce"]));
+        // 토큰 자체는 보내지 않는다: HMAC-SHA256(토큰, 상대 nonce)로 안다는 것만 보인다.
+        send_control(peer, "__auth", srf::hash::hex(srf::hash::hmac_sha256(options.token, fields["nonce"])));
       }
       become_ready(peer);
       return;
@@ -747,7 +742,7 @@ struct PeerNetwork::Impl {
       reject(peer, "예상하지 못한 인증 응답");
       return;
     }
-    if (text != detail::sha256_hex(options.token + peer.nonce)) {
+    if (!srf::hash::equal(text, srf::hash::hex(srf::hash::hmac_sha256(options.token, peer.nonce)))) {
       reject(peer, "토큰이 맞지 않는다");
       return;
     }
