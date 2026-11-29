@@ -473,6 +473,10 @@ msgs::MapMarkers MapMarker::markers() const {
   return markers_;
 }
 
+MapMarker::~MapMarker() {
+  shutdown();  // 타이머·구독 콜백이 멤버를 만지기 전에 멈춘다
+}
+
 void MapMarker::upsert(const msgs::MapMarkers& incoming) {
   const bool persistent =
       std::any_of(incoming.markers.begin(), incoming.markers.end(), [](const auto& m) { return m.persistent; }) ||

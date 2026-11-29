@@ -17,6 +17,7 @@ namespace srf::nodes {
 // twist_mux와 collision_monitor 사이에 둔다.
 class VelocitySmoother final : public Node {
  public:
+  ~VelocitySmoother() override;
   explicit VelocitySmoother(Context& context, std::string name = "velocity_smoother",
                             std::map<std::string, ParamValue> parameters = {});
 

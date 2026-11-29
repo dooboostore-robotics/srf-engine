@@ -73,6 +73,10 @@ std::string Cartographer::mode() const {
   return mode_str_;
 }
 
+Cartographer::~Cartographer() {
+  shutdown();  // 타이머·구독 콜백이 멤버를 만지기 전에 멈춘다
+}
+
 int Cartographer::scans() const {
   std::lock_guard<std::mutex> lock(mutex_);
   return scans_;

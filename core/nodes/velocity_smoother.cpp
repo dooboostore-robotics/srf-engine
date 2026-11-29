@@ -41,6 +41,10 @@ VelocitySmoother::VelocitySmoother(Context& context, std::string name, std::map<
                 max_angular_speed_.value());
 }
 
+VelocitySmoother::~VelocitySmoother() {
+  shutdown();  // 타이머·구독 콜백이 멤버를 만지기 전에 멈춘다
+}
+
 void VelocitySmoother::on_cmd_vel(const msgs::Twist& message) {
   std::lock_guard<std::mutex> lock(mutex_);
   target_linear_ = std::clamp(message.linear.x, -max_linear_speed_.value(), max_linear_speed_.value());

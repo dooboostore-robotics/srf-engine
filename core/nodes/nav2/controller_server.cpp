@@ -116,6 +116,7 @@ ControllerServer::ControllerServer(Context& context, Costmap2DROS& local_costmap
 }
 
 ControllerServer::~ControllerServer() {
+  shutdown();  // 타이머 콜백이 멤버를 만지기 전에 멈춘다
   if (action_) {
     action_->shutdown();
   }

@@ -101,6 +101,10 @@ MapCatalog::MapCatalog(Context& context, std::string name, std::map<std::string,
                 restore_.value().c_str());
 }
 
+MapCatalog::~MapCatalog() {
+  shutdown();  // 타이머·구독 콜백이 멤버를 만지기 전에 멈춘다
+}
+
 void MapCatalog::restore() {
   std::string name = startup_map_.value();
   std::optional<msgs::Pose> pose;

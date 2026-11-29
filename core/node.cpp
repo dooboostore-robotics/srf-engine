@@ -178,6 +178,8 @@ void Node::shutdown() {
     timer.cancel();
   }
   timers_.clear();
+  // 아직 도는 콜백이 노드 멤버를 만지고 있을 수 있다 (소멸자에서 멤버를 지우기 전에 기다린다).
+  strand_->wait_idle(2.0);
   for (auto& subscription : subscriptions_) {
     subscription->cancel();
   }

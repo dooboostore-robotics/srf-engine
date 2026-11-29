@@ -50,6 +50,7 @@ Scheduler::Scheduler(Context& context, std::string name, std::map<std::string, P
 }
 
 Scheduler::~Scheduler() {
+  shutdown();  // 타이머·구독 콜백이 멤버를 만지기 전에 멈춘다
   timer_ = Timer{};
   std::lock_guard<std::mutex> lock(mutex_);
   for (auto& [name, run] : running_) {

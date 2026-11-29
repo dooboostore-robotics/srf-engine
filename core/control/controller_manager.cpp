@@ -166,6 +166,7 @@ void ControllerManager::configure_controllers() {
 }
 
 ControllerManager::~ControllerManager() {
+  shutdown();  // 타이머·구독 콜백이 멤버를 만지기 전에 멈춘다
   update_timer_.cancel();
   {
     std::lock_guard<std::mutex> lock(mutex_);

@@ -117,6 +117,10 @@ Costmap2DROS::Costmap2DROS(Context& context, std::string name, std::map<std::str
                 rolling_window_.value() ? "true" : "false");
 }
 
+Costmap2DROS::~Costmap2DROS() {
+  shutdown();  // 타이머·구독 콜백이 멤버를 만지기 전에 멈춘다
+}
+
 bool Costmap2DROS::has_layer(const std::string& layer) const {
   const auto values = plugins_.value();
   return std::find(values.begin(), values.end(), layer) != values.end();

@@ -78,6 +78,10 @@ Navigator::Navigator(Context& context, std::string name, std::map<std::string, P
                 cmd_vel_topic_.value().c_str(), map_frame_.value().c_str(), robot_frame_.value().c_str());
 }
 
+Navigator::~Navigator() {
+  shutdown();  // 타이머·구독 콜백이 멤버를 만지기 전에 멈춘다
+}
+
 bool Navigator::active() const {
   std::lock_guard<std::mutex> lock(mutex_);
   return active_;

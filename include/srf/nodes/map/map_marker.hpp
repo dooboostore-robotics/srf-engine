@@ -52,6 +52,7 @@ msgs::MapMarkers markers_from_yaml(const std::string& text);
 
 class MapMarker final : public Node {
  public:
+  ~MapMarker() override;
   explicit MapMarker(Context& context, std::string name = "map_marker",
                         std::map<std::string, ParamValue> parameters = {});
 

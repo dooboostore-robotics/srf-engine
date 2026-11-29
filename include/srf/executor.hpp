@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <queue>
 #include <thread>
 #include <vector>
@@ -70,13 +71,19 @@ class Strand : public std::enable_shared_from_this<Strand> {
   // (타이머 스케줄러가 워커로 넘기는 지연 없이 짧은 콜백을 돌릴 때 쓴다.)
   bool try_run(const std::function<void()>& task);
 
+  // 이 줄에 쌓인 일과 지금 도는 콜백이 끝날 때까지 기다린다. 노드를 지우기 전에 부른다.
+  // 이 줄 안(콜백)에서 부르면 기다리지 않고 true 를 돌려준다 (자기 자신을 기다리면 교착).
+  bool wait_idle(std::optional<double> timeout_seconds = std::nullopt);
+
  private:
   void drain();
 
   Executor& executor_;
   std::mutex mutex_;
+  std::condition_variable idle_cv_;
   std::deque<std::function<void()>> queue_;
   bool running_ = false;
+  static thread_local const Strand* running_strand_;
 };
 
 }  // namespace srf

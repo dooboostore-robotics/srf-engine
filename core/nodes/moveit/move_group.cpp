@@ -124,6 +124,7 @@ MoveGroup::MoveGroup(Context& context, std::string name,
 }
 
 MoveGroup::~MoveGroup() {
+  shutdown();  // 타이머 콜백이 멤버를 만지기 전에 멈춘다
   cancel_requested_.store(true);
   if (action_) {
     action_->shutdown();

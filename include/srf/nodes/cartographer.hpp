@@ -25,7 +25,7 @@ class Cartographer final : public Node {
  public:
   explicit Cartographer(Context& context, std::string name = "cartographer_node",
                         std::map<std::string, ParamValue> parameters = {});
-  ~Cartographer() override = default;
+  ~Cartographer() override;
 
   Cartographer(const Cartographer&) = delete;
   Cartographer& operator=(const Cartographer&) = delete;

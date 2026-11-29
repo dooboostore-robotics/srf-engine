@@ -183,6 +183,10 @@ Ekf::Measurement Ekf::pick(const std::vector<bool>& config, const Measurement& v
   return picked;
 }
 
+Ekf::~Ekf() {
+  shutdown();  // 타이머·구독 콜백이 멤버를 만지기 전에 멈춘다
+}
+
 void Ekf::enqueue(double stamp, Measurement pose, Measurement twist, double pose_threshold, double twist_threshold) {
   std::lock_guard<std::mutex> lock(queue_mutex_);
   queue_.push_back(Pending{stamp, std::move(pose), std::move(twist), pose_threshold, twist_threshold});

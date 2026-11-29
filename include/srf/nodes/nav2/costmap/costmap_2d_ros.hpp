@@ -32,6 +32,7 @@ namespace srf::nodes::nav2 {
 //   planner/controller는 이 노드의 costmap()을 읽는다 (별도 노드로 분리).
 class Costmap2DROS final : public Node {
  public:
+  ~Costmap2DROS() override;
   explicit Costmap2DROS(Context& context, std::string name = "global_costmap",
                         std::map<std::string, ParamValue> parameters = {});
 

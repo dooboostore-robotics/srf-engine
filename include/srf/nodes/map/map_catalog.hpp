@@ -41,7 +41,7 @@ class MapCatalog final : public Node {
  public:
   explicit MapCatalog(Context& context, std::string name = "map_catalog",
                       std::map<std::string, ParamValue> parameters = {});
-  ~MapCatalog() override = default;
+  ~MapCatalog() override;
 
   MapCatalog(const MapCatalog&) = delete;
   MapCatalog& operator=(const MapCatalog&) = delete;

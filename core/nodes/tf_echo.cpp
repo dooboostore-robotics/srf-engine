@@ -13,6 +13,10 @@ TfEcho::TfEcho(Context& context, std::string name, std::map<std::string, ParamVa
   timer_ = create_timer(1.0 / rate_.value(), [this] { tick(); });
 }
 
+TfEcho::~TfEcho() {
+  shutdown();  // 타이머·구독 콜백이 멤버를 만지기 전에 멈춘다
+}
+
 void TfEcho::tick() {
   const std::string target = target_frame_.value();
   const std::string source = source_frame_.value();

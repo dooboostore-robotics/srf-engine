@@ -24,7 +24,7 @@ class Navigator final : public Node {
  public:
   explicit Navigator(Context& context, std::string name = "navigator",
                      std::map<std::string, ParamValue> parameters = {});
-  ~Navigator() override = default;
+  ~Navigator() override;
 
   Navigator(const Navigator&) = delete;
   Navigator& operator=(const Navigator&) = delete;
