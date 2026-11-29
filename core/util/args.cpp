@@ -19,6 +19,7 @@ bool Args::flag(std::string_view name) const {
   for (std::size_t i = 0; i < args_.size(); ++i) {
     if (args_[i] == name) {
       used_.insert(i);
+      flags_used_.insert(i);
       return true;
     }
   }
@@ -68,6 +69,18 @@ double Args::get(std::string_view name, double fallback) const {
   return number<double>(name, value(name), fallback, srf::strings::to_double);
 }
 
+std::optional<std::vector<double>> Args::numbers(std::string_view name, char sep) const {
+  const auto text = value(name);
+  if (!text) return std::nullopt;
+  std::vector<double> out;
+  for (const auto& part : srf::strings::split(*text, sep)) {
+    const auto number = srf::strings::to_double(part);
+    if (!number) throw std::invalid_argument(std::string(name) + " 값이 숫자 목록이 아니다: " + *text);
+    out.push_back(*number);
+  }
+  return out;
+}
+
 bool Args::help() const { return flag("-h") || flag("--help"); }
 
 std::vector<std::string> Args::positional() const {
@@ -75,8 +88,11 @@ std::vector<std::string> Args::positional() const {
   for (std::size_t i = 0; i < args_.size(); ++i) {
     const std::string& arg = args_[i];
     if (arg.size() > 1 && arg[0] == '-') {
-      const bool is_flag = flags_.count(arg) != 0 || arg.find('=') != std::string::npos;
-      if (!is_flag && i + 1 < args_.size()) ++i;  // 옵션의 값
+      const bool is_flag = flags_.count(arg) != 0 || flags_used_.count(i) != 0 || arg.find('=') != std::string::npos;
+      // 다음 인자가 또 다른 옵션이면 값이 아니다 (음수는 값)
+      const bool next_is_option = i + 1 < args_.size() && args_[i + 1].size() > 1 && args_[i + 1][0] == '-' &&
+                                  !srf::strings::to_double(args_[i + 1]).has_value();
+      if (!is_flag && !next_is_option && i + 1 < args_.size()) ++i;  // 옵션의 값
       continue;
     }
     out.push_back(arg);

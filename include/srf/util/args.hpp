@@ -30,6 +30,8 @@ class Args {
   [[nodiscard]] int get(std::string_view name, int fallback) const;
   [[nodiscard]] std::uint32_t get(std::string_view name, std::uint32_t fallback) const;
   [[nodiscard]] double get(std::string_view name, double fallback) const;
+  // "1,2,3" 같은 숫자 목록 (sep 로 구분, 예: --size 640,480 · --camera 424x240). 없으면 nullopt
+  [[nodiscard]] std::optional<std::vector<double>> numbers(std::string_view name, char sep = ',') const;
   [[nodiscard]] bool help() const;  // -h / --help
   // '-' 로 시작하지 않는 인자 (옵션의 값은 뺀다: 알린 플래그가 아닌 '-…' 바로 뒤 인자는 값으로 본다)
   [[nodiscard]] std::vector<std::string> positional() const;
@@ -41,6 +43,7 @@ class Args {
   std::vector<std::string> args_;
   std::set<std::string> flags_;
   mutable std::set<std::size_t> used_;
+  mutable std::set<std::size_t> flags_used_;  // flag() 로 읽은 인자 (값을 갖지 않는다)
 };
 
 }  // namespace srf

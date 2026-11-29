@@ -301,7 +301,9 @@ void dump_value(std::ostringstream& out, const Json& value) {
       break;
     case Json::Type::Number: {
       const double number = value.as_double();
-      if (std::floor(number) == number && std::abs(number) < 1e15) {
+      if (!std::isfinite(number)) {
+        out << "null";  // JSON 에는 NaN·Inf 가 없다
+      } else if (std::floor(number) == number && std::abs(number) < 1e15) {
         out << static_cast<long long>(number);
       } else {
         out << std::setprecision(15) << number;

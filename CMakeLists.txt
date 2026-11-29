@@ -27,6 +27,7 @@ add_library(srf_core STATIC
   core/urdf.cpp
   core/util/args.cpp
   core/util/base64.cpp
+  core/util/env.cpp
   core/util/http.cpp
   core/util/json.cpp
   core/util/strings.cpp

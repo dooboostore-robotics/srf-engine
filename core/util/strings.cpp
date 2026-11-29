@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cerrno>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 
 namespace srf::strings {
@@ -40,6 +41,12 @@ std::string unquote(std::string_view text) {
     return std::string(text.substr(1, text.size() - 2));
   }
   return std::string(text);
+}
+
+std::string fixed(double value, int digits) {
+  char buffer[64];
+  std::snprintf(buffer, sizeof(buffer), "%.*f", digits, value);
+  return buffer;
 }
 
 std::optional<long long> to_int(std::string_view text) {

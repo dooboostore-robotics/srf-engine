@@ -1,3 +1,4 @@
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -26,6 +27,9 @@ SRF_TEST(util_strings) {
   CHECK_EQ(std::string("stop 정지"), srf::strings::lower("STOP 정지"));
   CHECK_EQ(std::size_t{3}, srf::strings::split("a,,b", ',').size());
   CHECK_EQ(std::string("x"), srf::strings::unquote("'x'"));
+  CHECK_EQ(std::string("1.250"), srf::strings::fixed(1.25));
+  CHECK_EQ(std::string("-0.5"), srf::strings::fixed(-0.5, 1));
+  CHECK((srf::strings::to_int(" 42 ") == 42LL && !srf::strings::to_int("4x").has_value()));
 }
 
 SRF_TEST(util_args) {
@@ -42,6 +46,14 @@ SRF_TEST(util_args) {
   CHECK((sub.positional() == std::vector<std::string>{"/scan", "/odom"}));
   CHECK(sub.flag("--loop"));
   CHECK_EQ(std::string("out"), sub.get("-o", ""));
+  const char* sim[] = {"prog", "--headless", "--duration", "5", "--offset", "-1.5", "file"};
+  const srf::Args mixed(7, sim);
+  CHECK((mixed.positional() == std::vector<std::string>{"file"}));
+  CHECK_NEAR(-1.5, mixed.get("--offset", 0.0), 1e-12);
+  const srf::Args list(std::vector<std::string>{"--size", "640,480", "--camera", "424x240"});
+  CHECK((list.numbers("--size") == std::vector<double>{640, 480}));
+  CHECK((list.numbers("--camera", 'x') == std::vector<double>{424, 240}));
+  CHECK((!list.numbers("--robot").has_value()));
   const char* bad[] = {"prog", "--port", "abc"};
   srf::Args wrong(3, bad);
   bool threw = false;
@@ -88,6 +100,12 @@ zones:
   CHECK_NEAR(1.0, zone["polygon"].as_array()[2].as_array()[1].as_double(), 1e-12);
   CHECK(zone["empty"].is_null());
   CHECK(zone["flag"].as_bool());
+}
+
+SRF_TEST(util_json_non_finite_is_null) {
+  srf::Json j = srf::Json::object();
+  j["a"] = std::numeric_limits<double>::quiet_NaN();
+  CHECK_EQ(std::string(R"({"a":null})"), j.dump());
 }
 
 SRF_TEST(util_yaml_errors_have_line) {

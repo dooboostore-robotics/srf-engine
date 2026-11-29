@@ -15,6 +15,8 @@ std::string lower(std::string_view text);
 std::vector<std::string> split(std::string_view text, char sep);
 // 따옴표('…' 또는 "…")로 감싸였으면 벗긴다
 std::string unquote(std::string_view text);
+// 소수점 아래 digits 자리 고정 ("%.3f"). 진단 값·사람이 읽는 메시지용.
+std::string fixed(double value, int digits = 3);
 // 문자열 전체가 숫자일 때만 값 (앞뒤 공백 허용, 남는 글자가 있으면 nullopt)
 std::optional<long long> to_int(std::string_view text);
 std::optional<double> to_double(std::string_view text);
