@@ -356,6 +356,10 @@ msgs::Bool MapCatalog::on_set_slam_mode(const msgs::String& request) {
   }
   const bool applied = set_slam_mode(mode);
   if (applied && mode == "mapping") {
+    // 새 지도는 좌표계가 다르다: 옛 지도의 마커를 비우고 그 파일과의 연결도 끊는다.
+    // (끊지 않으면 SLAM 중에 찍은 마커가 옛 지도의 markers.yaml 에 자동 저장된다.)
+    // SLAM 중 마커는 메모리에만 있고, 이 지도를 저장할 때 그 폴더에 같이 저장된다.
+    sync_markers("clear", {});
     // 새 SLAM은 빈 지도에서 시작한다. 예전에 load한 지도가 map_server에 남아 있으면
     // costmap/웹 UI가 옛 지도를 계속 보여주므로 함께 내린다.
     bool had_loaded = false;

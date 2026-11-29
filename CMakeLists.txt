@@ -25,6 +25,7 @@ add_library(srf_core STATIC
   core/tf/tf.cpp
   core/tf/tf_ros.cpp
   core/urdf.cpp
+  core/nodes/explore/frontier_explorer.cpp
   core/util/args.cpp
   core/util/base64.cpp
   core/util/env.cpp
@@ -108,6 +109,7 @@ if(SRF_BUILD_TESTS)
     tests/test_map_nodes.cpp
     tests/test_map_marker.cpp
     tests/test_util.cpp
+    tests/test_explore.cpp
     tests/test_net.cpp
     tests/test_nav2.cpp
     tests/test_control.cpp

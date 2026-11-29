@@ -12,6 +12,7 @@
 #include "srf/node.hpp"
 #include "srf/nodes/map/map_catalog.hpp"
 #include "srf/nodes/map/map_io.hpp"
+#include "srf/nodes/cartographer.hpp"
 #include "srf/nodes/map/map_marker.hpp"
 #include "srf/nodes/map/map_saver.hpp"
 #include "srf/nodes/map/map_server.hpp"
@@ -192,6 +193,7 @@ SRF_TEST(map_marker_follows_map_catalog) {
   srf::nodes::MapServer server(context, "map_server", {{"maps_directory", directory.string()}});
   srf::nodes::MapSaver saver(context, "map_saver", {{"maps_directory", directory.string()}});
   srf::nodes::MapMarker markers(context, "map_marker");
+  srf::nodes::Cartographer cartographer(context, "cartographer_node", {{"mode", std::string("idle")}});
   srf::nodes::MapCatalog catalog(context, "map_catalog",
                                  {{"maps_directory", directory.string()}, {"list_period", 10.0}});
   srf::Node client(context, "client");
@@ -212,6 +214,31 @@ SRF_TEST(map_marker_follows_map_catalog) {
       "map_catalog/load_map", srf::msgs::nav2::LoadMapRequest{"first"});
   CHECK_EQ(1u, markers.markers().markers.size());
   CHECK_EQ(4u, markers.markers().zones.size());
+  // 3) SLAM(mapping)으로 바꾸면 옛 지도 마커가 비워지고, SLAM 중 찍은 마커는 옛 파일을 건드리지 않는다
+  const auto before = fs::last_write_time(directory / "first" / "markers.yaml");
+  const auto before_size = fs::file_size(directory / "first" / "markers.yaml");
+  client.call_service<srf::msgs::String, srf::msgs::Bool>("map_catalog/set_slam_mode", srf::msgs::String{"mapping"});
+  CHECK_EQ(0u, markers.markers().markers.size());
+  MapMarkers seen;
+  MapMarker found;
+  found.name = "can_1";
+  found.kind = "observed";
+  found.pose.orientation.w = 1.0;
+  seen.markers.push_back(found);
+  markers.upsert(seen);
+  CHECK_EQ(1u, markers.markers().markers.size());
+  CHECK((fs::last_write_time(directory / "first" / "markers.yaml") == before));
+  CHECK_EQ(before_size, fs::file_size(directory / "first" / "markers.yaml"));
+  // 4) 새 지도를 저장하면 그때 그 폴더에 SLAM 중 마커가 저장된다
+  srf::msgs::OccupancyGrid built = grid;
+  client.publish("map", built, srf::QOS_LATCHED);
+  srf::msgs::nav2::SaveMapRequest save_new;
+  save_new.map_url = "explored";
+  save_new.map_topic = "map";
+  CHECK((client.call_service<srf::msgs::nav2::SaveMapRequest, srf::msgs::nav2::SaveMapResponse>(
+            "map_catalog/save_map", save_new).result));
+  CHECK(fs::exists(directory / "explored" / "markers.yaml"));
+  CHECK_EQ(1u, srf::nodes::load_markers((directory / "explored" / "markers.yaml").string()).markers.size());
   fs::remove_all(directory);
 }
 
