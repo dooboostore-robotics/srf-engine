@@ -27,6 +27,7 @@ constexpr double kRelocalizeScale = 5.0;  // 지도 load/initialpose 뒤 첫 매
 Cartographer::Cartographer(Context& context, std::string name, std::map<std::string, ParamValue> parameters)
     : Node(context, std::move(name), std::move(parameters)), broadcaster_(*this) {
   const auto positive = [](const double& value) { return value > 0.0; };
+  const auto nonnegative = [](const double& value) { return value >= 0.0; };
   map_frame_ = declare_parameter<std::string>("map_frame", std::string("map"));
   odom_frame_ = declare_parameter<std::string>("odom_frame", std::string("odom"));
   tracking_frame_ = declare_parameter<std::string>("tracking_frame", std::string("base_footprint"));
@@ -36,6 +37,8 @@ Cartographer::Cartographer(Context& context, std::string name, std::map<std::str
   tf_publish_period_sec_ = declare_parameter<double>("tf_publish_period_sec", 0.05, positive);
   linear_search_window_ = declare_parameter<double>("linear_search_window", 0.1, positive);
   angular_search_window_ = declare_parameter<double>("angular_search_window", 6.0 * kDegreesToRadians, positive);
+  translation_delta_cost_weight_ = declare_parameter<double>("translation_delta_cost_weight", 0.0, nonnegative);
+  rotation_delta_cost_weight_ = declare_parameter<double>("rotation_delta_cost_weight", 0.0, nonnegative);
   min_score_ = declare_parameter<double>("min_score", 0.55,
                                          [](const double& value) { return value >= 0.0 && value <= 1.0; });
   motion_filter_max_distance_ = declare_parameter<double>("motion_filter_max_distance", 0.05, positive);
@@ -117,6 +120,7 @@ void Cartographer::set_mode(const std::string& mode) {
       localized_ = false;
       has_last_match_ = false;
       relocalize_ = true;
+      relocalize_linear_ = relocalize_angular_ = 0.0;  // 출발 위치를 모른다 → 넓게
     } else if (mode == "localization") {
       grid_ = external_map_ ? std::make_unique<cartographer::ProbabilityGrid>(
                                   cartographer::ProbabilityGrid::from_message(*external_map_))
@@ -127,6 +131,7 @@ void Cartographer::set_mode(const std::string& mode) {
       localized_ = false;
       has_last_match_ = false;
       relocalize_ = true;
+      relocalize_linear_ = relocalize_angular_ = 0.0;  // 출발 위치를 모른다 → 넓게
     }
   }
   logger().info("Cartographer mode: %s", mode.c_str());
@@ -202,10 +207,15 @@ void Cartographer::on_scan(const msgs::LaserScan& scan) {
       for (std::size_t index = 0; index < points.size(); index += step) {
         sampled.push_back(points[index]);
       }
-      const double scale = relocalize_ ? kRelocalizeScale : 1.0;
+      double linear = linear_search_window_.value(), angular = angular_search_window_.value();
+      if (relocalize_) {
+        linear = relocalize_linear_ > 0.0 ? relocalize_linear_ : linear * kRelocalizeScale;
+        angular = relocalize_angular_ > 0.0 ? relocalize_angular_ : angular * kRelocalizeScale;
+      }
       relocalize_ = false;
-      const auto [found, value] = cartographer::match(
-          *grid_, sampled, pose, linear_search_window_.value() * scale, angular_search_window_.value() * scale);
+      const auto [found, value] = cartographer::match(*grid_, sampled, pose, linear, angular,
+                                                      translation_delta_cost_weight_.value(),
+                                                      rotation_delta_cost_weight_.value());
       if (value >= min_score_.value()) {
         pose = found;
       } else {
@@ -269,12 +279,20 @@ void Cartographer::on_initial_pose(const msgs::PoseWithCovarianceStamped& messag
     std::lock_guard<std::mutex> lock(mutex_);
     map_to_odom_ = cartographer::compose(base_in_map, cartographer::inverse(base_in_odom));
     relocalize_ = true;
+    // 공분산이 있으면 그만큼만 찾는다 (3σ, 평소 범위보다 좁히지는 않는다). 없으면(0) 넓게 — 화면에서 대충 찍은 위치
+    const double sigma_xy = std::sqrt(std::max(message.pose.covariance[0], message.pose.covariance[7]));
+    const double sigma_yaw = std::sqrt(message.pose.covariance[35]);
+    relocalize_linear_ = sigma_xy > 0.0 ? std::max(linear_search_window_.value(), 3.0 * sigma_xy) : 0.0;
+    relocalize_angular_ = sigma_yaw > 0.0 ? std::max(angular_search_window_.value(), 3.0 * sigma_yaw) : 0.0;
     localized_ = true;
     has_last_inserted_ = false;
     tf_published_valid_ = false;
   }
-  logger().info("initialpose: (%.2f, %.2f, %.0fdeg)", base_in_map[0], base_in_map[1],
-                base_in_map[2] / kDegreesToRadians);
+  logger().info("initialpose: (%.2f, %.2f, %.0fdeg) 탐색 ±%.2f m ±%.0fdeg", base_in_map[0], base_in_map[1],
+                base_in_map[2] / kDegreesToRadians,
+                relocalize_linear_ > 0.0 ? relocalize_linear_ : linear_search_window_.value() * kRelocalizeScale,
+                (relocalize_angular_ > 0.0 ? relocalize_angular_ : angular_search_window_.value() * kRelocalizeScale) /
+                    kDegreesToRadians);
 }
 
 void Cartographer::publish_map() {

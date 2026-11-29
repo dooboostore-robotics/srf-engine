@@ -138,8 +138,18 @@ void DiffDriveController::update(double time, double period) {
       x_ += distance * std::cos(yaw_ + turn / 2.0);
       y_ += distance * std::sin(yaw_ + turn / 2.0);
       yaw_ = std::atan2(std::sin(yaw_ + turn), std::cos(yaw_ + turn));
-      linear = distance / period;
-      angular = turn / period;
+      // 속도 = 지난 변화 이후 거리 ÷ 지난 변화 이후 시간 (srf diff_drive_odometry 와 같다).
+      //   바퀴 위치가 제어 주기보다 드물게 바뀌면 distance/period 는 0 과 몇 배 값을 오가 EKF 가 거리를 잘못 센다.
+      acc_time_ += period;
+      if (std::abs(delta_left) > 1e-12 || std::abs(delta_right) > 1e-12) {
+        last_linear_ = distance / acc_time_;
+        last_angular_ = turn / acc_time_;
+        acc_time_ = 0.0;
+      } else if (acc_time_ > 0.3) {
+        last_linear_ = last_angular_ = 0.0;  // 0.3 s 동안 안 바뀌면 멈췄다
+      }
+      linear = last_linear_;
+      angular = last_angular_;
     }
     previous_left_ = left;
     previous_right_ = right;

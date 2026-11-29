@@ -105,8 +105,11 @@ class MockArmSystem final : public srf::control::Control {
     (void)time;
     left_angle_ += wheel_left_command_->get() * period;
     right_angle_ += wheel_right_command_->get() * period;
-    wheel_left_->set(left_angle_);
-    wheel_right_->set(right_angle_);
+    // 실기 엔코더처럼 바퀴 위치가 제어 주기보다 드물게 바뀔 수 있다 (encoder_every 주기마다)
+    if (++reads_ % encoder_every.load() == 0) {
+      wheel_left_->set(left_angle_);
+      wheel_right_->set(right_angle_);
+    }
     wheel_left_velocity_->set(wheel_left_command_->get());
     wheel_right_velocity_->set(wheel_right_command_->get());
     for (const auto& [joint, command] : command_) {
@@ -142,6 +145,12 @@ class MockArmSystem final : public srf::control::Control {
   std::shared_ptr<srf::control::CommandInterface> wheel_right_command_;
   double left_angle_ = 0.0;
   double right_angle_ = 0.0;
+  long reads_ = 0;
+
+ public:
+  std::atomic<int> encoder_every{1};
+
+ private:
 };
 
 class FakeKinematics final : public srf::moveit::MoveItKinematicsPlugin {
@@ -263,6 +272,24 @@ SRF_TEST(control_manager_jsb_jtc_and_switch) {
       },
       2.0));
   CHECK(wait_until([&] { return odom_x.load() > 0.01; }, 2.0));
+  // 엔코더가 3 주기마다 바뀌어도 odom 속도는 실제 0.2 m/s 근처 (예전엔 0 과 0.6 을 오갔다 → EKF 가 거리를 잘못 셌다)
+  hardware->encoder_every = 3;
+  std::atomic<double> v_min{1e9}, v_max{-1e9};
+  std::atomic<int> v_count{0};
+  auto speed = monitor.subscribe<srf::msgs::Odometry>("odom", [&](const srf::msgs::Odometry& message) {
+    const double v = message.twist.twist.linear.x;
+    if (v_count.fetch_add(1) < 3) return;  // 바꾼 직후 몇 개는 건너뛴다
+    if (v < v_min.load()) v_min = v;
+    if (v > v_max.load()) v_max = v;
+  });
+  for (int i = 0; i < 16; ++i) {  // 명령 시간 제한에 걸려 멈추지 않게 계속 보낸다
+    monitor.publish("cmd_vel", drive, srf::QOS_COMMAND);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  CHECK(v_count.load() > 5);
+  if (!(v_min.load() > 0.15 && v_max.load() < 0.25)) std::fprintf(stderr, "odom v %.3f..%.3f (%d)\n", v_min.load(), v_max.load(), v_count.load());
+  CHECK(v_min.load() > 0.15 && v_max.load() < 0.25);
+  hardware->encoder_every = 1;
 
   const auto list = context.services().call<srf::control::ListControllersRequest,
                                              srf::control::ListControllersResponse>(

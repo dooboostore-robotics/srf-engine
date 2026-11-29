@@ -61,6 +61,9 @@ class DiffDriveController final : public Controller {
   bool has_previous_ = false;
   double previous_left_ = 0.0;
   double previous_right_ = 0.0;
+  double acc_time_ = 0.0;     // 지난 바퀴 위치 변화 뒤 지난 시간
+  double last_linear_ = 0.0;  // 마지막 변화로 잰 속도
+  double last_angular_ = 0.0;
   double x_ = 0.0;
   double y_ = 0.0;
   double yaw_ = 0.0;

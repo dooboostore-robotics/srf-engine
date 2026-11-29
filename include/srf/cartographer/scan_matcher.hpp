@@ -44,8 +44,11 @@ inline double score(const ProbabilityGrid& grid, const ScanPoints& points, const
 
 // cartographer의 실시간 상관 스캔 매칭 흉내: 예상 위치 둘레를 격자로 뒤져 스캔 점들이 벽에 가장 잘
 // 얹히는 위치를 찾는다. 거친 간격으로 본 뒤 앞 단계 격자의 절반만 점점 촘촘히 본다.
+// delta cost (cartographer translation/rotation_delta_cost_weight): 예상 위치에서 멀어질수록 점수에
+//   exp(-(wt·이동² + wr·회전²)) 를 곱한다 → 지도에 없는 사람·물체 몇 점 때문에 옆으로 끌려가지 않는다. 0 이면 없음.
 inline std::pair<Pose2, double> match(const ProbabilityGrid& grid, const ScanPoints& points, const Pose2& guess,
-                                      double linear_window = 0.1, double angular_window = 0.1) {
+                                      double linear_window = 0.1, double angular_window = 0.1,
+                                      double translation_weight = 0.0, double rotation_weight = 0.0) {
   Pose2 best = guess;
   double best_score = score(grid, points, guess);
   if (points.empty()) {
@@ -78,7 +81,9 @@ inline std::pair<Pose2, double> match(const ProbabilityGrid& grid, const ScanPoi
           for (const auto& [rx, ry] : rotated) {
             sum += grid.probability(x + rx, y + ry);
           }
-          const double value = sum / static_cast<double>(rotated.size());
+          const double dx = x - guess[0], dy = y - guess[1], dyaw = wrap_angle(yaw - guess[2]);
+          const double value = sum / static_cast<double>(rotated.size()) *
+                               std::exp(-(translation_weight * (dx * dx + dy * dy) + rotation_weight * dyaw * dyaw));
           if (value > best_score) {
             best = {x, y, yaw};
             best_score = value;

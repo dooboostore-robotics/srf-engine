@@ -109,6 +109,9 @@ void MapCatalog::announce_start(const std::string& name) {
   msgs::PoseWithCovarianceStamped initial;
   initial.header.frame_id = start->frame_id.empty() ? map_frame_.value() : start->frame_id;
   initial.pose.pose = start->pose;
+  // 지도에 적어 둔 출발 위치는 정확하다: σ 5 cm · 3° (Cartographer 가 이 범위 안에서만 맞춘다 — 0 이면 넓게 찾는다)
+  initial.pose.covariance[0] = initial.pose.covariance[7] = 0.05 * 0.05;
+  initial.pose.covariance[35] = (3.0 * 3.14159265358979323846 / 180.0) * (3.0 * 3.14159265358979323846 / 180.0);
   logger().info("출발 위치 '%s' (%.2f, %.2f) 를 initialpose 로", start->name.c_str(), start->pose.position.x,
                 start->pose.position.y);
   initial_pose_sends_ = 0;

@@ -77,7 +77,12 @@ class Cartographer final : public Node {
   bool has_last_inserted_ = false;
   bool has_last_match_ = false;
   bool localized_ = false;
+  Parameter<double> translation_delta_cost_weight_;  // 예상 위치에서 벗어난 만큼 점수 깎기 (0 = 없음)
+  Parameter<double> rotation_delta_cost_weight_;
   bool relocalize_ = false;
+  // 다시 맞출 때 탐색 범위 (initialpose 공분산 3σ, 공분산이 없으면 평소 범위 × kRelocalizeScale)
+  double relocalize_linear_ = 0.0;
+  double relocalize_angular_ = 0.0;
   bool tf_published_valid_ = false;
   bool dirty_ = false;
   std::int64_t scan_index_ = 0;
