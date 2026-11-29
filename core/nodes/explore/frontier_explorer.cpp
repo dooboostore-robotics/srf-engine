@@ -135,6 +135,7 @@ msgs::String FrontierExplorer::execute(Handle& handle) {
   const auto min_frontier = static_cast<std::size_t>(goal["min_frontier"].as_int(5));
   blacklist_.clear();
   int goals = 0, failed = 0;
+  double missing_since = -1.0;  // 지도·TF 를 못 읽기 시작한 때 (elapsed 기준)
   const auto started = std::chrono::steady_clock::now();
   const auto elapsed = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count(); };
   const auto result = [&](bool ok, const std::string& reason) {
@@ -157,10 +158,13 @@ msgs::String FrontierExplorer::execute(Handle& handle) {
     }
     const auto robot = robot_xy();
     if (grid.info.width == 0 || !robot) {
-      if (elapsed() > 10.0) return result(false, grid.info.width == 0 ? "no_map" : "no_tf");
+      // 지도·TF 가 잠깐 없는 것은 기다린다. 연속 10초 없을 때만 포기
+      if (missing_since < 0.0) missing_since = elapsed();
+      if (elapsed() - missing_since > 10.0) return result(false, grid.info.width == 0 ? "no_map" : "no_tf");
       std::this_thread::sleep_for(std::chrono::milliseconds(200));
       continue;
     }
+    missing_since = -1.0;
     std::vector<Frontier> frontiers;
     for (const auto& f : find_frontiers(grid, robot->first, robot->second, min_frontier)) {
       if (!blacklisted(f.x, f.y)) frontiers.push_back(f);
