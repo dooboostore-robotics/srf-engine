@@ -703,7 +703,7 @@ void MoveGroup::ensure_trajectory_controller() {
   if (!manual_controller_.value().empty()) {
     request.stop_controllers.push_back(manual_controller_.value());
   }
-  request.strictness = 1;
+  request.strictness = 0;  // STOW/HOME 뒤 manual controller 가 없어도 실패하지 않게
   try {
     const auto response =
         call_service<srf::control::SwitchControllerRequest, srf::control::SwitchControllerResponse>(
