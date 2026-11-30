@@ -11,6 +11,10 @@
 
 #include "srf/control/control.hpp"
 
+namespace srf {
+class TimeSource;
+}
+
 namespace srf::control {
 
 // 논리 Control들을 각자의 read/write period로 실행한다.
@@ -24,6 +28,9 @@ class ControlManager {
 
   ControlManager(const ControlManager&) = delete;
   ControlManager& operator=(const ControlManager&) = delete;
+
+  // 시뮬레이션 시간을 쓰면 read/write period도 시뮬레이션 초 기준이 된다.
+  void set_time_source(const TimeSource* source);
 
   [[nodiscard]] bool add(Control& control, std::string name, double read_period,
                          double write_period);
@@ -65,6 +72,7 @@ class ControlManager {
 
   bool started_ = false;
   bool running_ = false;
+  const TimeSource* time_source_ = nullptr;
   std::thread thread_;
   std::mutex mutex_;
   std::condition_variable cv_;

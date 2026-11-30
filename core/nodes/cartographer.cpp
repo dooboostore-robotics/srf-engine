@@ -25,7 +25,7 @@ constexpr double kRelocalizeScale = 5.0;  // 지도 load/initialpose 뒤 첫 매
 }  // namespace
 
 Cartographer::Cartographer(Context& context, std::string name, std::map<std::string, ParamValue> parameters)
-    : Node(context, std::move(name), std::move(parameters)), broadcaster_(*this) {
+    : Node(context, std::move(name), std::move(parameters)), buffer_(60.0), broadcaster_(*this) {
   const auto positive = [](const double& value) { return value > 0.0; };
   const auto nonnegative = [](const double& value) { return value >= 0.0; };
   map_frame_ = declare_parameter<std::string>("map_frame", std::string("map"));
@@ -143,6 +143,8 @@ void Cartographer::set_mode(const std::string& mode) {
 }
 
 void Cartographer::on_scan(const msgs::LaserScan& scan) {
+  scan_lag_.store(std::max(0.0, now() - scan.header.stamp), std::memory_order_relaxed);
+  last_scan_arrival_.store(now(), std::memory_order_relaxed);
   std::string mode;
   {
     std::lock_guard<std::mutex> lock(mutex_);

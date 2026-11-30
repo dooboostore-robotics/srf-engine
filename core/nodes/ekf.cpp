@@ -233,13 +233,20 @@ void Ekf::on_timer() {
   }
   std::stable_sort(queue.begin(), queue.end(),
                    [](const Pending& a, const Pending& b) { return a.stamp < b.stamp; });
-  for (const auto& pending : queue) {
+  // 고배속/멀티스레드에서 odom·IMU가 EKF 시각보다 조금 늦게 도착할 수 있다.
+  // 예전에는 그 측정을 버려서 odom이 끊기고 SLAM 스캔이 거절됐다. 아주 늦은 것만 버리고,
+  // 조금 늦은 것은 현재 시각으로 클램프해 반영한다 (속도 측정이라 dt=0으로 적용해도 안전).
+  constexpr double kLateTolerance = 0.25;  // 시뮬레이션 초
+  for (auto& pending : queue) {
     if (!time_) {
       time_ = pending.stamp;  // 첫 값의 시각에서 원점으로 시작한다
     }
     if (pending.stamp < *time_) {
-      late_.fetch_add(1, std::memory_order_relaxed);
-      continue;
+      if (*time_ - pending.stamp > kLateTolerance) {
+        late_.fetch_add(1, std::memory_order_relaxed);
+        continue;
+      }
+      pending.stamp = *time_;  // 클램프: predict(0) 후 현재 상태에 보정만 적용
     }
     predict(pending.stamp - *time_);
     time_ = pending.stamp;

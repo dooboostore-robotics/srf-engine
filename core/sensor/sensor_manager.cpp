@@ -6,6 +6,8 @@
 #include <limits>
 #include <utility>
 
+#include "srf/time/time.hpp"
+
 namespace srf::sensor {
 
 namespace {
@@ -19,6 +21,12 @@ double monotonic_seconds() {
 }  // namespace
 
 SensorManager::~SensorManager() { stop(); }
+
+void SensorManager::set_time_source(const TimeSource* source) {
+  if (!started_) {
+    time_source_ = source;
+  }
+}
 
 bool SensorManager::add(Sensor& sensor, std::string name, double period) {
   if (started_ || name.empty() || !(period > 0.0)) {
@@ -98,6 +106,20 @@ void SensorManager::advance(Entry& entry, double time) {
 
 void SensorManager::loop() {
   std::unique_lock<std::mutex> lock(mutex_);
+  if (time_source_ != nullptr && !time_source_->realtime()) {
+    // 시뮬레이션 시간: period를 시뮬레이션 초로 지킨다. 월드가 빨라지면 센서도 같이 빨라진다.
+    // (1 ms 폴링은 granularity일 뿐, 실제 read 주기는 poll(time)의 시뮬레이션 시간으로 정한다.)
+    while (running_) {
+      lock.unlock();
+      poll(time_source_->now());
+      lock.lock();
+      if (!running_) {
+        break;
+      }
+      cv_.wait_for(lock, std::chrono::milliseconds(1), [this] { return !running_; });
+    }
+    return;
+  }
   while (running_) {
     lock.unlock();
     poll(monotonic_seconds());

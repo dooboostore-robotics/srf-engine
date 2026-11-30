@@ -6,6 +6,8 @@
 #include <limits>
 #include <utility>
 
+#include "srf/time/time.hpp"
+
 namespace srf::control {
 
 namespace {
@@ -19,6 +21,12 @@ double monotonic_seconds() {
 }  // namespace
 
 ControlManager::~ControlManager() { stop(); }
+
+void ControlManager::set_time_source(const TimeSource* source) {
+  if (!started_) {
+    time_source_ = source;
+  }
+}
 
 bool ControlManager::add(Control& control, std::string name, double read_period,
                          double write_period) {
@@ -143,6 +151,19 @@ void ControlManager::advance(double& due, double period, double time) {
 
 void ControlManager::loop() {
   std::unique_lock<std::mutex> lock(mutex_);
+  if (time_source_ != nullptr && !time_source_->realtime()) {
+    // 시뮬레이션 시간: read/write period도 시뮬레이션 초 기준. 배속 시 제어 루프도 같이 빨라진다.
+    while (running_) {
+      lock.unlock();
+      poll(time_source_->now());
+      lock.lock();
+      if (!running_) {
+        break;
+      }
+      cv_.wait_for(lock, std::chrono::milliseconds(1), [this] { return !running_; });
+    }
+    return;
+  }
   while (running_) {
     lock.unlock();
     poll(monotonic_seconds());

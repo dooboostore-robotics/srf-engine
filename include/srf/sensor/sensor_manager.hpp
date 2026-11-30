@@ -10,6 +10,10 @@
 
 #include "srf/sensor/sensor.hpp"
 
+namespace srf {
+class TimeSource;
+}
+
 namespace srf::sensor {
 
 // 논리 Sensor들을 각자의 period로 실행한다.
@@ -20,6 +24,9 @@ class SensorManager {
 
   SensorManager(const SensorManager&) = delete;
   SensorManager& operator=(const SensorManager&) = delete;
+
+  // 시뮬레이션 시간을 쓰면 period도 시뮬레이션 초 기준이 된다 (배속 시 센서도 같이 빨라진다).
+  void set_time_source(const TimeSource* source);
 
   [[nodiscard]] bool add(Sensor& sensor, std::string name, double period);
   [[nodiscard]] bool start(bool run_loop = true);
@@ -47,6 +54,7 @@ class SensorManager {
   std::uint64_t missed_ = 0;
   bool started_ = false;
   bool running_ = false;
+  const TimeSource* time_source_ = nullptr;
   std::thread thread_;
   std::mutex mutex_;
   std::condition_variable cv_;

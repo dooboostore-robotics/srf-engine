@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -37,6 +38,14 @@ class Cartographer final : public Node {
   [[nodiscard]] std::size_t map_cells() const;
   [[nodiscard]] cartographer::Pose2 map_to_odom() const;
   [[nodiscard]] std::string slam_status() const;
+  // 마지막 스캔이 콜백에 도착한 시각과 스캔 시각의 차 (시뮬레이션 초). 고배속에서
+  // 엔진이 못 따라가면 커진다 → 시뮬레이터 속도 governor가 이 값을 보고 속도를 낮춘다.
+  [[nodiscard]] double scan_lag() const {
+    const double last = last_scan_arrival_.load(std::memory_order_relaxed);
+    const double age = last > 0.0 ? now() - last : 0.0;
+    const double lag = scan_lag_.load(std::memory_order_relaxed);
+    return age > lag ? age : lag;
+  }
 
  private:
   void on_scan(const msgs::LaserScan& scan);
@@ -88,6 +97,8 @@ class Cartographer final : public Node {
   std::int64_t scan_index_ = 0;
   int scans_ = 0;
   int rejected_ = 0;
+  mutable std::atomic<double> scan_lag_{0.0};
+  mutable std::atomic<double> last_scan_arrival_{0.0};
   double own_map_stamp_ = -1.0;
   std::uint32_t own_map_width_ = 0;
   std::uint32_t own_map_height_ = 0;
