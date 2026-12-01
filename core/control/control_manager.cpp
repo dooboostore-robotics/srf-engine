@@ -20,9 +20,14 @@ double monotonic_seconds() {
 
 }  // namespace
 
+struct ControlManager::TimeHook {
+  std::mutex mutex;
+  ControlManager* owner = nullptr;
+};
+
 ControlManager::~ControlManager() { stop(); }
 
-void ControlManager::set_time_source(const TimeSource* source) {
+void ControlManager::set_time_source(TimeSource* source) {
   if (!started_) {
     time_source_ = source;
   }
@@ -71,7 +76,19 @@ bool ControlManager::start(bool run_loop) {
   }
   next_hook_ = 0.0;
   started_ = true;
-  if (run_loop) {
+  if (run_loop && time_source_ != nullptr && !time_source_->realtime()) {
+    // 시뮬레이션 시간: 시간을 민 스레드(월드 스텝 직후)에서 바로 poll 한다. 월드와 한 스텝씩 맞물려 돈다.
+    hook_ = std::make_shared<TimeHook>();
+    hook_->owner = this;
+    time_source_->add_listener([weak = std::weak_ptr<TimeHook>(hook_)] {
+      if (auto hook = weak.lock()) {
+        std::lock_guard<std::mutex> lock(hook->mutex);
+        if (hook->owner != nullptr) {
+          hook->owner->poll(hook->owner->time_source_->now());
+        }
+      }
+    });
+  } else if (run_loop) {
     running_ = true;
     thread_ = std::thread([this] { loop(); });
   }
@@ -79,6 +96,11 @@ bool ControlManager::start(bool run_loop) {
 }
 
 void ControlManager::stop() {
+  if (hook_) {
+    std::lock_guard<std::mutex> lock(hook_->mutex);  // 돌고 있는 poll 이 끝나길 기다렸다가 끊는다
+    hook_->owner = nullptr;
+    hook_.reset();
+  }
   {
     std::lock_guard<std::mutex> lock(mutex_);
     running_ = false;
@@ -151,19 +173,6 @@ void ControlManager::advance(double& due, double period, double time) {
 
 void ControlManager::loop() {
   std::unique_lock<std::mutex> lock(mutex_);
-  if (time_source_ != nullptr && !time_source_->realtime()) {
-    // 시뮬레이션 시간: read/write period도 시뮬레이션 초 기준. 배속 시 제어 루프도 같이 빨라진다.
-    while (running_) {
-      lock.unlock();
-      poll(time_source_->now());
-      lock.lock();
-      if (!running_) {
-        break;
-      }
-      cv_.wait_for(lock, std::chrono::milliseconds(1), [this] { return !running_; });
-    }
-    return;
-  }
   while (running_) {
     lock.unlock();
     poll(monotonic_seconds());

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <memory>
 #include <thread>
 #include <vector>
 
@@ -25,8 +26,9 @@ class SensorManager {
   SensorManager(const SensorManager&) = delete;
   SensorManager& operator=(const SensorManager&) = delete;
 
-  // 시뮬레이션 시간을 쓰면 period도 시뮬레이션 초 기준이 된다 (배속 시 센서도 같이 빨라진다).
-  void set_time_source(const TimeSource* source);
+  // 시뮬레이션 시간을 쓰면 period도 시뮬레이션 초 기준이 되고, 시간이 갱신될 때마다(TimeSource::add_listener)
+  // 그 스레드에서 바로 poll 한다 — 실제 시간으로 깨어나 폴링하지 않으므로 배속과 상관없이 같은 시각에 읽는다.
+  void set_time_source(TimeSource* source);
 
   [[nodiscard]] bool add(Sensor& sensor, std::string name, double period);
   [[nodiscard]] bool start(bool run_loop = true);
@@ -45,6 +47,7 @@ class SensorManager {
     double next_read = 0.0;
   };
 
+  struct TimeHook;  // 시간 리스너가 매니저보다 오래 살아도 안전하게 끊는다 (TimeSource 는 리스너를 못 뺀다)
   void loop();
   [[nodiscard]] double next_due() const;
   void advance(Entry& entry, double time);
@@ -54,7 +57,8 @@ class SensorManager {
   std::uint64_t missed_ = 0;
   bool started_ = false;
   bool running_ = false;
-  const TimeSource* time_source_ = nullptr;
+  TimeSource* time_source_ = nullptr;
+  std::shared_ptr<TimeHook> hook_;
   std::thread thread_;
   std::mutex mutex_;
   std::condition_variable cv_;

@@ -110,3 +110,34 @@ SRF_TEST(control_manager_read_hook_write_order) {
   CHECK_EQ(1u, manager.write_failures());
   manager.stop();
 }
+
+// 배속과 무관해야 한다: 시뮬레이션 시간을 밀면(스레드 대기 없이) 센서·제어가 그 시각에 맞춰 정확히 돈다.
+SRF_TEST(managers_follow_simulated_time_without_wall_polling) {
+  auto time = std::make_shared<srf::SimulatedTimeSource>();
+  srf::Context::Options options;
+  options.time_source = time;
+  srf::Context context(options);
+  FakeSensor sensor(context);
+  FakeControl control;
+  srf::sensor::SensorManager sensors;
+  srf::control::ControlManager controls;
+  sensors.set_time_source(time.get());
+  controls.set_time_source(time.get());
+  CHECK(sensors.add(sensor, "imu", 0.02));
+  CHECK(controls.add(control, "control", 0.02, 0.02));
+  CHECK(sensors.start());
+  CHECK(controls.start());
+
+  for (int i = 0; i < 100; ++i) {  // 10 ms 100 스텝 = 1 s. 실제로는 순식간 (= 아주 큰 배속)
+    time->advance(0.01);
+  }
+  CHECK(sensor.reads >= 49 && sensor.reads <= 51);
+  CHECK(control.reads >= 49 && control.reads <= 51);
+  CHECK(control.writes >= 49 && control.writes <= 51);
+
+  sensors.stop();
+  controls.stop();
+  const int reads = sensor.reads;
+  time->advance(0.5);  // 멈춘 뒤에는 리스너가 아무것도 하지 않는다
+  CHECK_EQ(reads, sensor.reads);
+}

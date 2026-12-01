@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -29,8 +30,9 @@ class ControlManager {
   ControlManager(const ControlManager&) = delete;
   ControlManager& operator=(const ControlManager&) = delete;
 
-  // 시뮬레이션 시간을 쓰면 read/write period도 시뮬레이션 초 기준이 된다.
-  void set_time_source(const TimeSource* source);
+  // 시뮬레이션 시간을 쓰면 read/write period도 시뮬레이션 초 기준이 되고, 시간이 갱신될 때마다
+  // (TimeSource::add_listener) 그 스레드에서 바로 poll 한다 — 배속과 상관없이 같은 시각에 돈다.
+  void set_time_source(TimeSource* source);
 
   [[nodiscard]] bool add(Control& control, std::string name, double read_period,
                          double write_period);
@@ -56,6 +58,7 @@ class ControlManager {
     double next_write = 0.0;
   };
 
+  struct TimeHook;  // 시간 리스너가 매니저보다 오래 살아도 안전하게 끊는다 (TimeSource 는 리스너를 못 뺀다)
   void loop();
   [[nodiscard]] double next_due() const;
   void advance(double& due, double period, double time);
@@ -72,7 +75,8 @@ class ControlManager {
 
   bool started_ = false;
   bool running_ = false;
-  const TimeSource* time_source_ = nullptr;
+  TimeSource* time_source_ = nullptr;
+  std::shared_ptr<TimeHook> hook_;
   std::thread thread_;
   std::mutex mutex_;
   std::condition_variable cv_;
