@@ -511,6 +511,7 @@ void MapMarker::autosave() {
   if (!autosave_.value()) {
     return;
   }
+  std::lock_guard<std::mutex> save_lock(save_mutex_);  // 스냅샷도 이 안에서 떠야 늦게 온 저장이 항상 최신이다
   std::string path;
   msgs::MapMarkers copy;
   {

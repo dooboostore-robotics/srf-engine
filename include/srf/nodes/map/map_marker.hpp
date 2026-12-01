@@ -72,6 +72,7 @@ class MapMarker final : public Node {
   Parameter<bool> autosave_;
 
   mutable std::mutex mutex_;
+  std::mutex save_mutex_;  // 자동 저장을 한 번에 하나씩 (동시에 쓰면 .tmp 가 섞이고 오래된 스냅샷이 새것을 덮는다)
   msgs::MapMarkers markers_;
   std::map<std::string, double> expires_;  // 이름 → 사라지는 시각 (lifetime > 0)
   std::string current_file_;
