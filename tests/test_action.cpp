@@ -1,0 +1,48 @@
+#include <atomic>
+#include <chrono>
+#include <thread>
+
+#include "srf/action.hpp"
+#include "srf/context.hpp"
+#include "srf/msgs.hpp"
+#include "test_framework.hpp"
+
+namespace {
+
+using StringServer = srf::ActionServer<srf::msgs::String, srf::msgs::String, srf::msgs::String>;
+using StringClient = srf::ActionClient<srf::msgs::String, srf::msgs::String, srf::msgs::String>;
+
+// goal 두 개를 보내 둘 다 실행 중인 순간이 있었는지 (동시에 돌아야만 서로를 기다리다 끝난다)
+int max_running_with(std::size_t workers) {
+  srf::Context context;
+  std::atomic<int> running{0}, peak{0};
+  StringServer server(
+      context, "concurrent_test",
+      [&](srf::ServerGoalHandle<srf::msgs::String, srf::msgs::String>&) {
+        const int now = ++running;
+        int seen = peak.load();
+        while (now > seen && !peak.compare_exchange_weak(seen, now)) {
+        }
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
+        while (running.load() < 2 && std::chrono::steady_clock::now() < until) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        --running;
+        return srf::msgs::String{"ok"};
+      },
+      {}, workers);
+  StringClient client(context, "concurrent_test");
+  auto a = client.send_goal(srf::msgs::String{"a"});
+  auto b = client.send_goal(srf::msgs::String{"b"});
+  const auto ra = a->result(5.0);
+  const auto rb = b->result(5.0);
+  CHECK(ra.status == srf::GoalStatus::Succeeded);
+  CHECK(rb.status == srf::GoalStatus::Succeeded);
+  return peak.load();
+}
+
+}  // namespace
+
+SRF_TEST(action_server_runs_one_goal_at_a_time_by_default) { CHECK_EQ(1, max_running_with(1)); }
+
+SRF_TEST(action_server_with_workers_runs_goals_concurrently) { CHECK_EQ(2, max_running_with(2)); }

@@ -4,6 +4,7 @@
 // 로컬에서는 서비스+이벤트 토픽으로, 원격에서는 PeerNetwork RPC가 같은 API를 포워딩한다.
 //
 // ActionServer: goal을 큐에 넣고 전용 워커 스레드가 하나씩 실행한다 (ROS action server처럼).
+//   workers > 1 이면 그만큼의 goal 을 동시에 실행한다 (서로 무관한 goal 을 병렬로 처리할 때). 기본 1.
 // ActionClient: goal을 보내고 결과를 future로 기다린다. 피드백은 콜백으로 받는다.
 
 #include <any>
@@ -23,6 +24,7 @@
 #include <thread>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "srf/action_types.hpp"
 #include "srf/context.hpp"
@@ -74,7 +76,8 @@ class ActionServer {
   using Execute = std::function<Result(ServerGoalHandle<Goal, Feedback>&)>;
   using GoalCallback = std::function<bool(const Goal&)>;
 
-  ActionServer(Context& context, std::string name, Execute execute, GoalCallback goal_callback = {})
+  ActionServer(Context& context, std::string name, Execute execute, GoalCallback goal_callback = {},
+               std::size_t workers = 1)
       : context_(context),
         name_(std::move(name)),
         execute_(std::move(execute)),
@@ -83,7 +86,9 @@ class ActionServer {
         name_ + "/send_goal", [this](const SendGoalRequest& request) { return on_send_goal(request); });
     cancel_service_ = context_.services().template create_service<CancelGoalRequest, CancelGoalResponse>(
         name_ + "/cancel_goal", [this](const CancelGoalRequest& request) { return on_cancel_goal(request); });
-    worker_ = std::thread([this] { run(); });
+    for (std::size_t i = 0; i < (workers == 0 ? 1 : workers); ++i) {
+      workers_.emplace_back([this] { run(); });
+    }
   }
 
   ~ActionServer() { shutdown(); }
@@ -106,8 +111,10 @@ class ActionServer {
       queue_.clear();
     }
     cv_.notify_all();
-    if (worker_.joinable() && worker_.get_id() != std::this_thread::get_id()) {
-      worker_.join();
+    for (auto& worker : workers_) {
+      if (worker.joinable() && worker.get_id() != std::this_thread::get_id()) {
+        worker.join();
+      }
     }
     send_service_.destroy();
     cancel_service_.destroy();
@@ -225,7 +232,7 @@ class ActionServer {
   GoalCallback goal_callback_;
   ServiceServer send_service_;
   ServiceServer cancel_service_;
-  std::thread worker_;
+  std::vector<std::thread> workers_;
   std::mutex mutex_;
   std::condition_variable cv_;
   std::deque<Pending> queue_;

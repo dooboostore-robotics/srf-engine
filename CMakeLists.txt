@@ -119,6 +119,7 @@ if(SRF_BUILD_TESTS)
     tests/test_nav2.cpp
     tests/test_control.cpp
     tests/test_managers.cpp
+    tests/test_action.cpp
     tests/test_concurrency.cpp
   )
   target_link_libraries(srf_core_tests PRIVATE srf::core)
