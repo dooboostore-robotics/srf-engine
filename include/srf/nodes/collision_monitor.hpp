@@ -76,6 +76,7 @@ class CollisionMonitor final : public Node {
   Parameter<double> rotation_escape_ratio_;
   Parameter<bool> enabled_;
   Parameter<bool> ignore_collision_during_teleop_;
+  Parameter<std::vector<std::string>> ignore_topics_;  // "ignore_topics": 위 설명의 토픽들 (기본 없음). ignore_collision_during_teleop 이 켜져 있어야 한다.
   Parameter<std::vector<std::string>> polygon_names_;
   Parameter<std::vector<std::string>> observation_sources_;
 
@@ -90,6 +91,8 @@ class CollisionMonitor final : public Node {
   std::vector<Subscription<msgs::LaserScan>> scan_subscriptions_;
   Subscription<msgs::Twist> command_subscription_;
   Subscription<msgs::Twist> teleop_subscription_;
+  // 팔 작업의 마지막 접근처럼 느리고 일부러 가까이 가는 명령 (예: cmd_vel_vla). 이 토픽 명령이 오는 동안은 teleop 처럼 충돌 검사를 끈다.
+  std::vector<Subscription<msgs::Twist>> ignore_subscriptions_;
 };
 
 }  // namespace srf::nodes

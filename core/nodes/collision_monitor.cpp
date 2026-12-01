@@ -108,6 +108,7 @@ CollisionMonitor::CollisionMonitor(Context& context, std::string name, std::map<
           "enabled", true, {},
           [this](const bool& value) { on_enabled(value); })),
       ignore_collision_during_teleop_(declare_parameter<bool>("ignore_collision_during_teleop", false)),
+      ignore_topics_(declare_parameter<std::vector<std::string>>("ignore_topics", std::vector<std::string>{})),
       polygon_names_(declare_parameter<std::vector<std::string>>("polygons",
                                                                  std::vector<std::string>{"PolygonStop", "PolygonSlow"})),
       observation_sources_(declare_parameter<std::vector<std::string>>("observation_sources",
@@ -162,6 +163,10 @@ CollisionMonitor::CollisionMonitor(Context& context, std::string name, std::map<
       cmd_vel_in_topic_.value(), [this](const msgs::Twist& twist) { on_cmd_vel(twist); }, QOS_COMMAND);
   teleop_subscription_ = subscribe<msgs::Twist>(
       teleop_topic_.value(), [this](const msgs::Twist& twist) { on_teleop(twist); }, QOS_COMMAND);
+  for (const auto& topic : ignore_topics_.value()) {
+    ignore_subscriptions_.push_back(
+        subscribe<msgs::Twist>(topic, [this](const msgs::Twist& twist) { on_teleop(twist); }, QOS_COMMAND));
+  }
   publish_status();
   logger().info("CollisionMonitor: in=%s out=%s base=%s polygons=%zu enabled=%s",
                 cmd_vel_in_topic_.value().c_str(), cmd_vel_out_topic_.value().c_str(),
