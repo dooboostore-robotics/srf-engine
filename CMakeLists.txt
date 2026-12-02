@@ -40,6 +40,7 @@ add_library(srf_core STATIC
   core/nodes/cartographer.cpp
   core/nodes/collision_monitor.cpp
   core/nodes/velocity_smoother.cpp
+  core/nodes/resource_monitor.cpp
   core/nodes/navigator.cpp
   core/nodes/map/map_catalog.cpp
   core/nodes/scheduler/cron.cpp

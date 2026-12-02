@@ -1,0 +1,75 @@
+#pragma once
+
+#include <chrono>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "srf/msgs.hpp"
+#include "srf/node.hpp"
+#include "srf/time/timer.hpp"
+
+namespace srf::nodes {
+
+// /proc/stat 의 cpu 줄 하나 (jiffies)
+struct CpuTimes {
+  std::uint64_t busy = 0;
+  std::uint64_t total = 0;
+};
+
+struct MemInfo {
+  double total_mb = 0;
+  double available_mb = 0;
+  double swap_total_mb = 0;
+  double swap_free_mb = 0;
+};
+
+// "cpu  user nice system idle iowait irq softirq steal ..." 줄과 "cpuN ..." 줄들을 읽는다. [0] = 전체, [1..] = 코어.
+[[nodiscard]] std::vector<CpuTimes> parse_proc_stat(const std::string& text);
+// 두 시점 사이의 사용률 % (total 이 늘지 않았으면 0)
+[[nodiscard]] double cpu_percent(const CpuTimes& before, const CpuTimes& after);
+[[nodiscard]] MemInfo parse_meminfo(const std::string& text);
+
+// diagnostics 의 "Resources" 항목을 읽은 값. 노드가 내는 키를 viz(web 은 JS 로 따로, TUI · Qt 는 이것)가 같이 쓴다.
+// 없는 값은 음수(또는 빈 문자열)다. 퍼센트는 0~100, 메모리는 MB, 온도는 °C.
+struct ResourceSample {
+  std::string host;
+  std::string message;
+  int level = 0;  // 0 OK, 1 WARN, 2 ERROR, 3 STALE
+  double cpu = -1;
+  std::vector<double> cores;
+  double process_cpu = -1;  // 코어 1개 = 100 (스레드가 여럿이면 100 을 넘는다)
+  double process_rss_mb = -1;
+  double mem_percent = -1, mem_used_mb = -1, mem_total_mb = -1;
+  double swap_used_mb = -1, swap_total_mb = -1;
+  double temperature = -1;
+  std::string load_avg;
+  bool has_gpu = false;
+  std::string gpu_name;
+  double gpu_percent = -1, gpu_mem_used_mb = -1, gpu_mem_total_mb = -1, gpu_temperature = -1;
+};
+// DiagnosticArray 안의 "Resources" 항목. 없으면 nullopt.
+[[nodiscard]] std::optional<ResourceSample> parse_resources(const msgs::DiagnosticArray& array);
+
+// 이 장비(그리고 이 프로세스)의 CPU · RAM · swap · 온도 · load · (NVIDIA 가 있으면) GPU 를 주기적으로 diagnostics 로 낸다.
+// Linux 의 /proc · /sys 를 읽는다 (다른 OS 에서는 값이 비어 나온다). 장비 하나에 상태 하나("Resources"). 센서·로봇 상태가 같은 diagnostics 토픽에 내는 것과 같은 방식이라 viz 는 그대로 보여 준다.
+class ResourceMonitor final : public srf::Node {
+ public:
+  ResourceMonitor(srf::Context& context, std::string topic = "diagnostics", double period = 1.0);
+
+ private:
+  void sample();
+
+  std::string topic_;
+  std::string hostname_;
+  srf::Timer timer_;
+  std::vector<CpuTimes> last_cpu_;
+  std::chrono::steady_clock::time_point last_time_{};
+  std::uint64_t last_process_ticks_ = 0;
+  std::uint64_t samples_ = 0;
+  bool gpu_available_ = true;  // shortcut: nvidia-smi 가 한 번 실패하면 다시 시도하지 않는다 (GPU 를 나중에 꽂는 경우는 재시작)
+  std::vector<std::pair<std::string, std::string>> gpu_values_;
+};
+
+}  // namespace srf::nodes

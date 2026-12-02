@@ -9,8 +9,10 @@
 #include "srf/context.hpp"
 #include "srf/tf/math.hpp"
 #include "srf/nodes/diff_drive_odometry.hpp"
+#include "srf/nodes/resource_monitor.hpp"
 #include "srf/nodes/robot_state_publisher.hpp"
 #include "srf/nodes/twist_mux.hpp"
+#include "srf/msgs.hpp"
 #include "srf/msgs/rcl_interfaces.hpp"
 #include "srf/parameter_rpc.hpp"
 #include "srf/service.hpp"
@@ -288,4 +290,79 @@ SRF_TEST(log_records_caller_location_and_throttles) {
   clock->set(1.5);
   node.logger().warn_throttle(1.0, "throttled");
   CHECK_EQ(4u, logs.size());
+}
+
+SRF_TEST(resource_monitor_cpu_percent_from_proc_stat) {
+  using namespace srf::nodes;
+  // user nice system idle iowait irq softirq steal
+  const auto before = parse_proc_stat("cpu  100 0 100 700 100 0 0 0 0 0\ncpu0 50 0 50 350 50 0 0 0 0 0\ncpu1 50 0 50 350 50 0 0 0 0 0\nintr 1\n");
+  const auto after = parse_proc_stat("cpu  200 0 200 750 150 0 0 0 0 0\ncpu0 100 0 100 375 75 0 0 0 0 0\ncpu1 100 0 100 375 75 0 0 0 0 0\nintr 2\n");
+  CHECK_EQ(static_cast<std::size_t>(3), before.size());  // 전체 + 코어 2
+  // 전체: total +300, idle(+iowait) +100 → busy 200 → 66.7 %
+  CHECK_NEAR(66.67, cpu_percent(before[0], after[0]), 0.01);
+  CHECK_NEAR(0.0, cpu_percent(after[0], after[0]), 1e-9);  // 시간이 안 흘렀으면 0
+}
+
+SRF_TEST(resource_monitor_parses_meminfo) {
+  const auto mem = srf::nodes::parse_meminfo("MemTotal:  4096000 kB\nMemFree: 100 kB\nMemAvailable:  1024000 kB\nSwapTotal: 2048000 kB\nSwapFree: 2048000 kB\n");
+  CHECK_NEAR(4000.0, mem.total_mb, 1e-6);
+  CHECK_NEAR(1000.0, mem.available_mb, 1e-6);
+  CHECK_NEAR(2000.0, mem.swap_total_mb, 1e-6);
+  CHECK_NEAR(2000.0, mem.swap_free_mb, 1e-6);
+}
+
+SRF_TEST(resource_monitor_publishes_resources_diagnostics) {
+  auto time_source = std::make_shared<srf::SimulatedTimeSource>();
+  srf::Context::Options options;
+  options.time_source = time_source;
+  srf::Context context(options);
+  std::vector<srf::msgs::DiagnosticStatus> got;
+  auto subscription = context.topics().subscribe<srf::msgs::DiagnosticArray>(
+      "diagnostics", [&](const srf::msgs::DiagnosticArray& array) { for (const auto& s : array.status) got.push_back(s); });
+  srf::nodes::ResourceMonitor monitor(context, "diagnostics", 0.1);
+  time_source->set(0.1);  // 첫 샘플: CPU 비교 대상이 아직 없다
+  time_source->set(0.2);  // 둘째부터 cpu 값이 나온다
+  CHECK(got.size() >= 2);
+  const auto& status = got.back();
+  CHECK_EQ(std::string("Resources"), status.name);
+  bool has_mem = false, has_cpu = false;
+  for (const auto& kv : status.values) {
+    has_mem = has_mem || kv.key == "mem_percent";
+    has_cpu = has_cpu || kv.key == "cpu_percent";
+  }
+#ifdef __linux__
+  CHECK(has_mem);
+  CHECK(has_cpu);
+#endif
+  // viz(TUI · Qt)가 쓰는 파서: 노드가 낸 항목을 그대로 읽는다
+  const auto sample = srf::nodes::parse_resources(srf::msgs::DiagnosticArray{{}, {status}});
+  CHECK(sample.has_value());
+  CHECK_EQ(status.hardware_id, sample->host);
+#ifdef __linux__
+  CHECK(sample->mem_percent > 0 && sample->mem_total_mb > 0);
+  CHECK(!sample->cores.empty());
+#endif
+}
+
+SRF_TEST(resource_monitor_parse_resources_reads_all_keys) {
+  srf::msgs::DiagnosticStatus status;
+  status.name = "Resources";
+  status.hardware_id = "pak";
+  status.level = 1;
+  status.message = "cpu 91%";
+  status.values = {{"cpu_percent", "91.5"}, {"cpu_cores_percent", "100,50,0"}, {"mem_percent", "60.0"}, {"mem_used_mb", "2400"},
+                   {"mem_total_mb", "4000"}, {"gpu_name", "RTX"}, {"gpu_percent", "7"}, {"load_avg", "1 2 3"}};
+  srf::msgs::DiagnosticArray array;
+  array.status = {srf::msgs::DiagnosticStatus{}, status};  // 다른 항목이 섞여 있어도
+  const auto sample = srf::nodes::parse_resources(array);
+  CHECK(sample.has_value());
+  CHECK_NEAR(91.5, sample->cpu, 1e-9);
+  CHECK_EQ(static_cast<std::size_t>(3), sample->cores.size());
+  CHECK_NEAR(50.0, sample->cores[1], 1e-9);
+  CHECK(sample->has_gpu);
+  CHECK_NEAR(7.0, sample->gpu_percent, 1e-9);
+  CHECK_NEAR(-1.0, sample->swap_total_mb, 1e-9);  // 없는 값
+  CHECK_EQ(std::string("1 2 3"), sample->load_avg);
+  CHECK_EQ(1, sample->level);
+  CHECK(!srf::nodes::parse_resources(srf::msgs::DiagnosticArray{}).has_value());
 }
