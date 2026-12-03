@@ -22,6 +22,11 @@ namespace srf::nodes {
 // - <name>/load_map (LoadMap): 지도 이름을 불러오고 localization 모드로.
 // - <name>/save_map (SaveMap): maps_directory/<이름>/map.yaml + map.pgm 저장. 빈 이름이면 날짜/시각.
 // - <name>/delete_map (DeleteMap): maps_directory/<이름> 폴더를 지운다.
+// - <name>/get_map_image (String{name,offset,length} -> String{ok,total,yaml(offset 0 일 때),pgm(base64 조각)}): 지도 편집기용. map.pgm 을 그대로 준다.
+//   서비스 문자열은 64KB 까지라 (u16 길이) 조각으로 주고받는다.
+// - <name>/put_map_image (String{name,from?,offset,total,pgm(base64 조각)} -> String{ok,message}): 편집한 map.pgm 을 저장한다.
+//   이미 있는 지도면 map.pgm.bak 으로 백업하고 덮어쓰고, 새 이름이면 from 지도의 map.yaml·markers.yaml 을 복사해 만든다.
+//   지금 불러온 지도를 고쳤으면 바로 다시 불러온다 (자세는 이어서).
 // - <name>/unload_map (Empty): 지도만 내리고 폴더는 남긴다.
 // - <name>/set_slam_mode (String -> Bool): mapping/localization/idle 전환.
 //   Cartographer의 mode 파라미터를 표준 set_parameters 서비스로 바꾼다.
@@ -56,6 +61,10 @@ class MapCatalog final : public Node {
   msgs::nav2::SaveMapResponse on_save(const msgs::nav2::SaveMapRequest& request);
   msgs::nav2::DeleteMapResponse on_delete(const msgs::nav2::DeleteMapRequest& request);
   msgs::Empty on_unload(const msgs::Empty& request);
+  msgs::String on_get_image(const msgs::String& request);
+  msgs::String on_put_image(const msgs::String& request);
+  std::mutex image_mutex_;
+  std::string image_name_, image_bytes_;  // put_map_image 가 조각을 모으는 중인 것
   msgs::Bool on_set_slam_mode(const msgs::String& request);
   void publish_status(const std::string& text);
   void publish_map_name();

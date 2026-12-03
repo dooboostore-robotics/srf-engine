@@ -16,6 +16,7 @@
 
 #include "srf/qos.hpp"
 #include "srf/tf/math.hpp"
+#include "srf/util/base64.hpp"
 #include "srf/util/json.hpp"
 
 namespace srf::nodes {
@@ -72,6 +73,10 @@ MapCatalog::MapCatalog(Context& context, std::string name, std::map<std::string,
       this->name() + "/delete_map", [this](const msgs::nav2::DeleteMapRequest& request) { return on_delete(request); });
   create_service<msgs::Empty, msgs::Empty>(
       this->name() + "/unload_map", [this](const msgs::Empty& request) { return on_unload(request); });
+  create_service<msgs::String, msgs::String>(
+      this->name() + "/get_map_image", [this](const msgs::String& request) { return on_get_image(request); });
+  create_service<msgs::String, msgs::String>(
+      this->name() + "/put_map_image", [this](const msgs::String& request) { return on_put_image(request); });
   create_service<msgs::String, msgs::Bool>(
       this->name() + "/set_slam_mode", [this](const msgs::String& request) { return on_set_slam_mode(request); });
   create_timer(list_period_.value(), [this] { refresh(); });
@@ -505,6 +510,108 @@ msgs::nav2::SaveMapResponse MapCatalog::on_save(const msgs::nav2::SaveMapRequest
     publish_status("save failed: " + std::string(error.what()));
   }
   return response;
+}
+
+namespace {
+std::string read_file(const std::filesystem::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+std::string json_reply(bool ok, const std::string& message) {
+  Json reply = Json::object();
+  reply["ok"] = ok;
+  reply["message"] = message;
+  return reply.dump();
+}
+}  // namespace
+
+msgs::String MapCatalog::on_get_image(const msgs::String& request) {
+  const Json params = Json::parse(request.data).value_or(Json::object());
+  const std::string name = params["name"].as_string();
+  if (!safe_name(name) || !std::filesystem::exists(directory() / name / "map.pgm")) {
+    return msgs::String{json_reply(false, "map not found: " + name)};
+  }
+  const std::string pgm = read_file(directory() / name / "map.pgm");
+  const std::size_t offset = std::min<std::size_t>(static_cast<std::size_t>(params["offset"].as_int(0)), pgm.size());
+  const std::size_t length = std::min<std::size_t>(static_cast<std::size_t>(params["length"].as_int(30000)), 30000);
+  Json reply = Json::object();
+  reply["ok"] = true;
+  reply["total"] = static_cast<std::int64_t>(pgm.size());
+  if (offset == 0) reply["yaml"] = read_file(directory() / name / "map.yaml");
+  const std::size_t count = std::min(length, pgm.size() - offset);
+  reply["pgm"] = base64::encode(reinterpret_cast<const std::uint8_t*>(pgm.data()) + offset, count);
+  return msgs::String{reply.dump()};
+}
+
+msgs::String MapCatalog::on_put_image(const msgs::String& request) {
+  const Json params = Json::parse(request.data).value_or(Json::object());
+  const std::string name = params["name"].as_string();
+  const std::string from = params["from"].as_string();
+  const std::string yaml = params["yaml"].as_string();  // 비어 있으면 map.yaml 은 그대로 (새 지도면 from 것을 복사)
+  if (!safe_name(name)) return msgs::String{json_reply(false, "invalid map name: " + name)};
+  const auto bytes = base64::decode(params["pgm"].as_string());
+  if (!bytes) return msgs::String{json_reply(false, "base64 가 아니다")};
+  const auto offset = static_cast<std::size_t>(params["offset"].as_int(0));
+  const auto total = static_cast<std::size_t>(params["total"].as_int(0));  // 0 = map.yaml 만 저장
+  std::string whole;
+  if (total > 0) {
+    // 조각을 순서대로 모은다 (offset 0 이면 새로 시작)
+    std::lock_guard<std::mutex> lock(image_mutex_);
+    if (offset == 0) { image_name_ = name; image_bytes_.clear(); }
+    if (image_name_ != name || image_bytes_.size() != offset) return msgs::String{json_reply(false, "조각 순서가 어긋났다")};
+    image_bytes_.append(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+    if (image_bytes_.size() < total) return msgs::String{json_reply(true, "조각 받음")};
+    whole.swap(image_bytes_);
+    image_name_.clear();
+    if (whole.size() != total || whole.size() < 3 || whole[0] != 'P' || whole[1] != '5') {
+      return msgs::String{json_reply(false, "map.pgm (P5) 이 아니다")};
+    }
+  }
+  if (!yaml.empty() && (yaml.find("image:") == std::string::npos || yaml.find("resolution:") == std::string::npos ||
+                        yaml.find("origin:") == std::string::npos)) {
+    return msgs::String{json_reply(false, "map.yaml 에 image·resolution·origin 이 있어야 한다")};
+  }
+  const std::filesystem::path dir = directory() / name;
+  try {
+    const bool exists = std::filesystem::exists(dir / "map.yaml");
+    if (exists) {
+      // map.pgm 은 크기가 달라지면 안 된다 (같은 칸 수로만 고친다). 원본은 .bak 으로 남긴다.
+      if (total > 0 && std::filesystem::file_size(dir / "map.pgm") != whole.size()) {
+        return msgs::String{json_reply(false, "크기가 원래 지도와 다르다")};
+      }
+      for (const char* file : {"map.pgm", "map.yaml"}) {
+        std::filesystem::copy_file(dir / file, dir / (std::string(file) + ".bak"), std::filesystem::copy_options::overwrite_existing);
+      }
+    } else {
+      if (!safe_name(from) || !std::filesystem::exists(directory() / from / "map.yaml")) {
+        return msgs::String{json_reply(false, "새 이름으로 저장하려면 원본 지도(from)가 필요하다")};
+      }
+      std::filesystem::create_directories(dir);
+      for (const char* file : {"map.pgm", "map.yaml", "markers.yaml"}) {
+        if (std::filesystem::exists(directory() / from / file)) {
+          std::filesystem::copy_file(directory() / from / file, dir / file, std::filesystem::copy_options::overwrite_existing);
+        }
+      }
+    }
+    const auto write = [&dir](const char* file, const std::string& content) {
+      const auto tmp = dir / (std::string(file) + ".tmp");
+      {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        out.write(content.data(), static_cast<std::streamsize>(content.size()));
+        if (!out) throw std::runtime_error(std::string(file) + " 쓰기 실패");
+      }
+      std::filesystem::rename(tmp, dir / file);
+    };
+    if (total > 0) write("map.pgm", whole);
+    if (!yaml.empty()) write("map.yaml", yaml);
+  } catch (const std::exception& error) {
+    return msgs::String{json_reply(false, error.what())};
+  }
+  const bool reload = loaded_name() == name;
+  if (reload) on_load(msgs::nav2::LoadMapRequest{name});
+  refresh();
+  publish_status("edited " + name);
+  return msgs::String{json_reply(true, reload ? "저장하고 다시 불러왔다" : "저장했다")};
 }
 
 msgs::nav2::DeleteMapResponse MapCatalog::on_delete(const msgs::nav2::DeleteMapRequest& request) {
