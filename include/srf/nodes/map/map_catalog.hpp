@@ -89,6 +89,7 @@ class MapCatalog final : public Node {
   Parameter<std::string> start_marker_role_;
   Timer initial_pose_timer_;
   std::atomic<int> initial_pose_sends_{0};
+  std::atomic<int> initial_pose_generation_{0};  // announce_start 호출 번호 (옛 타이머를 멈춘다)
   bool marker_warned_ = false;
   void announce_start(const std::string& name, const std::optional<msgs::Pose>& restored = std::nullopt);
   // 영속

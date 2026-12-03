@@ -255,7 +255,10 @@ void MapCatalog::sync_markers(const std::string& action, const std::string& name
 void MapCatalog::announce_start(const std::string& name, const std::optional<msgs::Pose>& restored) {
   const auto send = [this](msgs::PoseWithCovarianceStamped initial) {
     initial_pose_sends_.store(0);
-    initial_pose_timer_ = create_timer(0.5, [this, initial] {
+    // 호출마다 세대 번호를 붙인다: 옛 타이머 (옛 자세를 들고 있다) 가 안 죽고 남아 같은 횟수 카운터를 쓰면 새 자세와 번갈아 보낸다
+    const int generation = initial_pose_generation_.fetch_add(1) + 1;
+    initial_pose_timer_ = create_timer(0.5, [this, initial, generation] {
+      if (generation != initial_pose_generation_.load()) return;  // 더 새 자세가 있다
       if (initial_pose_sends_.load() >= 6) return;  // 한 번만 6회 (자기 Timer 취소는 move-assign과 경쟁)
       msgs::PoseWithCovarianceStamped message = initial;
       message.header.stamp = now();
