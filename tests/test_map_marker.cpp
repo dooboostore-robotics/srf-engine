@@ -127,12 +127,15 @@ SRF_TEST(map_marker_zone_contains_2d_and_3d) {
 }
 
 SRF_TEST(map_marker_yaml_round_trip) {
-  const auto original = sample();
+  auto original = sample();
+  original.markers[0].owner = "detector";
   const std::string text = srf::nodes::markers_to_yaml(original);
   const auto back = srf::nodes::markers_from_yaml(text);
   CHECK_EQ(1u, back.markers.size());  // 일시 마커는 저장하지 않는다
   CHECK_EQ(4u, back.zones.size());
   CHECK_EQ(std::string("bin_can"), back.markers[0].name);
+  CHECK_EQ(std::string("detector"), back.markers[0].owner);  // owner 는 properties 가 아니라 마커 속성이다
+  CHECK(srf::nodes::marker_property(back.markers[0].properties, "owner") == std::nullopt);
   CHECK_NEAR(0.1, back.markers[0].pose.position.z, 1e-9);
   CHECK_NEAR(1.2, srf::tfmath::yaw_of(back.markers[0].pose.orientation), 1e-6);
   CHECK_EQ(std::string("빨간 바구니, 안쪽"), srf::nodes::marker_property(back.markers[0].properties, "note").value_or(""));
@@ -142,9 +145,11 @@ SRF_TEST(map_marker_yaml_round_trip) {
   CHECK_EQ(std::string("0.1"), srf::nodes::marker_property(back.zones[1].properties, "speed_limit").value_or(""));
   // 사람이 손으로 쓴 형식 (yaw, 주석)
   const auto hand = srf::nodes::markers_from_yaml(
-      "# 직접 쓴 마커\nmarkers:\n  - name: home\n    kind: home\n    position: [0.5, 1.0]\n    yaw: 1.57  # 북쪽\n"
-      "zones:\n  - name: cell\n    kind: info\n    polygon: [[0,0], [2,0], [2,2]]\n    properties: {owner: robot}\n");
+      "# 직접 쓴 마커\nmarkers:\n  - name: home\n    kind: home\n    owner: tester\n    position: [0.5, 1.0]\n    yaw: 1.57  # 북쪽\n"
+      "zones:\n  - name: cell\n    kind: info\n    polygon: [[0,0], [2,0], [2,2]]\n    owner: robot\n");
   CHECK_EQ(1u, hand.markers.size());
+  CHECK_EQ(std::string("tester"), hand.markers[0].owner);
+  CHECK_EQ(std::string("robot"), hand.zones[0].owner);
   CHECK_NEAR(1.57, srf::tfmath::yaw_of(hand.markers[0].pose.orientation), 1e-6);
   CHECK_EQ(3u, hand.zones[0].polygon.size());
   bool threw = false;
@@ -297,7 +302,9 @@ SRF_TEST(map_marker_codec_round_trip) {
   const auto* type = srf::net::find_topic_type("srf_msgs/MapMarkers");
   CHECK(type != nullptr);
   if (type == nullptr) return;
-  const auto original = sample();
+  auto original = sample();
+  original.markers[0].owner = "detector";
+  original.zones[0].owner = "robot";
   srf::net::RpcWriter writer;
   type->encode(writer, &original);
   const auto decoded = type->decode(writer.data.data(), writer.data.size());
@@ -306,6 +313,9 @@ SRF_TEST(map_marker_codec_round_trip) {
   CHECK_EQ(2u, back.markers.size());
   CHECK_EQ(4u, back.zones.size());
   CHECK(!back.markers[1].persistent);
+  CHECK_EQ(std::string("detector"), back.markers[0].owner);
+  CHECK_EQ(std::string("robot"), back.zones[0].owner);
+  CHECK(back.markers[1].owner.empty());
   CHECK_EQ(std::string("sphere"), back.zones[3].shape);
   CHECK_NEAR(0.35, back.zones[3].size.x, 1e-12);
   std::string json;

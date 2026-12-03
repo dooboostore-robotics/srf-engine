@@ -167,6 +167,7 @@ void encode(Writer& w, const msgs::MapMarkers& message) {
     w.str(m.name);
     w.str(m.kind);
     w.str(m.frame_id);
+    w.str(m.owner);
     encode(w, m.pose);
     encode(w, m.scale);
     encode_properties(w, m.properties);
@@ -178,6 +179,7 @@ void encode(Writer& w, const msgs::MapMarkers& message) {
     w.str(z.name);
     w.str(z.kind);
     w.str(z.frame_id);
+    w.str(z.owner);
     w.str(z.shape);
     w.u32(static_cast<std::uint32_t>(z.polygon.size()));
     for (const auto& p : z.polygon) {
@@ -439,6 +441,7 @@ std::optional<msgs::MapMarkers> decode_map_markers(Reader& r) {
     m.name = r.str();
     m.kind = r.str();
     m.frame_id = r.str();
+    m.owner = r.str();
     m.pose = decode_pose(r);
     m.scale = decode_vector3(r);
     if (!decode_properties(r, m.properties)) return std::nullopt;
@@ -452,6 +455,7 @@ std::optional<msgs::MapMarkers> decode_map_markers(Reader& r) {
     z.name = r.str();
     z.kind = r.str();
     z.frame_id = r.str();
+    z.owner = r.str();
     z.shape = r.str();
     const std::uint32_t points = r.u32();
     if (points > 100000) return std::nullopt;
@@ -829,6 +833,7 @@ void json(std::string& o, const msgs::MapMarkers& m) {
     jstr(mj.key("name"), v.name);
     jstr(mj.key("kind"), v.kind);
     jstr(mj.key("frame_id"), v.frame_id);
+    jstr(mj.key("owner"), v.owner);
     json(mj.key("pose"), v.pose);
     json(mj.key("scale"), v.scale);
     json_properties(mj.key("properties"), v.properties);
@@ -840,6 +845,7 @@ void json(std::string& o, const msgs::MapMarkers& m) {
     jstr(zj.key("name"), v.name);
     jstr(zj.key("kind"), v.kind);
     jstr(zj.key("frame_id"), v.frame_id);
+    jstr(zj.key("owner"), v.owner);
     jstr(zj.key("shape"), v.shape);
     jarray(zj.key("polygon"), v.polygon, [](std::string& po, const msgs::Point& p) { json(po, p); });
     jnum(zj.key("min_z"), v.min_z);

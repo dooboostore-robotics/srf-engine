@@ -227,6 +227,7 @@ std::string markers_to_yaml(const msgs::MapMarkers& markers) {
     out << "  - name: " << quoted(m.name) << "\n"
         << "    kind: " << quoted(m.kind) << "\n"
         << "    frame_id: " << quoted(m.frame_id) << "\n"
+        << (m.owner.empty() ? "" : "    owner: " + quoted(m.owner) + "\n")
         << "    position: [" << num(p.x) << ", " << num(p.y) << ", " << num(p.z) << "]\n"
         << "    orientation: [" << num(q.x) << ", " << num(q.y) << ", " << num(q.z) << ", " << num(q.w) << "]\n";
     if (m.scale.x != 0.0 || m.scale.y != 0.0 || m.scale.z != 0.0) {
@@ -240,6 +241,7 @@ std::string markers_to_yaml(const msgs::MapMarkers& markers) {
     out << "  - name: " << quoted(z.name) << "\n"
         << "    kind: " << quoted(z.kind) << "\n"
         << "    frame_id: " << quoted(z.frame_id) << "\n"
+        << (z.owner.empty() ? "" : "    owner: " + quoted(z.owner) + "\n")
         << "    shape: " << quoted(z.shape) << "\n";
     if (z.shape == "polygon") {
       out << "    polygon: [";
@@ -284,6 +286,7 @@ msgs::MapMarkers markers_from_yaml(const std::string& text) {
         if (key == "name") marker.name = scalar_text(value);
         else if (key == "kind") marker.kind = scalar_text(value);
         else if (key == "frame_id") marker.frame_id = scalar_text(value);
+        else if (key == "owner") marker.owner = scalar_text(value);
         else if (key == "position") {
           const auto v = numbers(value, 2);
           marker.pose.position = {v[0], v[1], v.size() > 2 ? v[2] : 0.0};
@@ -315,6 +318,7 @@ msgs::MapMarkers markers_from_yaml(const std::string& text) {
         if (key == "name") zone.name = scalar_text(value);
         else if (key == "kind") zone.kind = scalar_text(value);
         else if (key == "frame_id") zone.frame_id = scalar_text(value);
+        else if (key == "owner") zone.owner = scalar_text(value);
         else if (key == "polygon") {
           if (!value.is_array()) throw std::runtime_error("polygon 은 [[x, y], ...] 이다");
           for (const auto& point : value.as_array()) {

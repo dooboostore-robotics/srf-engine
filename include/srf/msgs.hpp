@@ -196,6 +196,7 @@ struct MapMarker {
   std::string name;  // 고유 이름 (같은 이름으로 다시 넣으면 갱신)
   std::string kind;
   std::string frame_id = "map";
+  std::string owner;  // 이 마커를 책임지는 노드 (비면 사람이 만든 것). 노드는 자기 owner 것만 검증·삭제한다
   Pose pose;
   Vector3 scale;     // 크기 (표시·부피용, 0이면 점)
   std::vector<KeyValue> properties;
@@ -207,6 +208,7 @@ struct MapZone {
   std::string name;
   std::string kind;
   std::string frame_id = "map";
+  std::string owner;              // 책임지는 노드 (비면 사람이 만든 것)
   std::string shape = "polygon";  // "polygon" | "box" | "sphere"
   std::vector<Point> polygon;     // polygon: 바닥 다각형 3점 이상 (x, y)
   double min_z = 0.0;             // polygon: 높이 범위
