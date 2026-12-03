@@ -537,6 +537,19 @@ msgs::String MapCatalog::on_get_image(const msgs::String& request) {
   Json reply = Json::object();
   reply["ok"] = true;
   reply["total"] = static_cast<std::int64_t>(pgm.size());
+  if (offset == 0) {
+    try {  // 출발 위치 (role=start 마커) — 지도 편집기가 그려 준다
+      for (const auto& marker : load_markers((directory() / name / "markers.yaml").string()).markers) {
+        if (marker_property(marker.properties, "role") != start_marker_role_.value()) continue;
+        Json start = Json::object();
+        start["x"] = marker.pose.position.x;
+        start["y"] = marker.pose.position.y;
+        start["yaw"] = tfmath::yaw_of(marker.pose.orientation);
+        reply["start"] = start;
+      }
+    } catch (const std::exception&) {  // markers.yaml 이 없거나 깨졌으면 출발 위치만 없다
+    }
+  }
   if (offset == 0) reply["yaml"] = read_file(directory() / name / "map.yaml");
   const std::size_t count = std::min(length, pgm.size() - offset);
   reply["pgm"] = base64::encode(reinterpret_cast<const std::uint8_t*>(pgm.data()) + offset, count);
@@ -607,8 +620,36 @@ msgs::String MapCatalog::on_put_image(const msgs::String& request) {
   } catch (const std::exception& error) {
     return msgs::String{json_reply(false, error.what())};
   }
+  const Json& start = params["start"];
+  const bool move_start = start.is_object();
+  if (move_start) {
+    try {  // role=start 마커 (없으면 robot_home 을 만든다) 를 옮긴다
+      const auto path = (dir / "markers.yaml").string();
+      msgs::MapMarkers markers = std::filesystem::exists(path) ? load_markers(path) : msgs::MapMarkers{};
+      msgs::MapMarker* found = nullptr;
+      for (auto& marker : markers.markers) {
+        if (marker_property(marker.properties, "role") == start_marker_role_.value()) found = &marker;
+      }
+      if (!found) {
+        markers.markers.push_back({});
+        found = &markers.markers.back();
+        found->name = "robot_home";
+        found->kind = "home";
+        found->properties.push_back({"role", start_marker_role_.value()});
+      }
+      found->pose.position.x = start["x"].as_double();
+      found->pose.position.y = start["y"].as_double();
+      found->pose.orientation = tfmath::from_yaw(start["yaw"].as_double());
+      save_markers(markers, path);
+    } catch (const std::exception& error) {
+      return msgs::String{json_reply(false, std::string("출발 위치 저장 실패: ") + error.what())};
+    }
+  }
   const bool reload = loaded_name() == name;
-  if (reload) on_load(msgs::nav2::LoadMapRequest{name});
+  // 출발 위치를 옮겼으면 그 자리에서 시작하게 다시 불러온다. 칸만 고쳤으면 로봇 자세는 이어서.
+  if (reload) {
+    if (move_start) load_map(name, std::nullopt); else on_load(msgs::nav2::LoadMapRequest{name});
+  }
   refresh();
   publish_status("edited " + name);
   return msgs::String{json_reply(true, reload ? "저장하고 다시 불러왔다" : "저장했다")};
