@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <atomic>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -75,6 +76,7 @@ class Costmap2DROS final : public Node {
   Buffer buffer_;
   std::unique_ptr<TransformListener> listener_;
   mutable std::mutex mutex_;
+  std::atomic<bool> publish_enabled_{true};  // <name>/set_publish 서비스로 켜고 끈다. 계산은 계속하고 발행만 멈춘다
   std::optional<msgs::OccupancyGrid> map_;
   std::shared_ptr<Costmap> costmap_;
   std::set<std::pair<int, int>> obstacles_;

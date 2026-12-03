@@ -298,6 +298,35 @@ SRF_TEST(map_marker_costmap_keepout_and_speed_filter) {
   CHECK(wait_until([&] { return std::abs(limit.load() - 0.12) < 1e-9; }));
 }
 
+SRF_TEST(costmap_set_publish_service_stops_and_resumes_publishing) {
+  srf::Context context;
+  std::atomic<int> width{-1};  // 마지막으로 받은 costmap 격자의 가로 칸 (빈 격자면 0)
+  srf::Node source(context, "source");
+  srf::msgs::OccupancyGrid grid;
+  grid.header = srf::msgs::Header{0.0, "map"};
+  grid.info.resolution = 0.05;
+  grid.info.width = 100;
+  grid.info.height = 100;
+  grid.info.origin.orientation.w = 1.0;
+  grid.data.assign(10000, 0);
+  source.publish("map", grid, srf::QOS_LATCHED);
+  [[maybe_unused]] auto subscription = source.subscribe<srf::msgs::OccupancyGrid>(
+      "global_costmap/costmap", [&](const srf::msgs::OccupancyGrid& m) { width.store(static_cast<int>(m.info.width)); }, srf::QOS_LATCHED);
+  srf::nodes::nav2::Costmap2DROS costmap(context, "global_costmap",
+                                         {{"plugins", std::vector<std::string>{"static_layer"}}, {"update_frequency", 20.0}});
+  CHECK(wait_until([&] { return width.load() == 100; }));
+  // 끄면: 빈 격자를 한 번 내고, 그 뒤로는 계산이 계속 돌아도 내지 않는다 (계획이 쓰는 costmap() 은 그대로)
+  const auto off = source.call_service<srf::msgs::SetBoolRequest, srf::msgs::SetBoolResponse>("global_costmap/set_publish", {false});
+  CHECK(off.success);
+  CHECK(wait_until([&] { return width.load() == 0; }));
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  CHECK_EQ(0, width.load());
+  CHECK(costmap.costmap() != nullptr);
+  const auto on = source.call_service<srf::msgs::SetBoolRequest, srf::msgs::SetBoolResponse>("global_costmap/set_publish", {true});
+  CHECK(on.success);
+  CHECK(wait_until([&] { return width.load() == 100; }));
+}
+
 SRF_TEST(map_marker_codec_round_trip) {
   const auto* type = srf::net::find_topic_type("srf_msgs/MapMarkers");
   CHECK(type != nullptr);

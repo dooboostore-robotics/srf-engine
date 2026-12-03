@@ -72,6 +72,20 @@ Costmap2DROS::Costmap2DROS(Context& context, std::string name, std::map<std::str
       markers_topic_(declare_parameter<std::string>("markers_topic", "map_markers")),
       speed_limit_topic_(declare_parameter<std::string>("speed_limit_topic", "speed_limit")) {
   listener_ = std::make_unique<TransformListener>(buffer_, *this);
+  // 서비스 <name>/set_publish (std_srvs/SetBool): 계획·회피는 이 costmap 을 계속 쓰므로 계산은 두고 발행만 켜고 끈다.
+  // 끄면 빈 격자(0x0)를 한 번 내서 화면의 마지막 격자를 지우고 그 뒤로는 내지 않는다. 켜면 바로 현재 격자를 낸다.
+  const std::string base = this->name();  // 생성자 인자 name 과 같은 이름이라 this-> 로
+  create_service<msgs::SetBoolRequest, msgs::SetBoolResponse>(base + "/set_publish", [this, base](const msgs::SetBoolRequest& request) {
+    publish_enabled_.store(request.data);
+    if (request.data) {
+      publish_costmap();
+    } else {
+      msgs::OccupancyGrid empty;
+      empty.header = msgs::Header{now(), global_frame_.value()};
+      publish(base + "/costmap", std::move(empty), QOS_LATCHED);
+    }
+    return msgs::SetBoolResponse{true, request.data ? "publishing" : "not publishing"};
+  });
   if (has_layer("static_layer")) {
     map_subscription_ = subscribe<msgs::OccupancyGrid>(
         map_topic_.value(), [this](const msgs::OccupancyGrid& map) { on_map(map); }, QOS_LATCHED);
@@ -388,6 +402,7 @@ void Costmap2DROS::update_speed_limit(const msgs::MapMarkers& markers) {
 }
 
 void Costmap2DROS::publish_costmap() {
+  if (!publish_enabled_.load()) return;
   const auto current = costmap();
   msgs::OccupancyGrid message;
   if (current) {
