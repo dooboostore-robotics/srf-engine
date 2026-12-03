@@ -405,7 +405,16 @@ msgs::nav2::LoadMapResponse MapCatalog::on_load(const msgs::nav2::LoadMapRequest
   if (name.size() > suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0) {
     name = name.substr(0, name.size() - suffix.size());
   }
-  return load_map(name, std::nullopt);
+  // 지금 불러와 있는 지도를 다시 불러오는 것 (예: 탐사로 만들어 저장한 지도를 바로 localization 으로): 좌표계가 그대로라 추적해 둔
+  // 로봇의 마지막 자세가 그 지도의 자세다. 지도에 적힌 출발 마커 (옛 지도에서 복사된 좌표일 수 있다) 대신 이 자세로 시작한다.
+  std::optional<msgs::Pose> current;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const bool same_map = !loaded_name_.empty() && loaded_name_ == name;
+    std::lock_guard<std::mutex> state_lock(state_mutex_);
+    if (same_map && state_map_ == name && state_pose_) current = state_pose_;
+  }
+  return load_map(name, current);
 }
 
 msgs::nav2::LoadMapResponse MapCatalog::load_map(const std::string& name, const std::optional<msgs::Pose>& restored) {

@@ -452,6 +452,71 @@ SRF_TEST(map_catalog_announces_start_marker_as_initialpose) {
   fs::remove_all(directory);
 }
 
+// 지금 불러와 있는 지도를 다시 불러오면 (탐사로 만들어 저장한 지도를 바로 localization 으로) 지도에 적힌 출발 마커가 아니라
+// 추적해 둔 로봇의 마지막 자세로 시작한다 — 같은 좌표계라서 그 자세가 맞고, 출발 마커는 옛 지도에서 복사된 좌표일 수 있다
+SRF_TEST(map_catalog_reloading_the_current_map_starts_from_the_tracked_pose) {
+  const fs::path directory = temp_dir("reload");
+  srf::msgs::OccupancyGrid grid;
+  grid.header = srf::msgs::Header{0.0, "map"};
+  grid.info.resolution = 0.05;
+  grid.info.width = 20;
+  grid.info.height = 10;
+  grid.info.origin.orientation.w = 1.0;
+  grid.data.assign(200, 0);
+  srf::nodes::save_map(grid, (directory / "room" / "map").string());
+  MapMarkers saved;
+  MapMarker start;
+  start.name = "start";
+  start.kind = "home";
+  start.pose.position = {1.25, -0.5, 0.0};  // 옛 지도에서 복사된 좌표라고 하자
+  start.pose.orientation.w = 1.0;
+  start.properties = {{"role", "start"}};
+  saved.markers.push_back(start);
+  srf::nodes::save_markers(saved, (directory / "room" / "markers.yaml").string());
+  srf::Context context;
+  srf::nodes::MapServer server(context, "map_server", {{"maps_directory", directory.string()}});
+  srf::nodes::MapMarker markers(context, "map_marker");
+  srf::nodes::MapCatalog catalog(context, "map_catalog",
+                                 {{"maps_directory", directory.string()}, {"list_period", 10.0}, {"state_file", (directory / "map.json").string()},  // 상태 파일이 있어야 로봇 자세(TF)를 추적한다
+                                  {"pose_settle", 0.0}, {"pose_save_period", 0.1}});
+  srf::Node client(context, "client");
+  std::mutex mutex;
+  std::vector<srf::msgs::PoseWithCovarianceStamped> poses;
+  auto sub = client.subscribe<srf::msgs::PoseWithCovarianceStamped>("initialpose", [&](const auto& m) {
+    std::lock_guard<std::mutex> lock(mutex);
+    poses.push_back(m);
+  });
+  client.call_service<srf::msgs::nav2::LoadMapRequest, srf::msgs::nav2::LoadMapResponse>(
+      "map_catalog/load_map", srf::msgs::nav2::LoadMapRequest{"room"});
+  CHECK_EQ(std::string("room"), catalog.loaded_name());
+  std::this_thread::sleep_for(std::chrono::milliseconds(3200));  // 출발 마커 알림(0.5 s 마다 6번)이 끝나도록
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    CHECK(!poses.empty());
+    if (!poses.empty()) CHECK_NEAR(1.25, poses.back().pose.pose.position.x, 1e-9);  // 처음 불러올 때는 출발 마커
+    poses.clear();
+  }
+  srf::msgs::TFMessage tf;  // 로봇이 움직였다 (map → base_footprint)
+  srf::msgs::TransformStamped t;
+  t.header = srf::msgs::Header{0.0, "map"};
+  t.child_frame_id = "base_footprint";
+  t.transform.translation = {0.7, 0.3, 0.0};
+  t.transform.rotation.w = 1.0;
+  tf.transforms.push_back(t);
+  client.publish("tf_static", tf, srf::QOS_LATCHED);
+  std::this_thread::sleep_for(std::chrono::milliseconds(600));
+  client.call_service<srf::msgs::nav2::LoadMapRequest, srf::msgs::nav2::LoadMapResponse>(
+      "map_catalog/load_map", srf::msgs::nav2::LoadMapRequest{"room"});  // 같은 지도를 다시
+  std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+  std::lock_guard<std::mutex> lock(mutex);
+  CHECK(!poses.empty());
+  if (!poses.empty()) {
+    CHECK_NEAR(0.7, poses.back().pose.pose.position.x, 1e-9);  // 추적한 마지막 자세 (출발 마커 1.25 가 아니다)
+    CHECK_NEAR(0.3, poses.back().pose.pose.position.y, 1e-9);
+    CHECK_NEAR(0.01, poses.back().pose.covariance[0], 1e-9);   // 복원 자세는 σ 10 cm
+  }
+}
+
 // 영속: 지도·위치를 map.json 에 바로 적고, 다시 켜면 그 지도·위치로 시작한다
 SRF_TEST(map_catalog_persists_last_map_and_pose) {
   const fs::path directory = temp_dir("state");
