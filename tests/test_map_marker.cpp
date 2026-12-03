@@ -517,6 +517,56 @@ SRF_TEST(map_catalog_reloading_the_current_map_starts_from_the_tracked_pose) {
   }
 }
 
+// 탐사(mapping) 중에는 지도 이름이 없어 자세가 추적되지 않는다: 저장하는 순간의 자세를 적고, 그 지도를 바로 불러오면 그 자세로 시작한다
+SRF_TEST(map_catalog_saved_map_reloads_from_the_pose_at_save_time) {
+  const fs::path directory = temp_dir("savedpose");
+  fs::create_directories(directory);
+  srf::msgs::OccupancyGrid grid;
+  grid.header = srf::msgs::Header{0.0, "map"};
+  grid.info.resolution = 0.05;
+  grid.info.width = 20;
+  grid.info.height = 10;
+  grid.info.origin.orientation.w = 1.0;
+  grid.data.assign(200, 0);
+  srf::Context context;
+  srf::nodes::MapServer server(context, "map_server", {{"maps_directory", directory.string()}});
+  srf::nodes::MapSaver saver(context, "map_saver", {{"maps_directory", directory.string()}});
+  srf::nodes::MapMarker markers(context, "map_marker");
+  srf::nodes::MapCatalog catalog(context, "map_catalog",
+                                 {{"maps_directory", directory.string()}, {"list_period", 10.0}, {"state_file", (directory / "map.json").string()},
+                                  {"pose_settle", 0.0}, {"pose_save_period", 0.1}});
+  srf::Node client(context, "client");
+  client.publish("map", grid, srf::QOS_LATCHED);
+  srf::msgs::TFMessage tf;  // 탐사 끝: 로봇이 (1.1, 1.2) 에 있다. 이 지도는 아직 이름이 없다
+  srf::msgs::TransformStamped t;
+  t.header = srf::msgs::Header{0.0, "map"};
+  t.child_frame_id = "base_footprint";
+  t.transform.translation = {1.1, 1.2, 0.0};
+  t.transform.rotation.w = 1.0;
+  tf.transforms.push_back(t);
+  client.publish("tf_static", tf, srf::QOS_LATCHED);
+  std::this_thread::sleep_for(std::chrono::milliseconds(400));
+  srf::msgs::nav2::SaveMapRequest save;
+  save.map_url = "explored";
+  save.map_topic = "map";
+  CHECK((client.call_service<srf::msgs::nav2::SaveMapRequest, srf::msgs::nav2::SaveMapResponse>("map_catalog/save_map", save).result));
+  std::mutex mutex;
+  std::vector<srf::msgs::PoseWithCovarianceStamped> poses;
+  auto sub = client.subscribe<srf::msgs::PoseWithCovarianceStamped>("initialpose", [&](const auto& m) {
+    std::lock_guard<std::mutex> lock(mutex);
+    poses.push_back(m);
+  });
+  client.call_service<srf::msgs::nav2::LoadMapRequest, srf::msgs::nav2::LoadMapResponse>(
+      "map_catalog/load_map", srf::msgs::nav2::LoadMapRequest{"explored"});
+  std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+  std::lock_guard<std::mutex> lock(mutex);
+  CHECK(!poses.empty());
+  if (!poses.empty()) {
+    CHECK_NEAR(1.1, poses.back().pose.pose.position.x, 1e-9);  // 저장 때의 자세 (출발 마커도 아니고 0,0 도 아니다)
+    CHECK_NEAR(1.2, poses.back().pose.pose.position.y, 1e-9);
+  }
+}
+
 // 영속: 지도·위치를 map.json 에 바로 적고, 다시 켜면 그 지도·위치로 시작한다
 SRF_TEST(map_catalog_persists_last_map_and_pose) {
   const fs::path directory = temp_dir("state");

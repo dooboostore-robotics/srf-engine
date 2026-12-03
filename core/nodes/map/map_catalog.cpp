@@ -140,17 +140,24 @@ void MapCatalog::restore() {
   (void)load_map(name, pose);
 }
 
+std::optional<msgs::Pose> MapCatalog::current_pose() const {
+  if (!tf_buffer_) return std::nullopt;
+  try {
+    const auto t = tf_buffer_->lookup_transform(map_frame_.value(), robot_base_frame_.value());
+    msgs::Pose pose;
+    pose.position = {t.transform.translation.x, t.transform.translation.y, 0.0};
+    pose.orientation = t.transform.rotation;
+    return pose;
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+}
+
 void MapCatalog::track_pose() {
   if (loaded_name().empty() || !tf_buffer_ || now() < settle_until_) return;
-  msgs::TransformStamped t;
-  try {
-    t = tf_buffer_->lookup_transform(map_frame_.value(), robot_base_frame_.value());
-  } catch (const std::exception&) {
-    return;
-  }
-  msgs::Pose pose;
-  pose.position = {t.transform.translation.x, t.transform.translation.y, 0.0};
-  pose.orientation = t.transform.rotation;
+  const auto current = current_pose();
+  if (!current) return;
+  const msgs::Pose pose = *current;
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
     if (state_pose_) {
@@ -488,6 +495,9 @@ msgs::nav2::SaveMapResponse MapCatalog::on_save(const msgs::nav2::SaveMapRequest
     }
     sync_markers("save", name);
     set_state_map(name);  // 만든 지도 = 지금 지도 (같은 좌표계라 위치도 이어 적는다)
+    // 탐사(mapping) 중에는 지도 이름이 없어 track_pose 가 자세를 적지 않았다: 저장하는 지금 자세를 바로 읽어 적는다.
+    // (이 지도를 곧바로 불러오면 출발 마커 대신 이 자세로 시작한다)
+    if (const auto pose = current_pose()) set_state_pose(*pose, "saved");
     publish_map_name();
     publish_status("saved " + name);
     refresh();

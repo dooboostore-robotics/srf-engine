@@ -86,6 +86,7 @@ class MapCatalog final : public Node {
   msgs::nav2::LoadMapResponse load_map(const std::string& name, const std::optional<msgs::Pose>& restored);
   void restore();
   void track_pose();
+  [[nodiscard]] std::optional<msgs::Pose> current_pose() const;  // map → 로봇 베이스 TF (없으면 nullopt)
   void set_state_map(const std::string& name);
   void set_state_pose(const msgs::Pose& pose, const std::string& source);
   void save_state();
