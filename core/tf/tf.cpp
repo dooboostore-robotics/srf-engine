@@ -77,7 +77,8 @@ void Buffer::set_transform(const std::string& parent, const std::string& child, 
     const double cutoff = history.stamps.back() - cache_time_;
     auto drop = std::lower_bound(history.stamps.begin(), history.stamps.end(), cutoff - kEpsilon);
     const auto drop_count = static_cast<std::size_t>(drop - history.stamps.begin());
-    if (drop_count > 0) {
+    // 매 샘플마다 앞 1 개를 지우면 vector 전체를 당겨 옮긴다 (리스너 수 x TF 빈도 → Pi CPU 를 다 먹었다): 보관분의 1/4 이 쌓이면 한 번에
+    if (drop_count > 0 && drop_count * 4 >= history.stamps.size()) {
       history.stamps.erase(history.stamps.begin(), history.stamps.begin() + static_cast<std::ptrdiff_t>(drop_count));
       history.samples.erase(history.samples.begin(), history.samples.begin() + static_cast<std::ptrdiff_t>(drop_count));
     }
