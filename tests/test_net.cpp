@@ -85,6 +85,28 @@ SRF_TEST(net_message_codec_roundtrip) {
   CHECK_EQ(std::string("map"), typed->header.frame_id);
 }
 
+// depth(16UC1) 는 선 위에서만 zlib 으로 줄고, 받으면 원래 16UC1 그대로
+SRF_TEST(net_depth_image_is_compressed_on_the_wire) {
+  srf::msgs::Image depth;
+  depth.width = 212;
+  depth.height = 120;
+  depth.encoding = "16UC1";
+  depth.step = depth.width * 2;
+  depth.data.resize(depth.step * depth.height);
+  for (std::size_t i = 0; i < depth.data.size(); i += 2) depth.data[i] = static_cast<std::uint8_t>((i / 64) & 0xff);
+  const auto* codec = srf::net::find_topic_type(std::type_index(typeid(srf::msgs::Image)));
+  CHECK(codec != nullptr);
+  srf::net::RpcWriter writer;
+  codec->encode(writer, &depth);
+  CHECK(writer.data.size() < depth.data.size() / 2);
+  const auto decoded = std::static_pointer_cast<const srf::msgs::Image>(codec->decode(writer.data.data(), writer.data.size()));
+  CHECK(decoded != nullptr);
+  if (decoded != nullptr) {
+    CHECK_EQ(std::string("16UC1"), decoded->encoding);
+    CHECK(decoded->data == depth.data);
+  }
+}
+
 namespace {
 
 srf::Context::Options peer_server_options(const std::string& name) {

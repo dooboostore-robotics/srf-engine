@@ -10,6 +10,7 @@
 #include <shared_mutex>
 #include <stdexcept>
 #include <variant>
+#include <zlib.h>
 #include <optional>
 #include <type_traits>
 #include <unordered_map>
@@ -88,10 +89,26 @@ void encode(Writer& w, const msgs::LaserScan& message) {
   w.f32s(message.intensities.data(), message.intensities.size());
 }
 
+// depth(16UC1) 는 압축 없이 보내면 Wi-Fi 를 먹는다: 선 위에서만 zlib 으로 줄이고 (encoding "16UC1;zlib") 받는 쪽 decode 가 되돌린다.
+// 프로세스 안 구독자는 늘 원래 16UC1 을 본다. 브라우저(viz-web camera.js)는 DecompressionStream("deflate") 로 푼다.
+constexpr const char* kDepthZlib = "16UC1;zlib";
+
 void encode(Writer& w, const msgs::Image& message) {
   encode(w, message.header);
   w.u32(message.width);
   w.u32(message.height);
+  if (message.encoding == "16UC1" && !message.data.empty()) {
+    uLongf size = compressBound(message.data.size());
+    std::vector<std::uint8_t> packed(size);
+    if (compress2(packed.data(), &size, message.data.data(), message.data.size(), Z_BEST_SPEED) == Z_OK && size < message.data.size()) {
+      packed.resize(size);
+      w.str(kDepthZlib);
+      w.u32(message.step);
+      w.u32(static_cast<std::uint32_t>(packed.size()));
+      w.bytes(packed);
+      return;
+    }
+  }
   w.str(message.encoding);
   w.u32(message.step);
   w.u32(static_cast<std::uint32_t>(message.data.size()));
@@ -330,6 +347,15 @@ std::optional<msgs::Image> decode_image(Reader& r) {
   if (count > 0) {
     std::memcpy(message.data.data(), r.rest(), count);
     r.skip(count);
+  }
+  if (message.encoding == kDepthZlib) {
+    const std::uint64_t raw = static_cast<std::uint64_t>(message.step) * message.height;
+    if (raw == 0 || raw > static_cast<std::uint64_t>(kMaxFrame)) return std::nullopt;
+    std::vector<std::uint8_t> out(raw);
+    uLongf size = raw;
+    if (uncompress(out.data(), &size, message.data.data(), message.data.size()) != Z_OK || size != raw) return std::nullopt;
+    message.data = std::move(out);
+    message.encoding = "16UC1";
   }
   return r.ok() ? std::optional<msgs::Image>(std::move(message)) : std::nullopt;
 }

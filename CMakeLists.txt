@@ -1,4 +1,5 @@
 find_package(Threads REQUIRED)
+find_package(ZLIB REQUIRED)  # topic_codec: depth(16UC1) 이미지를 선 위에서 압축
 
 add_library(srf_core STATIC
   core/context.cpp
@@ -96,7 +97,7 @@ target_include_directories(srf_core
     $<INSTALL_INTERFACE:include>
 )
 
-target_link_libraries(srf_core PUBLIC Threads::Threads)
+target_link_libraries(srf_core PUBLIC Threads::Threads PRIVATE ZLIB::ZLIB)
 target_compile_features(srf_core PUBLIC cxx_std_20)
 target_compile_options(srf_core PRIVATE -Wall -Wextra -Wpedantic)
 
