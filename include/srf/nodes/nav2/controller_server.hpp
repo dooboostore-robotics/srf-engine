@@ -94,6 +94,7 @@ class ControllerServer final : public Node {
   std::unique_ptr<ActionServer<msgs::nav2::FollowPathGoal, msgs::nav2::FollowPathFeedback,
                                msgs::nav2::FollowPathResult>>
       action_;
+  bool path_update_ = false;  // 지난 경로가 새 경로로 바뀌며 끝났다 → 다음 시작은 같은 목표의 경로 갱신
 };
 
 }  // namespace srf::nodes::nav2

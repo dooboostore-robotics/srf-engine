@@ -197,7 +197,11 @@ msgs::nav2::FollowPathResult ControllerServer::run(
   }
   const double started = now();
   preempt_.store(false);
-  progress_checker_.reset();
+  // Nav2 와 같이: 같은 목표의 새 경로 (BT 재계획) 는 경로만 바꾼다 — 진행 검사를 처음부터 다시 하지 않는다.
+  //   (재계획마다 초기화하면 서 있어도 "움직이지 못했다" 가 영영 안 나와 복구도 안 돌았다)
+  if (!path_update_) progress_checker_.reset();
+  path_update_ = false;
+  int computed = 0, waited_costmap = 0, loops = 0, rotations = 0;  // 진단: 이 경로로 몇 번 속도를 냈나, costmap·자세를 기다린 횟수
   const double period = 1.0 / controller_frequency_.value();
   std::optional<std::tuple<double, double, double>> cached_key;
   std::vector<Pose2> cached_path = original;
@@ -220,7 +224,13 @@ msgs::nav2::FollowPathResult ControllerServer::run(
       result.error_msg = "취소";
       return result;
     }
+    ++loops;
     if (preempt_.load()) {
+      if (computed == 0) {
+        logger().warn("새 경로로 바뀌었다 — 이 경로로는 속도를 한 번도 못 냈다 (돈 횟수 %d · costmap·자세 기다림 %d · 끝 방향 돌기 %d, %.2fs)", loops, waited_costmap,
+                      rotations, now() - started);
+      }
+      path_update_ = true;
       result.error_code = msgs::nav2::FollowPathResult::NONE;
       result.error_msg = "새 경로로 바뀌었다";
       return result;
@@ -228,6 +238,7 @@ msgs::nav2::FollowPathResult ControllerServer::run(
     const auto costmap = costmap_.costmap();
     const auto pose_value = costmap_.get_robot_pose();
     if (!costmap || !pose_value) {
+      ++waited_costmap;
       if (now() - started <= startup_wait_.value()) {
         continue;
       }
@@ -268,6 +279,7 @@ msgs::nav2::FollowPathResult ControllerServer::run(
                     std::to_string(progress_checker_.movement_time_allowance) +
                         "초 동안 움직이지 못했다");
       }
+      ++rotations;
       const double w = std::max(-final_rotation_speed_.value(),
                                 std::min(final_rotation_speed_.value(),
                                          final_rotation_gain_.value() * yaw_error));
@@ -288,6 +300,7 @@ msgs::nav2::FollowPathResult ControllerServer::run(
     Velocity command;
     try {
       command = controller.compute_velocity_commands(pose, velocity, path, *costmap, period);
+      ++computed;
     } catch (const ControllerError& error) {
       return fail(error.code, error.what());
     }
