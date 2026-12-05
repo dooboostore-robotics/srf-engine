@@ -54,8 +54,26 @@ Velocity RegulatedPurePursuitController::compute_velocity_commands(const Pose2& 
   const Pose2 goal = path.back();
   local_plan_.clear();
   carrot_.clear();
+  // 제자리 회전: footprint 가 있으면 돌아갈 yaw 마다 몸이 닿는지 본다 (nav2 isCollisionImminent 의 회전 분기).
+  //   한 걸음 = 가장 먼 꼭짓점이 한 칸 움직이는 각도. 원(robot_radius)은 회전해도 같으니 보지 않는다.
+  const auto turn = [&](double angle) {
+    const double w = rotate(angle, velocity.angular, dt);
+    if (use_collision_detection_.value() && !costmap.footprint.empty() && std::abs(w) > 1e-6) {
+      const double step =
+          costmap.resolution / calculate_min_and_max_distances(costmap.footprint).second / std::abs(w);
+      const double seconds =  // 남은 각도까지만 (그 뒤로는 돌지 않는다)
+          std::min(max_allowed_time_to_collision_up_to_carrot_.value(), std::abs(angle / w));
+      local_plan_ = simulate(pose, 0.0, w, seconds, std::min(step, seconds));
+      for (const auto& point : local_plan_) {
+        if (in_collision(costmap, point, pose)) {
+          throw ControllerError(msgs::nav2::FollowPathResult::NO_VALID_CONTROL, "제자리 회전에 몸이 벽에 닿는다");
+        }
+      }
+    }
+    return Velocity{0.0, w};
+  };
   if (std::hypot(goal.x - pose.x, goal.y - pose.y) < goal_dist_tol_.value()) {
-    return Velocity{0.0, rotate(wrap_angle(goal.yaw - pose.yaw), velocity.angular, dt)};
+    return turn(wrap_angle(goal.yaw - pose.yaw));
   }
   double lookahead = lookahead_dist_.value();
   if (use_velocity_scaled_lookahead_dist_.value()) {
@@ -74,7 +92,7 @@ Velocity RegulatedPurePursuitController::compute_velocity_commands(const Pose2& 
   const auto [cx, cy] = to_robot(pose, carrot.x, carrot.y);
   const double angle = std::atan2(cy, cx);
   if (use_rotate_to_heading_.value() && std::abs(angle) > rotate_to_heading_min_angle_.value()) {
-    return Velocity{0.0, rotate(angle, velocity.angular, dt)};
+    return turn(angle);
   }
   const double distance2 = cx * cx + cy * cy;
   const double curvature = distance2 > 1e-9 ? 2.0 * cy / distance2 : 0.0;
@@ -100,8 +118,7 @@ Velocity RegulatedPurePursuitController::compute_velocity_commands(const Pose2& 
   local_plan_ = simulate(pose, v, w, seconds, costmap.resolution / std::max(v, 1e-6));
   if (use_collision_detection_.value()) {
     for (const auto& point : local_plan_) {
-      if (std::hypot(point.x - pose.x, point.y - pose.y) > 0.1 &&
-          blocked(costmap, point.x, point.y)) {
+      if (in_collision(costmap, point, pose)) {
         throw ControllerError(msgs::nav2::FollowPathResult::NO_VALID_CONTROL,
                               "앞 경로가 벽에 닿는다");
       }

@@ -221,6 +221,60 @@ SRF_TEST(nav2_rotation_shim_rotates_then_delegates) {
   CHECK(hysteresis.angular > 0.0);
 }
 
+SRF_TEST(nav2_footprint_parses_and_checks_corners) {
+  namespace nav2 = srf::nodes::nav2;
+  // TurtleBot3 Waffle 몸: 원점(바퀴 축)이 앞쪽이라 뒤로 0.197, 앞으로 0.069
+  const std::string text = "[[0.069, 0.133], [0.069, -0.133], [-0.197, -0.133], [-0.197, 0.133]]";
+  const auto footprint = nav2::make_footprint_from_string(text);
+  CHECK(footprint.has_value());
+  CHECK_EQ(std::size_t{4}, footprint->size());
+  CHECK_NEAR(-0.197, (*footprint)[2].x, 1e-12);
+  CHECK(!nav2::make_footprint_from_string("[[0.1, 0.1], [0.1, -0.1]]").has_value());  // 점 2개
+  CHECK(!nav2::make_footprint_from_string("[[0.1, 0.1, 0.0], [0.1, -0.1], [-0.1, 0.0]]").has_value());
+  CHECK(!nav2::make_footprint_from_string("[[0.1, x], [0.1, -0.1], [-0.1, 0.0]]").has_value());
+
+  srf::Context context;
+  srf::Node map_source(context, "map_source");
+  map_source.publish("map", make_map(), srf::QOS_LATCHED);
+  nav2::Costmap2DROS with_footprint(context, "global_costmap",
+                                    {{"robot_radius", 0.11}, {"footprint", text}, {"inflation_radius", 0.3}});
+  CHECK_NEAR(0.069, with_footprint.get_inscribed_radius(), 1e-9);
+  CHECK_NEAR(std::hypot(0.197, 0.133), with_footprint.get_circumscribed_radius(), 1e-9);
+  CHECK(wait_until([&] { return with_footprint.costmap() != nullptr; }));
+  CHECK_EQ(std::size_t{4}, with_footprint.costmap()->footprint.size());
+  nav2::Costmap2DROS radius_only(context, "radius_costmap", {{"robot_radius", 0.11}});
+  CHECK(radius_only.get_robot_footprint().empty());
+  CHECK_NEAR(0.11, radius_only.get_inscribed_radius(), 1e-12);
+  CHECK_NEAR(0.11, radius_only.get_circumscribed_radius(), 1e-12);
+
+  // 중심은 비었는데 왼쪽 뒤 꼭짓점이 0.1 rad 돌면 닿는 칸에 벽 하나
+  nav2::Costmap costmap(0.05, 100, 100, 0.0, 0.0);
+  costmap.footprint = *footprint;
+  const auto wall = costmap.world_to_map(2.5 - 0.197 * std::cos(0.1) - 0.133 * std::sin(0.1),
+                                         2.5 - 0.197 * std::sin(0.1) + 0.133 * std::cos(0.1));
+  CHECK(wall.has_value());
+  costmap.set_cost(wall->first, wall->second, nav2::LETHAL_OBSTACLE);
+  CHECK_EQ(nav2::FREE_SPACE, costmap.cost_at(2.5, 2.5));
+  CHECK(costmap.footprint_cost(2.5, 2.5, 0.0) < nav2::LETHAL_OBSTACLE);
+  CHECK_EQ(nav2::LETHAL_OBSTACLE, costmap.footprint_cost(2.5, 2.5, 0.1));
+  CHECK_EQ(nav2::LETHAL_OBSTACLE, costmap.footprint_cost(0.05, 2.5, 0.0));  // 꼭짓점이 지도 밖
+
+  // 제자리 회전(rotation shim): footprint 가 있으면 뒤 꼭짓점이 쓸고 가는 칸을 보고 멈춘다, 원이면 그대로 돈다
+  constexpr double kPi = 3.14159265358979323846;
+  std::vector<nav2::Pose2> path;
+  for (int index = 0; index <= 10; ++index) {
+    path.push_back(nav2::Pose2{2.5, 2.5 + 0.1 * index, kPi / 2.0});
+  }
+  srf::Node node(context, "shim_host");
+  nav2::RotationShimController shim;
+  shim.configure(node, "FollowPath");
+  CHECK_THROWS_AS(shim.compute_velocity_commands(nav2::Pose2{2.5, 2.5, 0.0}, nav2::Velocity{}, path, costmap, 0.05),
+                  nav2::ControllerError);
+  costmap.footprint.clear();
+  CHECK(shim.compute_velocity_commands(nav2::Pose2{2.5, 2.5, 0.0}, nav2::Velocity{}, path, costmap, 0.05).angular >
+        0.0);
+}
+
 SRF_TEST(nav2_bt_navigator_drives_and_cancels) {
   srf::Context context;
   srf::nodes::nav2::Costmap2DROS global(

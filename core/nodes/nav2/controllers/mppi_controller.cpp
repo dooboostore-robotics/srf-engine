@@ -108,7 +108,7 @@ double MPPIController::score(const std::vector<Pose2>& trajectory,
   double cost_sum = 0.0;
   for (const auto& point : trajectory) {
     const double cost = costmap.cost_at(point.x, point.y);
-    if (cost >= INSCRIBED_INFLATED_OBSTACLE && std::hypot(point.x - pose.x, point.y - pose.y) > 0.1) {
+    if (in_collision(costmap, point, pose)) {
       return kCollisionCost;
     }
     cost_sum += std::min<double>(cost, INSCRIBED_INFLATED_OBSTACLE - 1) / 252.0;

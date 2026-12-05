@@ -147,6 +147,7 @@ struct SpinResult {
   static constexpr int UNKNOWN = 400;
   static constexpr int TF_ERROR = 401;
   static constexpr int TIMEOUT = 402;
+  static constexpr int COLLISION_AHEAD = 403;
 
   int error_code = NONE;
   std::string error_msg;

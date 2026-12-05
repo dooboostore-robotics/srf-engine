@@ -19,26 +19,6 @@ bool valid_layer(const std::string& name) {
          name == "keepout_filter" || name == "speed_filter";
 }
 
-void line_cell(int x, int y, int x1, int y1, std::vector<std::pair<int, int>>& out) {
-  const int dx = std::abs(x1 - x);
-  const int dy = -std::abs(y1 - y);
-  const int sx = x < x1 ? 1 : -1;
-  const int sy = y < y1 ? 1 : -1;
-  int error = dx + dy;
-  while (x != x1 || y != y1) {
-    out.emplace_back(x, y);
-    const int e2 = 2 * error;
-    if (e2 >= dy) {
-      error += dy;
-      x += sx;
-    }
-    if (e2 <= dx) {
-      error += dx;
-      y += sy;
-    }
-  }
-}
-
 }  // namespace
 
 Costmap2DROS::Costmap2DROS(Context& context, std::string name, std::map<std::string, ParamValue> parameters)
@@ -51,6 +31,11 @@ Costmap2DROS::Costmap2DROS(Context& context, std::string name, std::map<std::str
             return std::all_of(values.begin(), values.end(), valid_layer);
           })),
       robot_radius_(declare_parameter<double>("robot_radius", 0.1, [](double value) { return value > 0.0; })),
+      footprint_(declare_parameter<std::string>("footprint", "[]",
+                                                [](const std::string& value) {
+                                                  return value.empty() || value == "[]" ||
+                                                         make_footprint_from_string(value).has_value();
+                                                })),
       inflation_radius_(declare_parameter<double>("inflation_radius", 0.55,
                                                   [](double value) { return value > 0.0; })),
       cost_scaling_factor_(declare_parameter<double>("cost_scaling_factor", 3.0,
@@ -143,6 +128,24 @@ bool Costmap2DROS::has_layer(const std::string& layer) const {
 std::shared_ptr<const Costmap> Costmap2DROS::costmap() const {
   std::lock_guard<std::mutex> lock(mutex_);
   return costmap_;
+}
+
+std::vector<msgs::Point> Costmap2DROS::get_robot_footprint() const {
+  const std::string value = footprint_.value();
+  if (value.empty() || value == "[]") {
+    return {};
+  }
+  return make_footprint_from_string(value).value_or(std::vector<msgs::Point>{});
+}
+
+double Costmap2DROS::get_inscribed_radius() const {
+  const auto footprint = get_robot_footprint();
+  return footprint.empty() ? robot_radius_.value() : calculate_min_and_max_distances(footprint).first;
+}
+
+double Costmap2DROS::get_circumscribed_radius() const {
+  const auto footprint = get_robot_footprint();
+  return footprint.empty() ? robot_radius_.value() : calculate_min_and_max_distances(footprint).second;
 }
 
 double Costmap2DROS::costmap_resolution() const {
@@ -304,8 +307,10 @@ void Costmap2DROS::rebuild() {
   if (markers && has_layer("keepout_filter")) {
     apply_keepout(*costmap, *markers);
   }
+  costmap->footprint = get_robot_footprint();
   if (has_layer("inflation_layer")) {
-    costmap->inflate(robot_radius_.value(), inflation_radius_.value(), cost_scaling_factor_.value());
+    // Nav2 와 같이 inscribed 반경 안은 INSCRIBED, 그 밖은 지수로 줄어든다 (footprint 가 없으면 robot_radius)
+    costmap->inflate(get_inscribed_radius(), inflation_radius_.value(), cost_scaling_factor_.value());
   }
 
   {

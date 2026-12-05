@@ -31,6 +31,9 @@ namespace srf::nodes::nav2 {
 //   구역이 다른 프레임이면 TF로 바꾼다. 3D 구역(box·sphere)은 바닥 투영으로 본다.
 //   global_costmap은 map 기준 지도 크기, local_costmap은 odom 기준 로봇을 따라다니는 rolling window.
 //   planner/controller는 이 노드의 costmap()을 읽는다 (별도 노드로 분리).
+//   footprint: Nav2 와 같은 로봇 몸 다각형 "[[x, y], ...]" (robot_base_frame). 주면 robot_radius 대신 쓴다 —
+//     inscribed(가장 가까운 변) 반경으로 팽창하고, costmap()->footprint 로 controller 가 자세마다 몸 충돌을 본다.
+//     비거나 "[]" 면 예전처럼 robot_radius 원.
 class Costmap2DROS final : public Node {
  public:
   ~Costmap2DROS() override;
@@ -42,6 +45,10 @@ class Costmap2DROS final : public Node {
   [[nodiscard]] Buffer& buffer() { return buffer_; }
   [[nodiscard]] std::string global_frame() const { return global_frame_.value(); }
   [[nodiscard]] std::string robot_base_frame() const { return robot_base_frame_.value(); }
+  // nav2 getRobotFootprint / getInscribedRadius / getCircumscribedRadius. footprint 가 없으면 빈 목록, 두 반경 = robot_radius.
+  [[nodiscard]] std::vector<msgs::Point> get_robot_footprint() const;
+  [[nodiscard]] double get_inscribed_radius() const;
+  [[nodiscard]] double get_circumscribed_radius() const;
 
  private:
   void on_map(const msgs::OccupancyGrid& map);
@@ -57,6 +64,7 @@ class Costmap2DROS final : public Node {
   Parameter<std::string> robot_base_frame_;
   Parameter<std::vector<std::string>> plugins_;
   Parameter<double> robot_radius_;
+  Parameter<std::string> footprint_;
   Parameter<double> inflation_radius_;
   Parameter<double> cost_scaling_factor_;
   Parameter<bool> track_unknown_space_;

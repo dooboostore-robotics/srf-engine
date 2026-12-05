@@ -60,6 +60,16 @@ inline bool blocked(const Costmap& costmap, double x, double y) {
   return costmap.cost_at(x, y) >= INSCRIBED_INFLATED_OBSTACLE;
 }
 
+// 자취의 한 자세 point 에서 부딪히나 (nav2 controller 들의 inCollision 흉내). start = 지금 로봇 자세.
+//   footprint 가 있으면 그 자세(yaw 포함)의 몸 다각형 테두리 칸이 LETHAL 이상이면 충돌 — 제자리 회전도 돌린 yaw 로 본다.
+//   없으면 (robot_radius) 중심 칸이 INSCRIBED 이상이면 충돌, 다만 지금 자리에서 0.1 m 안은 보지 않는다 (예전 그대로).
+inline bool in_collision(const Costmap& costmap, const Pose2& point, const Pose2& start) {
+  if (!costmap.footprint.empty()) {
+    return costmap.footprint_cost(point.x, point.y, point.yaw) >= LETHAL_OBSTACLE;
+  }
+  return std::hypot(point.x - start.x, point.y - start.y) > 0.1 && blocked(costmap, point.x, point.y);
+}
+
 inline double distance_to_path(double x, double y, const std::vector<Pose2>& path) {
   double best = std::numeric_limits<double>::infinity();
   for (const auto& point : path) {

@@ -120,7 +120,8 @@ void RotationShimController::check_collision(const Costmap& costmap, const Pose2
     if (std::abs(wrap_angle(yaw - pose.yaw)) >= remaining) {
       break;
     }
-    if (costmap.cost_at(pose.x, pose.y) >= max_cost_threshold_.value()) {
+    // footprint 가 있으면 돌린 yaw 에서 몸 다각형이 닿는지 본다 (없으면 중심 칸)
+    if (costmap.footprint_cost(pose.x, pose.y, yaw) >= max_cost_threshold_.value()) {
       throw ControllerError(msgs::nav2::FollowPathResult::NO_VALID_CONTROL,
                             "RotationShimController: 회전 경로에 장애물이 있다");
     }

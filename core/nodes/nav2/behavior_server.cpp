@@ -9,6 +9,7 @@
 
 #include "srf/tf/math.hpp"
 #include "srf/qos.hpp"
+#include "srf/nodes/nav2/controllers/controller.hpp"
 
 namespace srf::nodes::nav2 {
 
@@ -18,7 +19,9 @@ BehaviorServer::BehaviorServer(Context& context, std::string name,
       cmd_vel_topic_(declare_parameter<std::string>("cmd_vel_topic", "cmd_vel_nav")),
       odom_topic_(declare_parameter<std::string>("odom_topic", "odom")),
       max_ang_(declare_parameter<double>("max_ang", 1.0, [](double value) { return value > 0.0; })),
-      max_lin_(declare_parameter<double>("max_lin", 0.1, [](double value) { return value > 0.0; })) {
+      max_lin_(declare_parameter<double>("max_lin", 0.1, [](double value) { return value > 0.0; })),
+      simulate_ahead_time_(declare_parameter<double>("simulate_ahead_time", 2.0,
+                                                     [](double value) { return value >= 0.0; })) {
   odom_subscription_ = subscribe<msgs::Odometry>(
       odom_topic_.value(), [this](const msgs::Odometry& odom) { on_odom(odom); }, QOS_SENSOR_DATA);
   spin_action_ = std::make_unique<
@@ -33,6 +36,12 @@ BehaviorServer::BehaviorServer(Context& context, std::string name,
       ActionServer<msgs::nav2::WaitGoal, msgs::nav2::WaitFeedback, msgs::nav2::WaitResult>>(
       context, msgs::nav2::WAIT_ACTION,
       [this](WaitHandle& handle) { return execute_wait(handle); });
+}
+
+BehaviorServer::BehaviorServer(Context& context, Costmap2DROS& local_costmap, std::string name,
+                               std::map<std::string, ParamValue> parameters)
+    : BehaviorServer(context, std::move(name), std::move(parameters)) {
+  local_costmap_ = &local_costmap;
 }
 
 BehaviorServer::~BehaviorServer() {
@@ -64,6 +73,32 @@ void BehaviorServer::publish_velocity(double linear, double angular) {
 
 void BehaviorServer::stop() { publish_velocity(0.0, 0.0); }
 
+// nav2 Spin / DriveOnHeading::isCollisionFree 흉내: 이 속도로 simulate_ahead_time 동안 (남은 각도·거리까지) 갈 자세마다
+// footprint 테두리가 LETHAL 에 닿는지 본다. local_costmap·footprint 가 없으면 보지 않는다 (예전 그대로).
+bool BehaviorServer::collision_ahead(double linear, double angular, double remaining) const {
+  if (local_costmap_ == nullptr) {
+    return false;
+  }
+  const auto costmap = local_costmap_->costmap();
+  const auto pose = local_costmap_->get_robot_pose();
+  if (!costmap || !pose || costmap->footprint.empty()) {
+    return false;
+  }
+  const double speed = std::max(std::abs(linear), std::abs(angular));
+  const double seconds = std::min(simulate_ahead_time_.value(), remaining / std::max(speed, 1e-6));
+  if (!(seconds > 0.0)) {
+    return false;
+  }
+  constexpr double kStep = 0.05;  // 회전 1 rad/s 면 0.05 rad — 가장 먼 꼭짓점(0.24 m)이 한 칸보다 덜 움직인다
+  for (const auto& point :
+       simulate(Pose2{pose->x, pose->y, pose->theta}, linear, angular, seconds, std::min(kStep, seconds))) {
+    if (costmap->footprint_cost(point.x, point.y, point.yaw) >= LETHAL_OBSTACLE) {
+      return true;
+    }
+  }
+  return false;
+}
+
 msgs::nav2::SpinResult BehaviorServer::execute_spin(SpinHandle& handle) {
   msgs::nav2::SpinResult result;
   const double target = std::abs(handle.goal().target_yaw);
@@ -91,6 +126,12 @@ msgs::nav2::SpinResult BehaviorServer::execute_spin(SpinHandle& handle) {
     }
     if (traveled >= target) {
       stop();
+      return result;
+    }
+    if (collision_ahead(0.0, sign * max_ang_.value(), target - traveled)) {
+      stop();
+      result.error_code = msgs::nav2::SpinResult::COLLISION_AHEAD;
+      result.error_msg = "돌면 몸이 벽에 닿는다";
       return result;
     }
     publish_velocity(0.0, sign * max_ang_.value());
@@ -135,6 +176,12 @@ msgs::nav2::BackUpResult BehaviorServer::execute_backup(BackUpHandle& handle) {
     }
     if (traveled >= target) {
       stop();
+      return result;
+    }
+    if (collision_ahead(-std::abs(handle.goal().backup_speed), 0.0, target - traveled)) {
+      stop();
+      result.error_code = msgs::nav2::BackUpResult::COLLISION;
+      result.error_msg = "물러나면 몸이 벽에 닿는다";
       return result;
     }
     publish_velocity(-std::abs(handle.goal().backup_speed), 0.0);

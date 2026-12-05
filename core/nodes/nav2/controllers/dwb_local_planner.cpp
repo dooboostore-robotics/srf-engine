@@ -108,8 +108,7 @@ Velocity DWBLocalPlanner::compute_velocity_commands(const Pose2& pose, const Vel
       double obstacle = 0.0;
       bool collision = false;
       for (const auto& point : trajectory) {
-        if (std::hypot(point.x - pose.x, point.y - pose.y) > 0.1 &&
-            blocked(costmap, point.x, point.y)) {
+        if (in_collision(costmap, point, pose)) {
           collision = true;
           break;
         }
