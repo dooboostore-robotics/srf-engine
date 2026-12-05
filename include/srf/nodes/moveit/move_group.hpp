@@ -118,7 +118,15 @@ class MoveGroup final : public Node {
   manipulation::ArmChain chain_;
   bool chain_ready_ = false;
   std::optional<std::array<double, 4>> current_;
-  double gripper_ = 0.0;
+  double gripper_ = 0.0;  // joint_states 로 잰 그리퍼 (쥔 물체가 있으면 그 폭)
+  // 마지막으로 명령한 그리퍼 목표. "그대로" (하한보다 작은 grip) 는 이것을 쓴다 — 잰 값을 쓰면 쥔 물체 폭이 목표가 되어
+  //   쥐는 힘이 0 이 되고 들다가 놓친다
+  mutable std::optional<double> commanded_grip_;
+  [[nodiscard]] double keep_grip() const { return commanded_grip_.value_or(gripper_); }
+  double grip_of(double requested) const {
+    if (requested >= grip_lower()) commanded_grip_ = clamp_grip(requested);
+    return keep_grip();
+  }
   std::optional<Target> target_;
   std::optional<std::array<double, 4>> joint_goal_;
   std::string preset_;

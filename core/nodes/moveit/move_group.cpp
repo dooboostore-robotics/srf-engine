@@ -264,7 +264,7 @@ bool MoveGroup::parse_target(const std::string& text, Target& target, std::strin
   target.y = y;
   target.z = z;
   target.pitch = pitch_deg * kPi / 180.0;
-  target.grip = clamp_grip(grip_mm / 1000.0);
+  target.grip = grip_of(grip_mm / 1000.0);
   target.cartesian = true;
   if (fields.size() >= 6) {
     target.cartesian = fields[5] != "0" && fields[5] != "false";
@@ -319,7 +319,7 @@ void MoveGroup::sync_request_locked(const msgs::moveit::MoveGroupGoal& request) 
   target.y = position.y;
   target.z = position.z;
   target.pitch = tfmath::to_rpy(request.target_pose.pose.orientation).pitch;
-  target.grip = request.grip >= grip_lower() ? clamp_grip(request.grip) : gripper_;
+  target.grip = grip_of(request.grip);
   target.cartesian = request.cartesian;
   target.preview = false;
   target_ = target;
@@ -335,7 +335,7 @@ bool MoveGroup::build_plan_goal_locked(const msgs::moveit::MoveGroupGoal& reques
   goal.start = *current_;
   goal.has_start = true;
   goal.preview = preview;
-  goal.grip = request.grip >= grip_lower() ? clamp_grip(request.grip) : gripper_;
+  goal.grip = grip_of(request.grip);
   return true;
 }
 
@@ -847,7 +847,7 @@ void MoveGroup::heartbeat() {
     target.y = tcp.y;
     target.z = tcp.z;
     target.pitch = chain_.pitch_down(*current_);
-    target.grip = gripper_;
+    target.grip = keep_grip();
     target.cartesian = true;
     target.preview = false;
     target_ = target;
