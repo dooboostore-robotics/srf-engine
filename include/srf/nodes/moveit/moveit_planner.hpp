@@ -52,6 +52,7 @@ class MoveItPlanner final : public Node {
   Parameter<std::vector<std::string>> joint_names_;
   Parameter<std::vector<double>> lower_limits_;
   Parameter<std::vector<double>> upper_limits_;
+  Parameter<std::vector<double>> gripper_limits_;  // [하한, 상한] m
   Parameter<double> max_joint_speed_;
   Parameter<double> max_joint_accel_;
   Parameter<double> cartesian_speed_;

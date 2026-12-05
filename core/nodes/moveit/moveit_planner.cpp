@@ -47,6 +47,8 @@ MoveItPlanner::MoveItPlanner(Context& context, std::string name,
           "lower_limits", std::vector<double>{-3.141592653589793, -2.20, -2.00, -2.00})),
       upper_limits_(declare_parameter<std::vector<double>>(
           "upper_limits", std::vector<double>{3.141592653589793, 2.20, 2.00, 2.20})),
+      // 그리퍼 관절 범위 [하한, 상한] (m). 하한보다 작은 grip 요청은 "지금 그대로" (기본 -1)
+      gripper_limits_(declare_parameter<std::vector<double>>("gripper_limits", std::vector<double>{0.0, 0.03})),
       max_joint_speed_(declare_parameter<double>("max_joint_speed", 0.35,
                                                  [](double value) { return value > 0.0; })),
       max_joint_accel_(declare_parameter<double>("max_joint_accel", 1.0,
@@ -354,7 +356,8 @@ msgs::moveit::PlanResult MoveItPlanner::plan(const msgs::moveit::PlanGoal& goal,
   result.trajectory.header = msgs::Header{now(), base_link_.value()};
   result.trajectory.joint_names = joint_names_.value();
   result.trajectory.joint_names.push_back("gripper_left_joint");
-  const double grip = std::clamp(goal.grip, 0.0, 0.03);
+  const auto& range = gripper_limits_.value();
+  const double grip = range.size() == 2 ? std::clamp(goal.grip, range[0], range[1]) : std::clamp(goal.grip, 0.0, 0.03);
   result.trajectory.points.reserve(planned.trajectory.points.size());
   for (const auto& point : planned.trajectory.points) {
     msgs::control::JointTrajectoryPoint target;

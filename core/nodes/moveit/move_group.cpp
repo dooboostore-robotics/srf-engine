@@ -90,6 +90,8 @@ MoveGroup::MoveGroup(Context& context, std::string name,
           "lower_limits", std::vector<double>{-3.141592653589793, -2.20, -2.00, -2.00})),
       upper_limits_(declare_parameter<std::vector<double>>(
           "upper_limits", std::vector<double>{3.141592653589793, 2.20, 2.00, 2.20})),
+      // 그리퍼 관절 범위 [하한, 상한] (m). 하한보다 작은 grip 요청은 "지금 그대로" (기본 -1)
+      gripper_limits_(declare_parameter<std::vector<double>>("gripper_limits", std::vector<double>{0.0, 0.03})),
       min_tcp_z_(declare_parameter<double>("min_tcp_z", 0.02)),
       arm_stop_topic_(declare_parameter<std::string>("arm_stop_topic", "arm_stop")) {
   if (joint_names_.value().size() != 4 || lower_limits_.value().size() != 4 ||
@@ -262,7 +264,7 @@ bool MoveGroup::parse_target(const std::string& text, Target& target, std::strin
   target.y = y;
   target.z = z;
   target.pitch = pitch_deg * kPi / 180.0;
-  target.grip = std::clamp(grip_mm / 1000.0, 0.0, 0.03);
+  target.grip = clamp_grip(grip_mm / 1000.0);
   target.cartesian = true;
   if (fields.size() >= 6) {
     target.cartesian = fields[5] != "0" && fields[5] != "false";
@@ -317,7 +319,7 @@ void MoveGroup::sync_request_locked(const msgs::moveit::MoveGroupGoal& request) 
   target.y = position.y;
   target.z = position.z;
   target.pitch = tfmath::to_rpy(request.target_pose.pose.orientation).pitch;
-  target.grip = request.grip >= 0.0 ? std::clamp(request.grip, 0.0, 0.03) : gripper_;
+  target.grip = request.grip >= grip_lower() ? clamp_grip(request.grip) : gripper_;
   target.cartesian = request.cartesian;
   target.preview = false;
   target_ = target;
@@ -333,7 +335,7 @@ bool MoveGroup::build_plan_goal_locked(const msgs::moveit::MoveGroupGoal& reques
   goal.start = *current_;
   goal.has_start = true;
   goal.preview = preview;
-  goal.grip = request.grip >= 0.0 ? std::clamp(request.grip, 0.0, 0.03) : gripper_;
+  goal.grip = request.grip >= grip_lower() ? clamp_grip(request.grip) : gripper_;
   return true;
 }
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+
 #include <array>
 #include <atomic>
 #include <map>
@@ -102,6 +104,12 @@ class MoveGroup final : public Node {
   Parameter<std::vector<std::string>> joint_names_;
   Parameter<std::vector<double>> lower_limits_;
   Parameter<std::vector<double>> upper_limits_;
+  Parameter<std::vector<double>> gripper_limits_;  // [하한, 상한] m
+  [[nodiscard]] double grip_lower() const { return gripper_limits_.value().size() == 2 ? gripper_limits_.value()[0] : 0.0; }
+  [[nodiscard]] double clamp_grip(double grip) const {
+    const auto& range = gripper_limits_.value();
+    return range.size() == 2 ? std::clamp(grip, range[0], range[1]) : std::clamp(grip, 0.0, 0.03);
+  }
   Parameter<double> min_tcp_z_;
   Parameter<std::string> arm_stop_topic_;
 
