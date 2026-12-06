@@ -2,6 +2,13 @@
 
 #include <unistd.h>
 
+#include <cstdlib>
+#ifdef __APPLE__
+#include <mach/mach.h>
+#include <sys/resource.h>
+#include <sys/sysctl.h>
+#endif
+
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
@@ -40,8 +47,15 @@ double max_temperature() {
   return best;
 }
 
-// /proc/self/stat 의 utime + stime (jiffies). comm 에 공백이 있을 수 있어 마지막 ')' 뒤부터 센다.
+// /proc/self/stat 의 utime + stime (jiffies). comm 에 공백이 있을 수 있어 마지막 ')' 뒤부터 센다. macOS 는 getrusage 를 같은 단위로
 std::uint64_t process_ticks() {
+#ifdef __APPLE__
+  rusage usage{};
+  if (getrusage(RUSAGE_SELF, &usage) != 0) return 0;
+  const double seconds = static_cast<double>(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) +
+                         static_cast<double>(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1e6;
+  return static_cast<std::uint64_t>(seconds * static_cast<double>(sysconf(_SC_CLK_TCK)));
+#endif
   const std::string text = read_file("/proc/self/stat");
   const auto close = text.rfind(')');
   if (close == std::string::npos) return 0;
@@ -56,10 +70,65 @@ std::uint64_t process_ticks() {
 }
 
 double process_rss_mb() {
+#ifdef __APPLE__
+  mach_task_basic_info_data_t info{};
+  mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+  if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS) return 0.0;
+  return static_cast<double>(info.resident_size) / (1024.0 * 1024.0);
+#endif
   std::istringstream in(read_file("/proc/self/statm"));
   std::uint64_t pages = 0, resident = 0;
   in >> pages >> resident;
   return static_cast<double>(resident) * static_cast<double>(sysconf(_SC_PAGESIZE)) / (1024.0 * 1024.0);
+}
+
+// [0] = 전체, [1..] = 코어 (틱). Linux 는 /proc/stat, macOS 는 host_processor_info
+std::vector<CpuTimes> read_cpu_times() {
+#ifdef __APPLE__
+  natural_t cores = 0;
+  processor_info_array_t info = nullptr;
+  mach_msg_type_number_t count = 0;
+  if (host_processor_info(mach_host_self(), PROCESSOR_CPU_LOAD_INFO, &cores, &info, &count) != KERN_SUCCESS) return {};
+  std::vector<CpuTimes> out(cores + 1);
+  for (natural_t i = 0; i < cores; ++i) {
+    const auto* t = reinterpret_cast<const processor_cpu_load_info*>(info) + i;
+    const std::uint64_t busy = t->cpu_ticks[CPU_STATE_USER] + t->cpu_ticks[CPU_STATE_SYSTEM] + t->cpu_ticks[CPU_STATE_NICE];
+    out[i + 1] = {busy, busy + t->cpu_ticks[CPU_STATE_IDLE]};
+    out[0].busy += out[i + 1].busy;
+    out[0].total += out[i + 1].total;
+  }
+  vm_deallocate(mach_task_self(), reinterpret_cast<vm_address_t>(info), count * sizeof(integer_t));
+  return out;
+#else
+  return parse_proc_stat(read_file("/proc/stat"));
+#endif
+}
+
+// Linux 는 /proc/meminfo, macOS 는 vm_statistics64 (Activity Monitor 의 "사용 중" = 앱 + wired + 압축) · vm.swapusage
+MemInfo read_mem_info() {
+#ifdef __APPLE__
+  MemInfo mem;
+  std::uint64_t total = 0;
+  std::size_t size = sizeof(total);
+  if (sysctlbyname("hw.memsize", &total, &size, nullptr, 0) != 0) return mem;
+  vm_statistics64_data_t vm{};
+  mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+  if (host_statistics64(mach_host_self(), HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&vm), &count) != KERN_SUCCESS) return mem;
+  const double page = static_cast<double>(sysconf(_SC_PAGESIZE));
+  const double used = (static_cast<double>(vm.internal_page_count) - static_cast<double>(vm.purgeable_count) +
+                       static_cast<double>(vm.wire_count) + static_cast<double>(vm.compressor_page_count)) * page;
+  mem.total_mb = static_cast<double>(total) / (1024.0 * 1024.0);
+  mem.available_mb = mem.total_mb - used / (1024.0 * 1024.0);
+  xsw_usage swap{};
+  size = sizeof(swap);
+  if (sysctlbyname("vm.swapusage", &swap, &size, nullptr, 0) == 0) {
+    mem.swap_total_mb = static_cast<double>(swap.xsu_total) / (1024.0 * 1024.0);
+    mem.swap_free_mb = static_cast<double>(swap.xsu_avail) / (1024.0 * 1024.0);
+  }
+  return mem;
+#else
+  return parse_meminfo(read_file("/proc/meminfo"));
+#endif
 }
 
 }  // namespace
@@ -156,7 +225,7 @@ ResourceMonitor::ResourceMonitor(srf::Context& context, std::string topic, doubl
 
 void ResourceMonitor::sample() {
   const auto now_time = std::chrono::steady_clock::now();
-  const auto cpu = parse_proc_stat(read_file("/proc/stat"));
+  const auto cpu = read_cpu_times();
   const std::uint64_t ticks = process_ticks();
   const bool have_previous = !last_cpu_.empty() && last_cpu_.size() == cpu.size();
   const double wall = std::chrono::duration<double>(now_time - last_time_).count();
@@ -181,7 +250,7 @@ void ResourceMonitor::sample() {
   last_time_ = now_time;
   last_process_ticks_ = ticks;
 
-  const MemInfo mem = parse_meminfo(read_file("/proc/meminfo"));
+  const MemInfo mem = read_mem_info();
   const double used = mem.total_mb - mem.available_mb;
   if (mem.total_mb > 0) {
     mem_percent = 100.0 * used / mem.total_mb;
@@ -194,10 +263,8 @@ void ResourceMonitor::sample() {
     status.values.emplace_back("swap_total_mb", fixed(mem.swap_total_mb, 0));
   }
   status.values.emplace_back("process_rss_mb", fixed(process_rss_mb(), 0));
-  {
-    std::istringstream load(read_file("/proc/loadavg"));
-    std::string l1, l5, l15;
-    if (load >> l1 >> l5 >> l15) status.values.emplace_back("load_avg", l1 + " " + l5 + " " + l15);
+  if (double load[3]; getloadavg(load, 3) == 3) {  // Linux · macOS 둘 다
+    status.values.emplace_back("load_avg", fixed(load[0], 2) + " " + fixed(load[1], 2) + " " + fixed(load[2], 2));
   }
   const double temperature = max_temperature();
   if (temperature >= 0) status.values.emplace_back("temperature_c", fixed(temperature));

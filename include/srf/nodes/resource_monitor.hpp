@@ -53,7 +53,7 @@ struct ResourceSample {
 [[nodiscard]] std::optional<ResourceSample> parse_resources(const msgs::DiagnosticArray& array);
 
 // 이 장비(그리고 이 프로세스)의 CPU · RAM · swap · 온도 · load · (NVIDIA 가 있으면) GPU 를 주기적으로 diagnostics 로 낸다.
-// Linux 의 /proc · /sys 를 읽는다 (다른 OS 에서는 값이 비어 나온다). 장비 하나에 상태 하나("Resources"). 센서·로봇 상태가 같은 diagnostics 토픽에 내는 것과 같은 방식이라 viz 는 그대로 보여 준다.
+// Linux 는 /proc · /sys, macOS 는 mach · sysctl 로 읽는다 (macOS 온도는 비공개 API 라 비어 나온다). 장비 하나에 상태 하나("Resources"). 센서·로봇 상태가 같은 diagnostics 토픽에 내는 것과 같은 방식이라 viz 는 그대로 보여 준다.
 class ResourceMonitor final : public srf::Node {
  public:
   ResourceMonitor(srf::Context& context, std::string topic = "diagnostics", double period = 1.0);
