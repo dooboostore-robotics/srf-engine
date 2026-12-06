@@ -236,8 +236,11 @@ bool has_header_value(std::string_view headers, std::string_view name,
 
 }  // namespace
 
-Response post_json(const std::string& url, const std::string& body,
-                            double timeout_s) {
+Response post_json(const std::string& url, const std::string& body, double timeout_s) {
+  return post(url, "application/json", body, timeout_s);
+}
+
+Response post(const std::string& url, const std::string& content_type, const std::string& body, double timeout_s) {
   Response response;
   const Endpoint endpoint = parse_endpoint(url);
   if (!endpoint.ok) {
@@ -246,7 +249,7 @@ Response post_json(const std::string& url, const std::string& body,
   }
   const std::string request =
       "POST " + endpoint.path + " HTTP/1.1\r\nHost: " + endpoint.host +
-      "\r\nContent-Type: application/json\r\nContent-Length: " +
+      "\r\nContent-Type: " + content_type + "\r\nContent-Length: " +
       std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
   std::string error;
   const int fd = connect_socket(endpoint, timeout_s, error);
