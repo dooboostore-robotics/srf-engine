@@ -74,6 +74,7 @@ class CollisionMonitor final : public Node {
   Parameter<double> reverse_escape_ratio_;
   Parameter<double> rotation_clearance_;
   Parameter<double> rotation_escape_ratio_;
+  Parameter<bool> slowdown_rotation_;  // false: 감속 다각형이 제자리 회전 속도는 줄이지 않는다
   Parameter<bool> enabled_;
   Parameter<bool> ignore_collision_during_teleop_;
   Parameter<std::vector<std::string>> ignore_topics_;  // "ignore_topics": 위 설명의 토픽들 (기본 없음). ignore_collision_during_teleop 이 켜져 있어야 한다.

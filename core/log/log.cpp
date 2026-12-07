@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
+#include <cstdlib>
+#include <ctime>
 #include <condition_variable>
 #include <cstdio>
 #include <deque>
@@ -136,7 +139,18 @@ ConsoleWriter& console() {
 
 void write_console(LogLevel level, std::string_view name, std::string_view message) {
   std::string line;
-  line.reserve(name.size() + message.size() + 16);
+  line.reserve(name.size() + message.size() + 32);
+  static const bool with_time = std::getenv("SRF_LOG_TIME") != nullptr;  // 벽시계 시각을 앞에 (다른 프로세스·시뮬레이터 로그와 맞춰 본다)
+  if (with_time) {
+    const auto now = std::chrono::system_clock::now();
+    const std::time_t t = std::chrono::system_clock::to_time_t(now);
+    std::tm tm{};
+    localtime_r(&t, &tm);
+    char stamp[24];
+    std::snprintf(stamp, sizeof stamp, "%02d:%02d:%02d.%03d ", tm.tm_hour, tm.tm_min, tm.tm_sec,
+                  static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 1000));
+    line += stamp;
+  }
   line += '[';
   line += log_level_name(level);
   line += "] [";

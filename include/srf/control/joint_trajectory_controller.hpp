@@ -44,6 +44,7 @@ class JointTrajectoryController final : public Controller {
                                     std::string& error);
   [[nodiscard]] std::vector<double> sample(double elapsed) const;
   void apply_hold();
+  void write_command(double time, const std::vector<double>& values);  // command interface 또는 command_topic
   void publish_state(double time, const std::vector<double>& desired,
                      const std::vector<double>& actual, bool force);
   msgs::control::FollowJointTrajectoryResult execute(Handle& handle);
@@ -53,6 +54,7 @@ class JointTrajectoryController final : public Controller {
   std::vector<std::shared_ptr<StateInterface>> states_;
   Parameter<std::string> action_name_;
   Parameter<std::string> state_topic_;
+  Parameter<std::string> command_topic_;  // 비어 있지 않으면 command interface 대신 이 토픽 (JointState) 으로 낸다 — JointStateMux 입력
   Parameter<double> goal_time_tolerance_;
 
   mutable std::mutex mutex_;

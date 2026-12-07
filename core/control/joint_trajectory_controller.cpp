@@ -43,6 +43,7 @@ bool JointTrajectoryController::on_init(ControllerContext& context) {
                                                               "follow_joint_trajectory");
   state_topic_ = context.node->declare_parameter<std::string>(context.name + ".state_topic",
                                                               context.name + "/state");
+  command_topic_ = context.node->declare_parameter<std::string>(context.name + ".command_topic", "");
   goal_time_tolerance_ = context.node->declare_parameter<double>(
       context.name + ".goal_time_tolerance", 0.5, [](double value) { return value >= 0.0; });
   std::string action_name = action_name_.value();
@@ -89,6 +90,7 @@ bool JointTrajectoryController::on_cleanup() {
 
 std::vector<std::string> JointTrajectoryController::command_interface_names() const {
   std::vector<std::string> names;
+  if (!command_topic_.value().empty()) return names;  // 토픽으로 낸다 — 인터페이스는 forward controller 가 쥔다
   names.reserve(joints_.size());
   for (const auto& joint : joints_) {
     names.push_back(joint + "/position");
@@ -101,8 +103,20 @@ void JointTrajectoryController::apply_hold() {
   hold_.resize(commands_.size());
   for (std::size_t i = 0; i < commands_.size(); ++i) {
     hold_[i] = states_[i]->get();
-    commands_[i]->set(hold_[i]);
+    if (command_topic_.value().empty()) commands_[i]->set(hold_[i]);
   }
+}
+
+void JointTrajectoryController::write_command(double time, const std::vector<double>& values) {
+  if (command_topic_.value().empty()) {
+    for (std::size_t i = 0; i < commands_.size() && i < values.size(); ++i) commands_[i]->set(values[i]);
+    return;
+  }
+  msgs::JointState message;
+  message.header.stamp = time;
+  message.name = joints_;
+  message.position.assign(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(std::min(values.size(), joints_.size())));
+  context().node->publish(command_topic_.value(), std::move(message), QOS_COMMAND);
 }
 
 bool JointTrajectoryController::set_trajectory(
@@ -202,9 +216,8 @@ void JointTrajectoryController::update(double time, double period) {
         hold_.assign(actual_.begin(), actual_.begin() + static_cast<std::ptrdiff_t>(
                                                       std::min(actual_.size(), commands_.size())));
       }
-      for (std::size_t i = 0; i < commands_.size() && i < hold_.size(); ++i) {
-        commands_[i]->set(hold_[i]);
-      }
+      // 토픽 모드는 궤적이 없을 때 아무것도 안 낸다 — forward controller 가 마지막 명령을 쥐고, 다른 mux 입력 (손 조작) 을 덮지 않는다
+      if (command_topic_.value().empty()) write_command(time, hold_);
       desired_ = hold_;
       publish_state(time, desired_, actual_, false);
       return;
@@ -212,9 +225,7 @@ void JointTrajectoryController::update(double time, double period) {
     const double elapsed = time - start_time_;
     desired = sample(elapsed);
     desired_ = desired;
-    for (std::size_t i = 0; i < commands_.size() && i < desired.size(); ++i) {
-      commands_[i]->set(desired[i]);
-    }
+    write_command(time, desired);
     progress_.store(trajectory_.duration > 1e-9 ? std::clamp(elapsed / trajectory_.duration, 0.0, 1.0)
                                                 : 1.0);
     finished = elapsed >= trajectory_.duration + goal_time_tolerance_.value();

@@ -104,6 +104,7 @@ CollisionMonitor::CollisionMonitor(Context& context, std::string name, std::map<
           declare_parameter<double>("rotation_clearance", 0.22, [](double value) { return value >= 0.0; })),
       rotation_escape_ratio_(declare_parameter<double>("rotation_escape_ratio", 0.5,
                                                       [](double value) { return value >= 0.0 && value <= 1.0; })),
+      slowdown_rotation_(declare_parameter<bool>("slowdown_rotation", true)),
       enabled_(declare_parameter<bool>(
           "enabled", true, {},
           [this](const bool& value) { on_enabled(value); })),
@@ -237,6 +238,8 @@ std::pair<double, double> CollisionMonitor::check(double linear, double angular)
       continue;
     }
     std::pair<double, double> result = polygon.apply(linear, angular, points);
+    // 제자리 회전은 앞으로 박는 움직임이 아니다: slowdown_rotation=false 면 감속 다각형이 회전은 줄이지 않는다 (몸 둘레 여유는 아래 정지 다각형 탈출이 본다)
+    if (!slowdown_rotation_.value() && polygon.action == Action::Slowdown && std::abs(linear) < 1e-6) result.second = angular;
     bool front = false;
     for (const auto& [x, y] : polygon.points) {
       (void)y;

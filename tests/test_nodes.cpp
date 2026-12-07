@@ -12,6 +12,7 @@
 #include "srf/nodes/resource_monitor.hpp"
 #include "srf/nodes/robot_state_publisher.hpp"
 #include "srf/nodes/twist_mux.hpp"
+#include "srf/nodes/joint_state_mux.hpp"
 #include "srf/msgs.hpp"
 #include "srf/msgs/rcl_interfaces.hpp"
 #include "srf/parameter_rpc.hpp"
@@ -365,4 +366,24 @@ SRF_TEST(resource_monitor_parse_resources_reads_all_keys) {
   CHECK_EQ(std::string("1 2 3"), sample->load_avg);
   CHECK_EQ(1, sample->level);
   CHECK(!srf::nodes::parse_resources(srf::msgs::DiagnosticArray{}).has_value());
+}
+
+SRF_TEST(joint_state_mux_priority) {
+  srf::Context::Options options;
+  options.time_source = std::make_shared<srf::SimulatedTimeSource>();
+  srf::Context context(options);
+  srf::nodes::JointStateMux mux(context, "joint_state_mux");
+  std::vector<double> received;
+  srf::Node monitor(context, "joint_mux_monitor");
+  monitor.subscribe<srf::msgs::JointState>("arm_joint_command", [&](const srf::msgs::JointState& m) { received = m.position; });
+  srf::msgs::JointState moveit, teleop;
+  moveit.position = {0.1};
+  teleop.position = {0.9};
+  monitor.publish("arm_joint_command_moveit", moveit);
+  CHECK(received.size() == 1 && std::abs(received[0] - 0.1) < 1e-12);
+  monitor.publish("arm_joint_command_teleop", teleop);  // 손 조작 (100) 이 MoveIt (10) 을 이긴다
+  CHECK(std::abs(received[0] - 0.9) < 1e-12);
+  monitor.publish("arm_joint_command_moveit", moveit);  // 손 조작이 살아 있는 동안 MoveIt 은 막힌다
+  CHECK(std::abs(received[0] - 0.9) < 1e-12);
+  CHECK_EQ(std::string("teleop"), mux.active());
 }

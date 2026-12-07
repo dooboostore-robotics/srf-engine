@@ -1,0 +1,125 @@
+#pragma once
+
+#include <algorithm>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#include "srf/msgs.hpp"
+#include "srf/node.hpp"
+#include "srf/parameter.hpp"
+#include "srf/topic.hpp"
+
+namespace srf::nodes {
+
+// 명령 mux (ROS twist_mux 방식, 메시지 종류만 다르다 — TwistMux · JointStateMux):
+//   입력 (topics: 이름마다 <이름>.topic · .timeout · .priority) 중 우선순위가 가장 높고 살아 있는 (timeout 안에 받은) 것 하나만 출력으로 낸다.
+//   lock (std_msgs/Bool) 이 켜져 있거나 (timeout > 0 인데) 끊기면 그 priority 이하 입력은 막힌다.
+template <class Msg>
+class Mux : public Node {
+ public:
+  using Defaults = std::map<std::string, std::tuple<std::string, double, std::int64_t>>;  // 이름 → (topic, timeout, priority)
+
+  [[nodiscard]] std::string out_topic() const { return out_.value(); }
+
+  [[nodiscard]] int lock_priority() const {
+    const double current = now();
+    int level = -1;
+    for (const auto& [name, lock] : lock_inputs_) {
+      (void)name;
+      if (lock.state || (lock.timeout > 0.0 && current - lock.last > lock.timeout)) level = std::max(level, lock.priority);
+    }
+    return level;
+  }
+
+  [[nodiscard]] std::string active() const {
+    const double current = now();
+    const int blocked = lock_priority();
+    std::optional<std::pair<int, std::string>> winner;
+    for (const auto& [name, input] : inputs_) {
+      if (!input.received || current - input.last > input.timeout || input.priority <= blocked) continue;
+      const std::pair<int, std::string> candidate{input.priority, name};
+      if (!winner || candidate > *winner) winner = candidate;
+    }
+    return winner ? winner->second : std::string{};
+  }
+
+ protected:
+  // out_param: 출력 토픽 파라미터 이름 (TwistMux 는 ROS 그대로 cmd_vel_out)
+  Mux(Context& context, std::string name, std::map<std::string, ParamValue> parameters, const std::string& out_param,
+      const std::string& default_out, const std::vector<std::string>& default_topics, const Defaults& defaults)
+      : Node(context, std::move(name), std::move(parameters)),
+        out_(declare_parameter<std::string>(out_param, default_out)),
+        topics_(declare_parameter<std::vector<std::string>>("topics", default_topics)),
+        locks_(declare_parameter<std::vector<std::string>>("locks", std::vector<std::string>{})) {
+    started_ = now();
+    for (const auto& input_name : topics_.value()) {
+      std::string default_topic = input_name;
+      double default_timeout = 0.5;
+      std::int64_t default_priority = 50;
+      if (auto it = defaults.find(input_name); it != defaults.end()) std::tie(default_topic, default_timeout, default_priority) = it->second;
+      Input input;
+      input.topic = declare_parameter<std::string>(input_name + ".topic", default_topic).value();
+      input.timeout = declare_parameter<double>(input_name + ".timeout", default_timeout, [](double value) { return value > 0.0; }).value();
+      input.priority = static_cast<int>(
+          declare_parameter<std::int64_t>(input_name + ".priority", default_priority, [](std::int64_t value) { return value >= 0 && value <= 255; })
+              .value());
+      inputs_[input_name] = input;
+      subscriptions_.push_back(subscribe<Msg>(input.topic, [this, input_name](const Msg& message) { on_input(input_name, message); }, QOS_COMMAND));
+    }
+    for (const auto& lock_name : locks_.value()) {
+      Lock lock;
+      lock.topic = declare_parameter<std::string>(lock_name + ".topic", lock_name).value();
+      lock.timeout = declare_parameter<double>(lock_name + ".timeout", 0.0, [](double value) { return value >= 0.0; }).value();
+      lock.priority = static_cast<int>(
+          declare_parameter<std::int64_t>(lock_name + ".priority", 255, [](std::int64_t value) { return value >= 0 && value <= 255; }).value());
+      lock.last = started_;
+      lock_inputs_[lock_name] = lock;
+      lock_subscriptions_.push_back(subscribe<msgs::Bool>(lock.topic, [this, lock_name](const msgs::Bool& flag) {
+        auto it = lock_inputs_.find(lock_name);
+        if (it == lock_inputs_.end()) return;
+        it->second.state = flag.data;
+        it->second.last = now();
+      }, QOS_COMMAND));
+    }
+  }
+
+ private:
+  struct Input {
+    std::string topic;
+    double timeout = 0.5;
+    int priority = 0;
+    double last = -1e18;
+    bool received = false;
+  };
+  struct Lock {
+    std::string topic;
+    double timeout = 0.0;
+    int priority = 255;
+    double last = 0.0;
+    bool state = false;
+  };
+
+  void on_input(const std::string& name, const Msg& message) {
+    auto it = inputs_.find(name);
+    if (it == inputs_.end()) return;
+    it->second.received = true;
+    it->second.last = now();
+    if (active() == name && !out_.value().empty()) publish(out_.value(), message);
+  }
+
+  Parameter<std::string> out_;
+  Parameter<std::vector<std::string>> topics_;
+  Parameter<std::vector<std::string>> locks_;
+  std::map<std::string, Input> inputs_;
+  std::map<std::string, Lock> lock_inputs_;
+  double started_ = 0.0;
+  std::vector<Subscription<Msg>> subscriptions_;
+  std::vector<Subscription<msgs::Bool>> lock_subscriptions_;
+};
+
+}  // namespace srf::nodes
