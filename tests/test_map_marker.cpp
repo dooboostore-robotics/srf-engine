@@ -283,6 +283,8 @@ SRF_TEST(map_marker_costmap_keepout_and_speed_filter) {
   source.publish("map", grid, srf::QOS_LATCHED);
   MapMarkers markers;
   markers.zones.push_back(square("wall_zone", "keepout", 1.0, 1.0, 2.0, 1.5));
+  markers.zones.push_back(square("cell_a", "cell", 0.5, 2.0, 2.5, 4.0));  // 오른쪽 테두리 x=2.5, y 2.8~3.2 만 gate
+  markers.zones.push_back(square("gate_ab", "gate", 2.3, 2.8, 2.7, 3.2));
   MapZone slow = square("slow", "speed", 3.0, 3.0, 4.5, 4.5);
   slow.properties = {{"speed_limit", "0.12"}};
   markers.zones.push_back(slow);
@@ -309,6 +311,9 @@ SRF_TEST(map_marker_costmap_keepout_and_speed_filter) {
   }));
   const auto c = costmap.costmap();
   CHECK(c->cost_at(0.5, 0.5) != srf::nodes::nav2::LETHAL_OBSTACLE);  // 구역 밖은 그대로
+  CHECK(c->cost_at(2.5, 2.4) == srf::nodes::nav2::LETHAL_OBSTACLE);  // cell 테두리 = 벽
+  CHECK(c->cost_at(2.5, 3.0) != srf::nodes::nav2::LETHAL_OBSTACLE);  // gate 와 겹친 곳은 열림
+  CHECK(c->cost_at(1.5, 3.0) != srf::nodes::nav2::LETHAL_OBSTACLE);  // cell 안은 그대로
   CHECK(wait_until([&] { return std::abs(limit.load() - 0.12) < 1e-9; }));
 }
 
