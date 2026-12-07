@@ -137,12 +137,14 @@ bool zone_contains(const msgs::MapZone& zone, double x, double y, std::optional<
     const double dz = z ? *z - c.z : 0.0;
     return (x - c.x) * (x - c.x) + (y - c.y) * (y - c.y) + dz * dz <= r * r;
   }
+  if (zone.shape == "path") return false;  // 길은 선이라 안쪽이 없다
   if (z && (zone.min_z != 0.0 || zone.max_z != 0.0) && (*z < zone.min_z || *z > zone.max_z)) return false;
   return polygon_contains(zone.polygon, x, y);
 }
 
 std::vector<msgs::Point> zone_footprint(const msgs::MapZone& zone) {
   if (zone.shape == "polygon") return zone.polygon;
+  if (zone.shape == "path") return {};  // 넓이 없음 (costmap keepout 등에 안 쓴다)
   std::vector<msgs::Point> out;
   msgs::Transform t;
   t.translation = {zone.pose.position.x, zone.pose.position.y, zone.pose.position.z};
@@ -243,7 +245,7 @@ std::string markers_to_yaml(const msgs::MapMarkers& markers) {
         << "    frame_id: " << quoted(z.frame_id) << "\n"
         << (z.owner.empty() ? "" : "    owner: " + quoted(z.owner) + "\n")
         << "    shape: " << quoted(z.shape) << "\n";
-    if (z.shape == "polygon") {
+    if (z.shape == "polygon" || z.shape == "path") {
       out << "    polygon: [";
       for (std::size_t i = 0; i < z.polygon.size(); ++i) {
         out << (i ? ", " : "") << "[" << num(z.polygon[i].x) << ", " << num(z.polygon[i].y) << "]";
@@ -331,8 +333,8 @@ msgs::MapMarkers markers_from_yaml(const std::string& text) {
           zone.max_z = v[1];
         } else if (key == "shape") {
           zone.shape = scalar_text(value);
-          if (zone.shape != "polygon" && zone.shape != "box" && zone.shape != "sphere") {
-            throw std::runtime_error("shape은 polygon | box | sphere: " + zone.shape);
+          if (zone.shape != "polygon" && zone.shape != "box" && zone.shape != "sphere" && zone.shape != "path") {
+            throw std::runtime_error("shape은 polygon | box | sphere | path: " + zone.shape);
           }
         } else if (key == "position") {
           const auto v = numbers(value, 2);

@@ -209,8 +209,8 @@ struct MapZone {
   std::string kind;
   std::string frame_id = "map";
   std::string owner;              // 책임지는 노드 (비면 사람이 만든 것)
-  std::string shape = "polygon";  // "polygon" | "box" | "sphere"
-  std::vector<Point> polygon;     // polygon: 바닥 다각형 3점 이상 (x, y)
+  std::string shape = "polygon";  // "polygon" | "box" | "sphere" | "path"
+  std::vector<Point> polygon;     // polygon: 바닥 다각형 3점 이상 (x, y) · path: 순서대로 잇는 길 2점 이상 (닫지 않는다, 넓이 없음)
   double min_z = 0.0;             // polygon: 높이 범위
   double max_z = 0.0;
   Pose pose;                      // box·sphere: 중심 자세

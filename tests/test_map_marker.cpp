@@ -152,6 +152,20 @@ SRF_TEST(map_marker_yaml_round_trip) {
   CHECK_EQ(std::string("robot"), hand.zones[0].owner);
   CHECK_NEAR(1.57, srf::tfmath::yaw_of(hand.markers[0].pose.orientation), 1e-6);
   CHECK_EQ(3u, hand.zones[0].polygon.size());
+  // 길 (path): 점 순서를 그대로 저장·읽고, 넓이가 없다
+  srf::msgs::MapMarkers route;
+  srf::msgs::MapZone path;
+  path.name = "bin_30_route";
+  path.kind = "route";
+  path.shape = "path";
+  path.polygon = {{0, 0, 0}, {1, 0, 0}, {1, 2, 0}};
+  route.zones.push_back(path);
+  const auto route_back = srf::nodes::markers_from_yaml(srf::nodes::markers_to_yaml(route));
+  CHECK_EQ(std::string("path"), route_back.zones[0].shape);
+  CHECK_EQ(3u, route_back.zones[0].polygon.size());
+  CHECK_NEAR(2.0, route_back.zones[0].polygon[2].y, 1e-9);
+  CHECK(!srf::nodes::zone_contains(route_back.zones[0], 0.9, 0.5));
+  CHECK(srf::nodes::zone_footprint(route_back.zones[0]).empty());
   bool threw = false;
   try {
     (void)srf::nodes::markers_from_yaml("markers:\n  - name: x\n    wrong_key: 1\n");
