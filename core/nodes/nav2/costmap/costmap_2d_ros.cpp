@@ -353,29 +353,6 @@ bool inside(const std::vector<msgs::Point>& p, double x, double y) {
 }  // namespace
 
 void Costmap2DROS::apply_keepout(Costmap& costmap, const msgs::MapMarkers& markers) {
-  // cell (kind "cell") 테두리는 벽이다. gate (kind "gate") 와 겹친 곳만 열린다 → 셀 사이는 gate 로만 지난다
-  std::vector<std::vector<msgs::Point>> gates;
-  for (const auto& zone : markers.zones) {
-    if (zone.kind != "gate") continue;
-    if (auto polygon = footprint_in(buffer_, zone, global_frame_.value()); polygon && polygon->size() >= 3) gates.push_back(*polygon);
-  }
-  const double step = costmap.resolution / 2;
-  for (const auto& zone : markers.zones) {
-    if (zone.kind != "cell") continue;
-    const auto polygon = footprint_in(buffer_, zone, global_frame_.value());
-    if (!polygon || polygon->size() < 3) continue;
-    for (std::size_t i = 0; i < polygon->size(); ++i) {
-      const auto& a = (*polygon)[i];
-      const auto& b = (*polygon)[(i + 1) % polygon->size()];
-      const int n = std::max(1, static_cast<int>(std::ceil(std::hypot(b.x - a.x, b.y - a.y) / step)));
-      for (int k = 0; k <= n; ++k) {
-        const double x = a.x + (b.x - a.x) * k / n;
-        const double y = a.y + (b.y - a.y) * k / n;
-        if (std::any_of(gates.begin(), gates.end(), [&](const auto& g) { return inside(g, x, y); })) continue;
-        if (const auto cell = costmap.world_to_map(x, y)) costmap.set_cost(cell->first, cell->second, LETHAL_OBSTACLE);
-      }
-    }
-  }
   for (const auto& zone : markers.zones) {
     if (zone.kind != "keepout") {
       continue;
