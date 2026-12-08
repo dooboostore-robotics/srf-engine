@@ -4,6 +4,8 @@
 #include <fcntl.h>
 #include <netdb.h>
 #include <poll.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -14,6 +16,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <string>
 #include <string_view>
 
@@ -128,7 +131,11 @@ int connect_socket(const Endpoint& endpoint, double timeout_s, std::string& erro
 bool send_all(int fd, std::string_view data, std::string& error) {
   std::size_t sent = 0;
   while (sent < data.size()) {
+#ifdef MSG_NOSIGNAL
+    const ssize_t count = send(fd, data.data() + sent, data.size() - sent, MSG_NOSIGNAL);  // keep-alive 연결이 서버 쪽에서 닫혔어도 SIGPIPE 로 죽지 않게
+#else
     const ssize_t count = send(fd, data.data() + sent, data.size() - sent, 0);
+#endif
     if (count > 0) {
       sent += static_cast<std::size_t>(count);
       continue;
@@ -234,6 +241,53 @@ bool has_header_value(std::string_view headers, std::string_view name,
   return false;
 }
 
+// 헤더 + Content-Length 만큼만 읽는다 (keep-alive 연결은 서버가 닫지 않는다). Content-Length 가 없으면 닫힐 때까지 → reusable=false
+bool receive_response(int fd, std::string& out, bool& reusable, std::string& error) {
+  char buffer[8192];
+  std::size_t want = std::string::npos;
+  reusable = false;
+  while (true) {
+    if (want == std::string::npos) {
+      if (const std::size_t header_end = out.find("\r\n\r\n"); header_end != std::string::npos) {
+        const std::string_view headers(out.data(), header_end);
+        std::size_t position = 0;
+        while (position < headers.size()) {
+          const std::size_t line_end = std::min(headers.find("\r\n", position), headers.size());
+          const std::string_view line = headers.substr(position, line_end - position);
+          std::string lower(line.substr(0, std::min<std::size_t>(line.size(), 16)));
+          std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+          if (lower.rfind("content-length:", 0) == 0) want = header_end + 4 + std::strtoul(std::string(line.substr(15)).c_str(), nullptr, 10);
+          position = line_end + 2;
+        }
+        if (want == std::string::npos) want = std::string::npos - 1;  // 길이 모름 — 닫힐 때까지
+        else reusable = !has_header_value(headers, "Connection", "close") && out.compare(0, 8, "HTTP/1.0") != 0;
+      }
+    }
+    if (want < std::string::npos - 1 && out.size() >= want) {
+      out.resize(want);
+      return true;
+    }
+    const ssize_t count = recv(fd, buffer, sizeof(buffer), 0);
+    if (count > 0) {
+      out.append(buffer, static_cast<std::size_t>(count));
+      if (out.size() > 16U * 1024U * 1024U) {
+        error = "응답이 너무 크다";
+        return false;
+      }
+      continue;
+    }
+    if (count == 0) {
+      reusable = false;
+      if (want == std::string::npos - 1) return true;
+      error = out.empty() ? "연결이 닫혔다" : "응답이 중간에 끊겼다";
+      return false;
+    }
+    if (errno == EINTR) continue;
+    error = errno == EAGAIN || errno == EWOULDBLOCK ? "응답 타임아웃" : std::string("recv 실패: ") + std::strerror(errno);
+    return false;
+  }
+}
+
 }  // namespace
 
 Response post_json(const std::string& url, const std::string& body, double timeout_s) {
@@ -247,21 +301,48 @@ Response post(const std::string& url, const std::string& content_type, const std
     response.error = endpoint.error;
     return response;
   }
+  // keep-alive: 스레드마다 서버별 연결 하나를 이어 쓴다 — 요청마다 새 연결이면 WiFi 왕복 (~120 ms) 에 TCP 연결·느린 시작이 붙어
+  //   검출기 한 장이 ~0.5 s 였다 (2026-12-08 pak → pa200). 이어 쓰던 연결이 끊겼으면 (서버가 닫았다) 새 연결로 한 번 더
+  thread_local std::map<std::string, int> pool;
+  const std::string key = endpoint.host + ":" + std::to_string(endpoint.port);
   const std::string request =
       "POST " + endpoint.path + " HTTP/1.1\r\nHost: " + endpoint.host +
       "\r\nContent-Type: " + content_type + "\r\nContent-Length: " +
-      std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+      std::to_string(body.size()) + "\r\nConnection: keep-alive\r\n\r\n" + body;
   std::string error;
-  const int fd = connect_socket(endpoint, timeout_s, error);
-  if (fd < 0) {
-    response.error = std::move(error);
-    return response;
-  }
   std::string raw;
-  const bool sent = send_all(fd, request, error);
-  const bool received = sent && receive_all(fd, raw, error);
-  close(fd);
-  if (!sent || !received) {
+  bool done = false;
+  for (int attempt = 0; attempt < 2 && !done; ++attempt) {
+    int fd = -1;
+    bool reused = false;
+    if (const auto it = pool.find(key); it != pool.end()) {
+      fd = it->second, reused = true;
+      pool.erase(it);
+      set_timeouts(fd, timeout_s);
+    } else {
+      fd = connect_socket(endpoint, timeout_s, error);
+      if (fd < 0) {
+        response.error = std::move(error);
+        return response;
+      }
+      const int on = 1;
+      setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on));
+    }
+    raw.clear();
+    error.clear();
+    bool reusable = false;
+    const bool sent = send_all(fd, request, error);
+    const bool received = sent && receive_response(fd, raw, reusable, error);
+    if (sent && received) {
+      done = true;
+      if (reusable) pool[key] = fd;
+      else close(fd);
+      break;
+    }
+    close(fd);
+    if (!reused || !raw.empty()) break;  // 새 연결에서 실패 · 답이 오다 끊긴 것은 다시 보내지 않는다
+  }
+  if (!done) {
     response.error = std::move(error);
     return response;
   }
