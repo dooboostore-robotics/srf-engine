@@ -163,7 +163,9 @@ bool send_all(int fd, iovec* vectors, std::size_t count) {
   while (message.msg_iovlen > 0) {
     const ssize_t sent = ::sendmsg(fd, &message, MSG_NOSIGNAL);
     if (sent < 0) {
-      if (errno == EINTR) {
+      // SO_SNDTIMEO (1 s) 가 끝나도 기다린다: 손실 많은 Wi-Fi 에서 1 s 막힘마다 끊고 다시 붙어 큰 토픽 (map) 이 끝내 안 갔다.
+      //   죽은 상대는 TCP_USER_TIMEOUT (configure_socket) 이 ETIMEDOUT 으로, close() 는 shutdown 으로 깨운다.
+      if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
         continue;
       }
       return false;

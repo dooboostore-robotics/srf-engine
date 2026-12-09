@@ -163,6 +163,14 @@ void configure_socket(int fd) {
   timeval timeout{};
   timeout.tv_sec = 1;
   (void)::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+  // 상대가 전원째 꺼지면 FIN 이 안 와 recv 가 영영 기다린다 (viz 가 "robot connected" 로 남았다, 2026-12-09) — 2 s 조용하면 1 s 마다 3 번 물어 끊는다
+  (void)::setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &enabled, sizeof(enabled));
+  int idle = 2, interval = 1, count = 3;
+  (void)::setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
+  (void)::setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &interval, sizeof(interval));
+  (void)::setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &count, sizeof(count));
+  unsigned int unacked_ms = 10000;  // 보낸 것이 10 s 넘게 확인 안 되면 끊는다 (keepalive 는 보낼 것이 쌓여 있으면 안 돈다)
+  (void)::setsockopt(fd, IPPROTO_TCP, TCP_USER_TIMEOUT, &unacked_ms, sizeof(unacked_ms));
 }
 
 std::vector<std::string> split_lines(const std::string& text) {
