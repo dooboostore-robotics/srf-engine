@@ -1,5 +1,9 @@
+#include <chrono>
 #include <cmath>
+#include <functional>
 #include <map>
+#include <mutex>
+#include <thread>
 #include <memory>
 #include <string>
 #include <vector>
@@ -19,8 +23,11 @@
 #include "srf/service.hpp"
 #include "srf/tf/tf_ros.hpp"
 #include "srf/time/time.hpp"
+#include "srf/util/json.hpp"
 
 #include "test_framework.hpp"
+
+#include <unistd.h>
 
 namespace {
 
@@ -386,4 +393,77 @@ SRF_TEST(joint_state_mux_priority) {
   monitor.publish("arm_joint_command_moveit", moveit);  // 손 조작이 살아 있는 동안 MoveIt 은 막힌다
   CHECK(std::abs(received[0] - 0.9) < 1e-12);
   CHECK_EQ(std::string("teleop"), mux.active());
+}
+
+SRF_TEST(system_command_exit_code_timeout_and_truncation) {
+  using srf::nodes::run_command;
+  const auto done = run_command("echo hi; echo err >&2; exit 3", 5.0);
+  CHECK_EQ(3, done.exit_code);
+  CHECK_EQ(std::string("hi\nerr\n"), done.output);
+  CHECK(!done.timed_out && !done.truncated);
+  const auto slow = run_command("sleep 5", 0.3);
+  CHECK(slow.timed_out);
+  CHECK(slow.ms < 2000.0);
+  const auto big = run_command("head -c 100000 /dev/zero | tr '\\0' a", 5.0, 1000);
+  CHECK_EQ(static_cast<std::size_t>(1000), big.output.size());
+  CHECK(big.truncated);
+  CHECK_EQ(0, big.exit_code);
+#ifdef __linux__
+  int leak[2];
+  CHECK_EQ(0, pipe(leak));  // CLOEXEC 아닌 fd (엔진의 소켓처럼) 가 셸에 새지 않는다
+  const auto fds = run_command("[ -e /proc/$$/fd/" + std::to_string(leak[0]) + " ] && echo leaked || echo clean", 5.0);
+  CHECK_EQ(std::string("clean\n"), fds.output);
+  close(leak[0]);
+  close(leak[1]);
+#endif
+  const auto background = run_command("sleep 3 & echo started", 5.0);  // 뒤로 돌린 자식이 출력 파이프를 쥐고 있어도 sh 가 끝나면 돌아온다
+  CHECK(background.ms < 1500.0);
+  CHECK_EQ(std::string("started\n"), background.output);
+}
+
+SRF_TEST(system_terminal_echo_read_close_and_idle) {
+  auto time_source = std::make_shared<srf::SimulatedTimeSource>();
+  srf::Context::Options options;
+  options.time_source = time_source;
+  srf::Context context(options);
+  std::mutex mutex;
+  std::map<int, std::string> output;
+  std::map<int, srf::Json> exits;
+  auto subscription = context.topics().subscribe<srf::msgs::String>("system/terminal/out", [&](const srf::msgs::String& message) {
+    const auto json = srf::Json::parse(message.data);
+    std::lock_guard<std::mutex> lock(mutex);
+    const int id = static_cast<int>((*json)["id"].as_int());
+    if (json->contains("exit")) exits[id] = *json; else output[id] += (*json)["data"].as_string();
+  });
+  srf::nodes::ResourceMonitor monitor(context, "diagnostics", 1.0, 1.0);
+  const auto call = [&](const std::string& name, const std::string& body) {
+    return *srf::Json::parse(context.services().call<srf::msgs::String, srf::msgs::String>("system/terminal/" + name, srf::msgs::String{body}).data);
+  };
+  double t = 0;
+  const auto wait_for = [&](const std::function<bool()>& done) {
+    for (int i = 0; i < 200; ++i) {
+      time_source->set(t += 0.05);
+      { std::lock_guard<std::mutex> lock(mutex); if (done()) return true; }
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return false;
+  };
+  const auto opened = call("open", R"({"cols":100,"rows":30})");
+  CHECK(opened["ok"].as_bool());
+  const int id = static_cast<int>(opened["id"].as_int());
+  CHECK(call("in", R"({"id":)" + std::to_string(id) + R"(,"data":"echo hi$((40+2))\n"})")["ok"].as_bool());
+  CHECK(wait_for([&] { return output[id].find("hi42") != std::string::npos; }));
+  call("in", R"({"id":)" + std::to_string(id) + R"(,"data":"read x; echo got-$x\n"})");
+  std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  call("in", R"({"id":)" + std::to_string(id) + R"(,"data":"abc\n"})");
+  CHECK(wait_for([&] { return output[id].find("got-abc") != std::string::npos; }));
+  CHECK(call("resize", R"({"id":)" + std::to_string(id) + R"(,"cols":120,"rows":40})")["ok"].as_bool());
+  CHECK(call("close", R"({"id":)" + std::to_string(id) + "}")["ok"].as_bool());
+  CHECK(wait_for([&] { return exits.count(id) != 0; }));
+  CHECK_EQ(std::string("close"), exits[id]["reason"].as_string());
+  CHECK(!call("in", R"({"id":)" + std::to_string(id) + R"(,"data":"x"})")["ok"].as_bool());  // 닫힌 id
+  // 입력이 없으면 (terminal_idle_s = 1) 닫힌다
+  const int idle = static_cast<int>(call("open", "{}")["id"].as_int());
+  CHECK(wait_for([&] { return exits.count(idle) != 0; }));
+  CHECK_EQ(std::string("idle"), exits[idle]["reason"].as_string());
 }

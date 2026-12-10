@@ -1,26 +1,85 @@
 #include "srf/nodes/resource_monitor.hpp"
 
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <sys/ioctl.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <cstdlib>
+#include <cstring>
 #ifdef __APPLE__
 #include <mach/mach.h>
 #include <sys/resource.h>
 #include <sys/sysctl.h>
+#include <util.h>
+#else
+#include <pty.h>
 #endif
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <map>
 #include <sstream>
+#include <vector>
 
 #include "srf/msgs.hpp"
 #include "srf/qos.hpp"
+#include "srf/util/json.hpp"
+
+extern char** environ;
 
 namespace srf::nodes {
 
 namespace {
+
+constexpr int kMaxTerminals = 8;
+constexpr std::size_t kTerminalChunk = 256 * 1024;  // 한 번 (40 ms) 에 보내는 최대 — 남으면 다음 번에
+
+// 끝에 잘린 UTF-8 글자의 바이트 수 (0 = 온전). 웹은 문자열을 UTF-8 로 풀기 때문에 글자 중간에서 자르지 않는다
+std::size_t utf8_incomplete_tail(const std::string& text) {
+  for (std::size_t back = 1; back <= 3 && back <= text.size(); ++back) {
+    const auto c = static_cast<unsigned char>(text[text.size() - back]);
+    if ((c & 0xC0) == 0x80) continue;  // 이어지는 바이트
+    const std::size_t need = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
+    return need > back ? back : 0;
+  }
+  return 0;
+}
+
+// fork 뒤 자식에서: 엔진이 막아 둔 시그널 · 무시하는 SIGPIPE 를 셸에 물려주지 않는다 (exec 를 건너 이어지므로)
+void reset_child_signals() {
+  sigset_t none;
+  sigemptyset(&none);
+  sigprocmask(SIG_SETMASK, &none, nullptr);
+  signal(SIGPIPE, SIG_DFL);
+}
+
+// fork 뒤 자식에서: 엔진의 소켓 · 파일 (CLOEXEC 아닌 것) 을 셸에 물려주지 않는다 — 물려주면 엔진을 다시 켤 때 포트가 아직 잡혀 있다
+void close_inherited_fds() {
+#ifdef SYS_close_range
+  if (syscall(SYS_close_range, 3U, ~0U, 0U) == 0) return;
+#endif
+  for (int fd = 3; fd < 4096; ++fd) close(fd);
+}
+
+int exit_code_of(int status) {
+  if (WIFEXITED(status)) return WEXITSTATUS(status);
+  if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
+  return -1;
+}
+
+msgs::String reply_error(const std::string& error) {
+  Json reply = Json::object();
+  reply["ok"] = false;
+  reply["error"] = error;
+  return msgs::String{reply.dump()};
+}
 
 constexpr int kGpuEvery = 5;  // nvidia-smi 는 프로세스를 띄우므로 샘플 5번에 한 번
 
@@ -216,11 +275,224 @@ std::optional<ResourceSample> parse_resources(const msgs::DiagnosticArray& array
   return std::nullopt;
 }
 
-ResourceMonitor::ResourceMonitor(srf::Context& context, std::string topic, double period)
-    : srf::Node(context, "resource_monitor"), topic_(std::move(topic)) {
+CommandResult run_command(const std::string& command, double timeout_s, std::size_t max_bytes) {
+  CommandResult result;
+  const auto start = std::chrono::steady_clock::now();
+  const auto deadline = start + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(timeout_s));
+  int fds[2];
+  if (pipe(fds) != 0) {
+    result.output = std::string("pipe: ") + std::strerror(errno);
+    return result;
+  }
+  const pid_t pid = fork();
+  if (pid < 0) {
+    result.output = std::string("fork: ") + std::strerror(errno);
+    close(fds[0]);
+    close(fds[1]);
+    return result;
+  }
+  if (pid == 0) {  // 자식: async-signal-safe 만
+    setpgid(0, 0);
+    reset_child_signals();
+    const int null = open("/dev/null", O_RDONLY);
+    if (null >= 0) dup2(null, 0);
+    dup2(fds[1], 1);
+    dup2(fds[1], 2);
+    close_inherited_fds();
+    execl("/bin/sh", "sh", "-c", command.c_str(), static_cast<char*>(nullptr));
+    _exit(127);
+  }
+  setpgid(pid, pid);  // 자식이 아직 안 했어도 kill(-pid) 가 그룹을 찾게
+  close(fds[1]);
+  fcntl(fds[0], F_SETFL, fcntl(fds[0], F_GETFL) | O_NONBLOCK);
+  const auto drain = [&] {
+    char buffer[4096];
+    ssize_t count = 0;
+    while ((count = read(fds[0], buffer, sizeof(buffer))) > 0) {
+      const std::size_t room = max_bytes - std::min(max_bytes, result.output.size());
+      result.output.append(buffer, std::min(room, static_cast<std::size_t>(count)));
+      if (static_cast<std::size_t>(count) > room) result.truncated = true;  // 넘친 것은 버리며 계속 읽는다 (자식이 쓰다 막히지 않게)
+    }
+    return count == 0;  // EOF
+  };
+  int status = 0;
+  bool eof = false;
+  for (;;) {
+    pollfd item{fds[0], POLLIN, 0};
+    poll(eof ? nullptr : &item, eof ? 0 : 1, 50);
+    if (!eof) eof = drain();
+    if (waitpid(pid, &status, WNOHANG) == pid) {
+      drain();
+      result.exit_code = exit_code_of(status);
+      break;
+    }
+    if (std::chrono::steady_clock::now() >= deadline) {
+      kill(-pid, SIGKILL);
+      waitpid(pid, &status, 0);
+      drain();
+      result.timed_out = true;
+      result.exit_code = exit_code_of(status);
+      break;
+    }
+  }
+  close(fds[0]);
+  if (result.truncated) result.output.resize(result.output.size() - utf8_incomplete_tail(result.output));
+  result.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+  return result;
+}
+
+ResourceMonitor::ResourceMonitor(srf::Context& context, std::string topic, double period, double terminal_idle_s)
+    : srf::Node(context, "resource_monitor"), topic_(std::move(topic)), terminal_idle_s_(terminal_idle_s) {
   char host[256] = {0};
   if (gethostname(host, sizeof(host) - 1) == 0) hostname_ = host;
   timer_ = create_timer(period > 0.0 ? period : 1.0, [this] { sample(); });
+  create_service<msgs::String, msgs::String>("system/command", [this](const msgs::String& request) {
+    const auto json = Json::parse(request.data);
+    const std::string command = json && json->is_object() ? (*json)["cmd"].as_string() : "";
+    if (command.empty()) return reply_error(R"(요청은 {"cmd":"셸 명령", "timeout_s":30})");
+    const double timeout = std::clamp((*json)["timeout_s"].as_double(30.0), 0.1, 3600.0);
+    logger().info("system/command: %s", command.c_str());
+    const CommandResult result = run_command(command, timeout);
+    Json reply = Json::object();
+    reply["ok"] = !result.timed_out && result.exit_code == 0;
+    reply["exit_code"] = result.exit_code;
+    reply["output"] = result.output;
+    reply["ms"] = std::round(result.ms);
+    if (result.timed_out) reply["timed_out"] = true;
+    if (result.truncated) reply["truncated"] = true;
+    return msgs::String{reply.dump()};
+  });
+  for (const char* method : {"open", "in", "resize", "close"}) {
+    create_service<msgs::String, msgs::String>(std::string("system/terminal/") + method,
+                                               [this, method](const msgs::String& request) { return terminal_call(method, request); });
+  }
+  terminal_timer_ = create_timer(0.04, [this] { pump_terminals(); });
+}
+
+ResourceMonitor::~ResourceMonitor() {
+  std::lock_guard<std::mutex> lock(terminals_mutex_);
+  for (auto& [id, terminal] : terminals_) {
+    kill(-terminal.pid, SIGKILL);
+    close(terminal.fd);
+    waitpid(terminal.pid, nullptr, 0);
+  }
+  terminals_.clear();
+}
+
+msgs::String ResourceMonitor::terminal_call(const std::string& method, const msgs::String& request) {
+  const auto parsed = Json::parse(request.data);
+  if (!parsed || !parsed->is_object()) return reply_error("요청은 JSON 객체");
+  const Json& json = *parsed;
+  winsize size{};
+  size.ws_col = static_cast<unsigned short>(std::clamp<std::int64_t>(json["cols"].as_int(80), 10, 500));
+  size.ws_row = static_cast<unsigned short>(std::clamp<std::int64_t>(json["rows"].as_int(24), 4, 200));
+  Json reply = Json::object();
+  reply["ok"] = true;
+  std::lock_guard<std::mutex> lock(terminals_mutex_);
+  if (method == "open") {
+    if (terminals_.size() >= kMaxTerminals) return reply_error("터미널이 이미 " + std::to_string(kMaxTerminals) + " 개");
+    // fork 뒤 자식은 async-signal-safe 만 쓰므로 셸 · 환경은 미리 만든다
+    const char* shell_env = std::getenv("SHELL");
+    const std::string shell = shell_env != nullptr && access(shell_env, X_OK) == 0 ? shell_env
+                              : access("/bin/bash", X_OK) == 0                     ? "/bin/bash"
+                                                                                   : "/bin/sh";
+    const char* home = std::getenv("HOME");
+    std::vector<std::string> env;
+    for (char** item = environ; *item != nullptr; ++item) {
+      if (std::strncmp(*item, "TERM=", 5) != 0) env.emplace_back(*item);
+    }
+    env.emplace_back("TERM=xterm-256color");
+    std::vector<char*> envp;
+    for (auto& item : env) envp.push_back(item.data());
+    envp.push_back(nullptr);
+    std::string login = "-l";
+    char* argv[] = {const_cast<char*>(shell.c_str()), login.data(), nullptr};
+    int fd = -1;
+    const pid_t pid = forkpty(&fd, nullptr, nullptr, &size);
+    if (pid < 0) return reply_error(std::string("forkpty: ") + std::strerror(errno));
+    if (pid == 0) {
+      reset_child_signals();
+      close_inherited_fds();
+      if (home != nullptr && chdir(home) != 0) {}
+      execve(shell.c_str(), argv, envp.data());
+      _exit(127);
+    }
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+    fcntl(fd, F_SETFD, FD_CLOEXEC);  // 다른 터미널 · 명령의 자식에 새지 않게
+    const int id = next_terminal_++;
+    terminals_[id] = Terminal{pid, fd, std::chrono::steady_clock::now(), {}, false};
+    logger().info("system/terminal: %d 열림 (%s, pid %d)", id, shell.c_str(), static_cast<int>(pid));
+    reply["id"] = id;
+    return msgs::String{reply.dump()};
+  }
+  const auto found = terminals_.find(static_cast<int>(json["id"].as_int(-1)));
+  if (found == terminals_.end() || found->second.closing) return reply_error("없는 터미널 id");
+  Terminal& terminal = found->second;
+  terminal.last_input = std::chrono::steady_clock::now();
+  if (method == "in") {
+    const std::string data = json["data"].as_string();
+    std::size_t written = 0;
+    for (int tries = 0; written < data.size() && tries < 100; ++tries) {  // 셸이 못 받고 있으면 (EAGAIN) 잠깐씩 기다린다
+      const ssize_t count = write(terminal.fd, data.data() + written, data.size() - written);
+      if (count > 0) {
+        written += static_cast<std::size_t>(count);
+      } else if (count < 0 && errno != EAGAIN && errno != EINTR) {
+        return reply_error(std::string("write: ") + std::strerror(errno));
+      } else {
+        usleep(10000);
+      }
+    }
+    reply["written"] = static_cast<std::int64_t>(written);
+  } else if (method == "resize") {
+    ioctl(terminal.fd, TIOCSWINSZ, &size);
+  } else {  // close: 다음 pump 가 죽이고 {id, exit} 를 낸다
+    terminal.closing = true;
+  }
+  return msgs::String{reply.dump()};
+}
+
+void ResourceMonitor::pump_terminals() {
+  std::vector<msgs::String> out;
+  {
+    std::lock_guard<std::mutex> lock(terminals_mutex_);
+    const auto now_time = std::chrono::steady_clock::now();
+    for (auto it = terminals_.begin(); it != terminals_.end();) {
+      Terminal& terminal = it->second;
+      int status = 0;
+      const bool exited = waitpid(terminal.pid, &status, WNOHANG) == terminal.pid;  // 먼저 보고 읽는다 — 끝나기 직전 출력도 남김없이
+      char buffer[16384];
+      ssize_t count = 0;
+      while (terminal.pending.size() < kTerminalChunk && (count = read(terminal.fd, buffer, sizeof(buffer))) > 0) {
+        terminal.pending.append(buffer, static_cast<std::size_t>(count));
+      }
+      const std::size_t ready = terminal.pending.size() - utf8_incomplete_tail(terminal.pending);
+      if (ready > 0) {
+        Json message = Json::object();
+        message["id"] = it->first;
+        message["data"] = terminal.pending.substr(0, ready);
+        out.push_back(msgs::String{message.dump()});
+        terminal.pending.erase(0, ready);
+      }
+      const bool idle = std::chrono::duration<double>(now_time - terminal.last_input).count() > terminal_idle_s_;
+      if (!exited && !idle && !terminal.closing) {
+        ++it;
+        continue;
+      }
+      if (!exited) {
+        kill(-terminal.pid, SIGKILL);
+        waitpid(terminal.pid, &status, 0);
+      }
+      close(terminal.fd);
+      Json message = Json::object();
+      message["id"] = it->first;
+      message["exit"] = exit_code_of(status);
+      if (!exited) message["reason"] = terminal.closing ? "close" : "idle";
+      out.push_back(msgs::String{message.dump()});
+      logger().info("system/terminal: %d 닫힘 (%s)", it->first, exited ? "셸 끝" : terminal.closing ? "close" : "입력 없음");
+      it = terminals_.erase(it);
+    }
+  }
+  for (auto& message : out) publish<msgs::String>("system/terminal/out", std::move(message), srf::QOS_DEFAULT);
 }
 
 void ResourceMonitor::sample() {
