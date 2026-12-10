@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <functional>
@@ -416,6 +417,15 @@ SRF_TEST(system_command_exit_code_timeout_and_truncation) {
   close(leak[0]);
   close(leak[1]);
 #endif
+  {  // 서비스 응답도 선 위 문자열 한계 (65535) 안으로 — 넘으면 잘려 JSON 이 깨진다
+    srf::Context context;
+    srf::nodes::ResourceMonitor monitor(context, "diagnostics", 1.0);
+    const auto reply = context.services().call<srf::msgs::String, srf::msgs::String>(
+        "system/command", srf::msgs::String{R"({"cmd":"head -c 100000 /dev/zero | tr '\\0' '\\033'"})"});
+    CHECK(reply.data.size() < 65535);
+    const auto json = srf::Json::parse(reply.data);
+    CHECK(json.has_value() && (*json)["truncated"].as_bool());
+  }
   const auto background = run_command("sleep 3 & echo started", 5.0);  // 뒤로 돌린 자식이 출력 파이프를 쥐고 있어도 sh 가 끝나면 돌아온다
   CHECK(background.ms < 1500.0);
   CHECK_EQ(std::string("started\n"), background.output);
@@ -429,12 +439,14 @@ SRF_TEST(system_terminal_echo_read_close_and_idle) {
   std::mutex mutex;
   std::map<int, std::string> output;
   std::map<int, srf::Json> exits;
+  std::size_t biggest = 0;  // 출력 메시지 하나의 최대 바이트
   auto subscription = context.topics().subscribe<srf::msgs::String>("system/terminal/out", [&](const srf::msgs::String& message) {
     const auto json = srf::Json::parse(message.data);
     std::lock_guard<std::mutex> lock(mutex);
+    biggest = std::max(biggest, message.data.size());
     const int id = static_cast<int>((*json)["id"].as_int());
     if (json->contains("exit")) exits[id] = *json; else output[id] += (*json)["data"].as_string();
-  });
+  }, srf::QOS_KEEP_ALL);  // 큰 출력은 한 번에 여러 조각 — 버리지 않게 (viz-web 도 깊게 받는다)
   srf::nodes::ResourceMonitor monitor(context, "diagnostics", 1.0, 1.0);
   const auto call = [&](const std::string& name, const std::string& body) {
     return *srf::Json::parse(context.services().call<srf::msgs::String, srf::msgs::String>("system/terminal/" + name, srf::msgs::String{body}).data);
@@ -457,6 +469,16 @@ SRF_TEST(system_terminal_echo_read_close_and_idle) {
   std::this_thread::sleep_for(std::chrono::milliseconds(200));
   call("in", R"({"id":)" + std::to_string(id) + R"(,"data":"abc\n"})");
   CHECK(wait_for([&] { return output[id].find("got-abc") != std::string::npos; }));
+  // viz 는 입력을 토픽으로 보낸다 (응답 없음)
+  context.topics().publish<srf::msgs::String>("system/terminal/in", srf::msgs::String{R"({"id":)" + std::to_string(id) + R"(,"data":"echo topic$((6*7))\n"})"});
+  CHECK(wait_for([&] { return output[id].find("topic42") != std::string::npos; }));
+  // 큰 출력은 선 위 문자열 한계 (65535) 안의 조각으로 나뉘어 빠짐없이 온다
+  call("in", R"({"id":)" + std::to_string(id) + R"(,"data":"head -c 200000 /dev/zero | tr '\\0' a; echo; echo big-$((1+1))-done\n"})");
+  CHECK(wait_for([&] { return output[id].find("big-2-done") != std::string::npos; }));  // 입력 메아리에는 없는 글자 — 명령이 끝났다
+  const auto as = std::count(output[id].begin(), output[id].end(), 'a');
+  if (as < 200000) std::printf("    'a' %ld 개만 왔다\n", static_cast<long>(as));
+  CHECK(as >= 200000);
+  CHECK(biggest < 65535);
   CHECK(call("resize", R"({"id":)" + std::to_string(id) + R"(,"cols":120,"rows":40})")["ok"].as_bool());
   CHECK(call("close", R"({"id":)" + std::to_string(id) + "}")["ok"].as_bool());
   CHECK(wait_for([&] { return exits.count(id) != 0; }));

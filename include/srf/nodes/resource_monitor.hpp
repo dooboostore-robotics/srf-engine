@@ -72,7 +72,8 @@ struct CommandResult {
 // 이 장비에 명령을 내리는 서비스도 둔다 (인증은 연결 토큰 --token / SRF_TOKEN 뿐 — 붙을 수 있으면 셸을 쓸 수 있다):
 //   system/command {cmd, timeout_s=30} → {ok, exit_code, output(앞 64 KB), ms, timed_out?, truncated?}
 //   system/terminal/open {cols, rows} → {ok, id}  PTY 셸 ($SHELL -l, 작업 폴더 $HOME)
-//   system/terminal/in {id, data} · resize {id, cols, rows} · close {id}
+//   system/terminal/in {id, data} · resize {id, cols, rows} · close {id}. 입력은 토픽 system/terminal/in ({id, data}, 응답 없음) 으로도 — viz 는 이쪽
+//   (문자열은 선 위에서 65535 바이트까지라 응답 · 출력 조각은 그 안으로 자른다)
 //   토픽 system/terminal/out: {id, data} (40 ms 마다 모아서) · 셸이 끝나면 {id, exit, reason?}. terminal_idle_s 동안 입력이 없으면 닫는다.
 class ResourceMonitor final : public srf::Node {
  public:

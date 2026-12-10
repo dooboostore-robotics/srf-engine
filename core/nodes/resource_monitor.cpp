@@ -39,7 +39,10 @@ namespace srf::nodes {
 namespace {
 
 constexpr int kMaxTerminals = 8;
-constexpr std::size_t kTerminalChunk = 256 * 1024;  // 한 번 (40 ms) 에 보내는 최대 — 남으면 다음 번에
+constexpr std::size_t kTerminalRead = 64 * 1024;  // 한 번 (40 ms) 에 읽는 최대 — 남으면 다음 번에
+// 메시지 하나에 담는 출력. 선 위 문자열은 65535 바이트까지라 (rpc_codec Writer::str) JSON 이스케이프 (최악 6 배) 를 쳐도 넘지 않게
+constexpr std::size_t kTerminalChunk = 8 * 1024;
+constexpr std::size_t kReplyMax = 60000;
 
 // 끝에 잘린 UTF-8 글자의 바이트 수 (0 = 온전). 웹은 문자열을 UTF-8 로 풀기 때문에 글자 중간에서 자르지 않는다
 std::size_t utf8_incomplete_tail(const std::string& text) {
@@ -356,16 +359,26 @@ ResourceMonitor::ResourceMonitor(srf::Context& context, std::string topic, doubl
     Json reply = Json::object();
     reply["ok"] = !result.timed_out && result.exit_code == 0;
     reply["exit_code"] = result.exit_code;
-    reply["output"] = result.output;
     reply["ms"] = std::round(result.ms);
     if (result.timed_out) reply["timed_out"] = true;
-    if (result.truncated) reply["truncated"] = true;
-    return msgs::String{reply.dump()};
+    std::string output = result.output;
+    bool truncated = result.truncated;
+    for (;;) {  // 응답 문자열이 선 위 한계 (65535) 를 넘으면 잘려 JSON 이 깨진다 — 출력을 줄여 맞춘다
+      reply["output"] = output;
+      if (truncated) reply["truncated"] = true;
+      std::string text = reply.dump();
+      if (text.size() <= kReplyMax) return msgs::String{std::move(text)};
+      output.resize(output.size() * 3 / 4);
+      output.resize(output.size() - utf8_incomplete_tail(output));
+      truncated = true;
+    }
   });
   for (const char* method : {"open", "in", "resize", "close"}) {
     create_service<msgs::String, msgs::String>(std::string("system/terminal/") + method,
                                                [this, method](const msgs::String& request) { return terminal_call(method, request); });
   }
+  // 입력은 토픽으로도 받는다 (viz): 서비스는 로봇의 RPC 스레드 하나를 같이 써서 다른 느린 서비스 뒤에 줄을 서고 5 s 에 끊긴다. 토픽은 순서대로, 버리지 않게
+  subscribe<msgs::String>("system/terminal/in", [this](const msgs::String& message) { (void)terminal_call("in", message); }, srf::QOS_KEEP_ALL);
   terminal_timer_ = create_timer(0.04, [this] { pump_terminals(); });
 }
 
@@ -462,17 +475,20 @@ void ResourceMonitor::pump_terminals() {
       const bool exited = waitpid(terminal.pid, &status, WNOHANG) == terminal.pid;  // 먼저 보고 읽는다 — 끝나기 직전 출력도 남김없이
       char buffer[16384];
       ssize_t count = 0;
-      while (terminal.pending.size() < kTerminalChunk && (count = read(terminal.fd, buffer, sizeof(buffer))) > 0) {
+      while (terminal.pending.size() < kTerminalRead && (count = read(terminal.fd, buffer, sizeof(buffer))) > 0) {
         terminal.pending.append(buffer, static_cast<std::size_t>(count));
       }
       const std::size_t ready = terminal.pending.size() - utf8_incomplete_tail(terminal.pending);
-      if (ready > 0) {
+      for (std::size_t sent = 0; sent < ready;) {
+        std::size_t size = std::min(kTerminalChunk, ready - sent);
+        if (sent + size < ready) size -= utf8_incomplete_tail(terminal.pending.substr(sent, size));  // 조각도 글자 중간에서 자르지 않는다
         Json message = Json::object();
         message["id"] = it->first;
-        message["data"] = terminal.pending.substr(0, ready);
+        message["data"] = terminal.pending.substr(sent, size);
         out.push_back(msgs::String{message.dump()});
-        terminal.pending.erase(0, ready);
+        sent += size;
       }
+      terminal.pending.erase(0, ready);
       const bool idle = std::chrono::duration<double>(now_time - terminal.last_input).count() > terminal_idle_s_;
       if (!exited && !idle && !terminal.closing) {
         ++it;
@@ -492,7 +508,8 @@ void ResourceMonitor::pump_terminals() {
       it = terminals_.erase(it);
     }
   }
-  for (auto& message : out) publish<msgs::String>("system/terminal/out", std::move(message), srf::QOS_DEFAULT);
+  // 깊게: 선이 잠깐 막혀도 (Wi-Fi · 카메라 영상) 출력 조각을 버리지 않게 (KEEP_LAST 10 이면 오래된 것부터 버린다)
+  for (auto& message : out) publish<msgs::String>("system/terminal/out", std::move(message), srf::QoS{200});
 }
 
 void ResourceMonitor::sample() {
