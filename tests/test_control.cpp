@@ -12,9 +12,12 @@
 #include "srf/nodes/moveit/move_group.hpp"
 #include "srf/nodes/moveit/moveit_executor.hpp"
 #include "srf/nodes/moveit/moveit_planner.hpp"
+#include "srf/nodes/arm_servo.hpp"
 #include "srf/msgs/control_msgs.hpp"
 #include "srf/msgs/moveit_msgs.hpp"
 #include "srf/node.hpp"
+#include "srf/qos.hpp"
+#include "srf/time/time.hpp"
 #include "srf/control/controller_manager.hpp"
 #include "srf/urdf.hpp"
 
@@ -523,5 +526,125 @@ SRF_TEST(arm_chain_analytic_ik_roundtrip) {
   for (std::size_t i = 0; i < 4; ++i) {
     CHECK(solution[i] >= chain->lower[i] - 1e-9);
     CHECK(solution[i] <= chain->upper[i] + 1e-9);
+  }
+}
+
+// arm_servo 의 한 걸음: 속도·가속 한계를 지키고, 넘어가지 않고 목표에 서며, 반대로 바뀐 목표에는 감속 뒤 돌아선다
+SRF_TEST(arm_servo_step_limits) {
+  const double dt = 0.01, vmax = 1.0, amax = 4.0;
+  srf::nodes::ServoAxis axis;
+  int steps = 0;
+  for (; steps < 1000 && (axis.position != 1.0 || axis.velocity != 0.0); ++steps) {
+    const auto next = srf::nodes::servo_step(axis, 1.0, dt, vmax, amax);
+    CHECK(std::abs(next.velocity) <= vmax + 1e-9);
+    CHECK(std::abs(next.velocity - axis.velocity) <= 2.0 * amax * dt + 1e-9);  // 마지막 붙임만 2·a·dt 까지
+    CHECK(next.position <= 1.0 + 1e-12);
+    axis = next;
+  }
+  CHECK_NEAR(1.0, axis.position, 0.0);
+  CHECK_NEAR(0.0, axis.velocity, 0.0);
+  CHECK(steps < 150);  // 이론값 1.25 s (가속 0.25 · 등속 0.75 · 감속 0.25)
+
+  // 최고속으로 + 쪽에 가다가 목표가 뒤로 바뀌면: 한 걸음에 a·dt 만 줄인다
+  axis = {0.0, vmax};
+  const auto turn = srf::nodes::servo_step(axis, -1.0, dt, vmax, amax);
+  CHECK_NEAR(vmax - amax * dt, turn.velocity, 1e-9);
+  for (int i = 0; i < 1000; ++i) axis = srf::nodes::servo_step(axis, -1.0, dt, vmax, amax);
+  CHECK_NEAR(-1.0, axis.position, 0.0);
+  CHECK_NEAR(0.0, axis.velocity, 0.0);
+}
+
+// arm_servo 노드: 잰 자세에서 시작 (튀지 않음) · 그리퍼 유지 · 끝점 목표는 IK · 입력이 끊기면 서고 내기를 멈춘다
+SRF_TEST(arm_servo_follows_and_releases) {
+  auto time_source = std::make_shared<srf::SimulatedTimeSource>();
+  srf::Context::Options options;
+  options.time_source = time_source;
+  srf::Context context(options);
+  srf::nodes::ArmServo servo(context, "arm_servo");
+  srf::Node io(context, "arm_servo_io");
+  std::vector<srf::msgs::JointState> out;
+  auto sub = io.subscribe<srf::msgs::JointState>("arm_joint_command_servo", [&](const srf::msgs::JointState& m) { out.push_back(m); });
+  srf::msgs::String description;
+  description.data = kOpenManipulatorUrdf;
+  io.publish("robot_description", description, srf::QOS_LATCHED);
+  srf::msgs::JointState measured;
+  measured.name = {"joint1", "joint2", "joint3", "joint4", "gripper_left_joint"};
+  measured.position = {0.2, 0.0, 0.0, 0.0, 0.01};
+  io.publish("joint_states", measured);
+  srf::msgs::JointState target;
+  target.position = {0.7, 0.0, 0.0, 0.0};
+  double t = 0.0;
+  for (; t < 1.5; t += 0.01) {
+    if (t < 1.0) io.publish("arm_servo/joint_target", target);
+    time_source->set(t + 0.01);
+  }
+  CHECK(!out.empty());
+  if (out.empty()) return;
+  CHECK_NEAR(0.2, out.front().position[0], 1e-3);  // 잰 자세에서 시작
+  CHECK_EQ(std::size_t{5}, out.front().position.size());
+  CHECK_NEAR(0.01, out.front().position[4], 1e-12);  // 그리퍼 유지
+  CHECK_NEAR(0.7, out.back().position[0], 1e-9);
+  const std::size_t count = out.size();
+  t += 1.0;
+  time_source->set(t);
+  CHECK_EQ(count, out.size());  // 섰다 → 내지 않는다 (mux 가 MoveIt 으로)
+
+  // 끝점 목표: FK 로 만든 점을 따라가 그 자세에 닿는다
+  std::string error;
+  const auto chain = srf::manipulation::ArmChain::from_urdf(srf::parse_urdf(kOpenManipulatorUrdf), "base_link", "end_effector_link",
+                                                            {"joint1", "joint2", "joint3", "joint4"}, error);
+  CHECK(chain.has_value());
+  if (!chain) return;
+  const std::array<double, 4> q{0.3, -0.4, 0.6, 0.5};
+  const auto tip = chain->tcp(q);
+  srf::msgs::String point;
+  point.data = "{\"x\":" + std::to_string(tip.x) + ",\"y\":" + std::to_string(tip.y) + ",\"z\":" + std::to_string(tip.z) +
+               ",\"pitch\":" + std::to_string(q[1] + q[2] + q[3]) + "}";
+  for (double end = t + 3.0; t < end; t += 0.01) {
+    io.publish("arm_servo/target", point);
+    time_source->set(t + 0.01);
+  }
+  const auto& last = out.back().position;
+  const auto reached = chain->tcp({last[0], last[1], last[2], last[3]});
+  CHECK_NEAR(tip.x, reached.x, 1e-4);
+  CHECK_NEAR(tip.y, reached.y, 1e-4);
+  CHECK_NEAR(tip.z, reached.z, 1e-4);
+}
+
+// joint1 원점을 z축 180° 돌린 팔 (q1 = 0 이 몸 뒤를 본다 — srf-recycling-ws 2026-12-09): 폐형해가 그대로 쓰이고 FK 와 맞는다
+SRF_TEST(arm_chain_ik_rotated_joint1_origin) {
+  std::string urdf = kOpenManipulatorUrdf;
+  const std::string from = R"(<origin xyz="0.012 0 0.017" rpy="0 0 0"/><axis xyz="0 0 1"/>)";
+  const auto at = urdf.find(from);
+  CHECK(at != std::string::npos);
+  if (at == std::string::npos) {
+    return;
+  }
+  urdf.replace(at, from.size(), R"(<origin xyz="0.012 0 0.017" rpy="0 0 3.141592653589793"/><axis xyz="0 0 1"/>)");
+  std::string error;
+  auto chain = srf::manipulation::ArmChain::from_urdf(
+      srf::parse_urdf(urdf), "base_link", "end_effector_link", {"joint1", "joint2", "joint3", "joint4"}, error);
+  CHECK(chain.has_value());
+  if (!chain) {
+    return;
+  }
+  CHECK(chain->fk({0.0, 0.0, 0.0, 0.0}).translation.x < 0.0);  // q1 = 0 → 뒤
+  const std::array<std::array<double, 4>, 4> samples{{
+      {0.0, -1.0, 0.3, 0.7},
+      {0.5, -1.2, 1.0, 0.5},
+      {-1.0, 0.3, -0.5, 0.6},
+      {2.5, -0.9, 0.4, 0.9},  // 앞쪽 왼편
+  }};
+  for (const auto& q : samples) {
+    const double pitch = q[1] + q[2] + q[3];
+    const auto target = chain->tcp(q);
+    std::array<double, 4> solution{};
+    std::string why;
+    CHECK(chain->ik(target, pitch, {0.0, 0.0, 0.0, 0.0}, solution, why));
+    const auto tip = chain->fk(solution);
+    CHECK_NEAR(target.x, tip.translation.x, 1e-6);
+    CHECK_NEAR(target.y, tip.translation.y, 1e-6);
+    CHECK_NEAR(target.z, tip.translation.z, 1e-6);
+    CHECK_NEAR(pitch, chain->pitch_down(solution), 1e-6);
   }
 }

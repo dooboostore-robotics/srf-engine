@@ -28,7 +28,8 @@ std::optional<std::array<double, 4>> preset_goal(const std::string& text) {
     return std::array<double, 4>{0.5000, -1.7500, 1.3500, 0.8000};
   }
   if (mode == "stow") {
-    return std::array<double, 4>{0.0, -1.7500, 1.3440, 0.9023};
+    // 2026-12-10 실기에서 토크 풀고 손으로 둔 자세 (joint1 0 = 앞)
+    return std::array<double, 4>{-0.0614, -2.0747, 1.5248, 0.6427};
   }
   return std::nullopt;
 }

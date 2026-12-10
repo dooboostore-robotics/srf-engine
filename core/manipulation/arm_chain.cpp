@@ -473,6 +473,16 @@ bool identity_rotation(const msgs::Quaternion& q) {
          std::abs(q.w - 1.0) < 1e-9;
 }
 
+// z축 회전뿐인 쿼터니언이면 그 yaw (아니면 nullopt). joint1 원점이 돌아 있는 URDF (q1=0 이 뒤를 보게 한 팔) 용.
+std::optional<double> yaw_only(const msgs::Quaternion& q) {
+  if (std::abs(q.x) > 1e-9 || std::abs(q.y) > 1e-9) {
+    return std::nullopt;
+  }
+  return 2.0 * std::atan2(q.z, q.w);
+}
+
+double wrap_angle(double a) { return std::atan2(std::sin(a), std::cos(a)); }
+
 // OpenMANIPULATOR-X 전용 폐형해.
 // URDF(turtlebot3_manipulation)의 기하가 확인될 때만 적용하고, 아니면 -1(수치 IK 폴백).
 //   q1: base z축 yaw, q2/q3/q4: y축 pitch. pitch_down = q2+q3+q4.
@@ -488,13 +498,15 @@ int analytic_ik(const ArmChain& chain, const msgs::Vector3& target, double desir
     return -1;
   }
   // segments: [0] base_fixed, [1..4] joint1..joint4, [5] end_effector_joint.
+  //   joint1 원점만 z축으로 돌아 있어도 된다 (q1 = 0 이 그 yaw 를 본다).
   for (std::size_t i = 0; i < 6; ++i) {
-    if (!identity_rotation(chain.segments[i].origin.rotation)) {
+    if (i == 1 ? !yaw_only(chain.segments[i].origin.rotation)
+               : !identity_rotation(chain.segments[i].origin.rotation)) {
       return -1;
     }
   }
-  if (!identity_rotation(chain.base_to_proximal.rotation) ||
-      !identity_rotation(chain.proximal_joint_origin.rotation)) {
+  const auto zero_yaw = yaw_only(chain.proximal_joint_origin.rotation);
+  if (!identity_rotation(chain.base_to_proximal.rotation) || !zero_yaw) {
     return -1;
   }
   for (std::size_t i = 1; i <= 4; ++i) {
@@ -539,7 +551,8 @@ int analytic_ik(const ArmChain& chain, const msgs::Vector3& target, double desir
   const double dy_target = target.y - q1y;
   // 접근 방향(q1)은 두 가지다: radial>0(q1)과 radial<0(q1+π). 팔을 접으면
   // 베이스 뒤쪽도 q1을 돌리지 않고 닿을 수 있으므로 둘 다 시도한다.
-  const double q1_primary = std::atan2(dy_target, dx_target);
+  //   q1 은 joint1 원점 yaw (zero_yaw) 를 뺀 관절 값, 팔 방향 (base) 은 q1 + zero_yaw.
+  const double q1_primary = wrap_angle(std::atan2(dy_target, dx_target) - *zero_yaw);
   const double q1_secondary =
       q1_primary > 0.0 ? q1_primary - kPi : q1_primary + kPi;
   const double l2 = std::hypot(chain.segments[3].origin.translation.x,
@@ -567,7 +580,8 @@ int analytic_ik(const ArmChain& chain, const msgs::Vector3& target, double desir
       continue;
     }
     q1_inside = true;
-    const double radial = dx_target * std::cos(q1) + dy_target * std::sin(q1);
+    const double radial =
+        dx_target * std::cos(q1 + *zero_yaw) + dy_target * std::sin(q1 + *zero_yaw);
     // wrist(joint4) 위치 = TCP - L4 * tool_x. tool_x = (cos pitch, 0, -sin pitch).
     const double wrist_r = radial - l4 * c;
     const double wrist_z = target.z + l4 * s;
@@ -735,8 +749,9 @@ bool ArmChain::ik(const msgs::Vector3& target, double desired_pitch, const std::
 
   // q1 초기 추정: link1 평면에서 목표 방향.
   const msgs::Vector3 in_proximal = tfmath::apply(tfmath::inverse(base_to_proximal), target);
-  const double q1_guess =
-      std::atan2(in_proximal.y, in_proximal.x - proximal_joint_origin.translation.x);
+  const double q1_guess = wrap_angle(
+      std::atan2(in_proximal.y, in_proximal.x - proximal_joint_origin.translation.x) -
+      yaw_only(proximal_joint_origin.rotation).value_or(0.0));
 
   const auto evaluate = [this](const std::array<double, 4>& q) {
     const msgs::Transform tip = fk(q);
