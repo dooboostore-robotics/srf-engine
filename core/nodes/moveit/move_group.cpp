@@ -20,14 +20,6 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 
-bool is_preset_name(const std::string& text) {
-  std::string mode = srf::strings::trim(text);
-  for (char& character : mode) {
-    character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
-  }
-  return mode == "home" || mode == "stow";
-}
-
 bool parse_double(const std::string& text, double& value) {
   try {
     std::size_t used = 0;
@@ -613,9 +605,9 @@ void MoveGroup::on_target(const msgs::String& message) {
 }
 
 void MoveGroup::on_preset(const msgs::String& message) {
-  if (!is_preset_name(message.data)) {
+  if (srf::strings::trim(message.data).empty()) {  // 이름이 있는지는 planner 가 본다 (pose_names — "자세 없음: …")
     std::lock_guard<std::mutex> lock(mutex_);
-    publish_status_locked("Preset 오류: home|stow");
+    publish_status_locked("Preset 오류: 자세 이름이 없다");
     return;
   }
   {

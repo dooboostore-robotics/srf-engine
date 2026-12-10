@@ -17,21 +17,12 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 
-std::optional<std::array<double, 4>> preset_goal(const std::string& text) {
+std::string preset_key(const std::string& text) {
   std::string mode = srf::strings::trim(text);
   for (char& character : mode) {
     character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
   }
-  if (mode == "home") {
-    // all-zero는 바닥을 향하고, STOW와 구분되는 안전한 기본 자세.
-    // 공식 OpenMANIPULATOR-X 리밋(joint2 >= -1.7907) 안쪽 값이어야 한다.
-    return std::array<double, 4>{0.5000, -1.7500, 1.3500, 0.8000};
-  }
-  if (mode == "stow") {
-    // 2026-12-10 실기에서 토크 풀고 손으로 둔 자세 (joint1 0 = 앞)
-    return std::array<double, 4>{-0.0614, -2.0747, 1.5248, 0.6427};
-  }
-  return std::nullopt;
+  return mode;
 }
 
 }  // namespace
@@ -67,6 +58,14 @@ MoveItPlanner::MoveItPlanner(Context& context, std::string name,
                                                      "srf_moveit/CartesianPlanner")),
       kinematics_registry_(std::move(kinematics)),
       planner_registry_(std::move(planners)) {
+  for (const auto& pose : declare_parameter<std::vector<std::string>>("pose_names", {}).value()) {
+    const auto joints = declare_parameter<std::vector<double>>("poses." + pose, {}).value();
+    if (joints.size() != 4) {
+      logger().error("MoveItPlanner: poses.%s 는 관절 4개여야 한다 (%zu개)", pose.c_str(), joints.size());
+      continue;
+    }
+    poses_[preset_key(pose)] = {joints[0], joints[1], joints[2], joints[3]};
+  }
   if (joint_names_.value().size() != 4 || lower_limits_.value().size() != 4 ||
       upper_limits_.value().size() != 4) {
     logger().error("MoveItPlanner: joint_names/lower_limits/upper_limits는 4개여야 한다");
@@ -177,9 +176,15 @@ bool MoveItPlanner::goal_from_request_locked(const msgs::moveit::PlanGoal& goal,
                                              std::array<double, 4>& joints,
                                              std::string& error) const {
   const auto& request = goal.request;
-  if (const auto preset = preset_goal(request.preset)) {
-    joints = *preset;
-    return true;
+  if (!srf::strings::trim(request.preset).empty()) {
+    if (const auto it = poses_.find(preset_key(request.preset)); it != poses_.end()) {
+      joints = it->second;
+      return true;
+    }
+    std::string have;
+    for (const auto& [name, q] : poses_) have += (have.empty() ? "" : ", ") + name;
+    error = "자세 없음: " + srf::strings::trim(request.preset) + " (있는 것: " + (have.empty() ? "없음" : have) + ")";
+    return false;
   }
   if (request.joint_goal.size() == 4) {
     for (std::size_t i = 0; i < 4; ++i) {

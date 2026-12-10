@@ -61,6 +61,8 @@ class MoveItPlanner final : public Node {
   Parameter<double> min_tcp_z_;
   Parameter<std::string> kinematics_plugin_;
   Parameter<std::string> planner_plugin_;
+  // 이름 붙은 자세 (preset): 파라미터 pose_names + poses.<이름> = [joint1~4]. 로봇 값은 그 로봇 쪽 설정이 넘긴다
+  std::map<std::string, std::array<double, 4>> poses_;
 
   KinematicsRegistry kinematics_registry_;
   PlannerRegistry planner_registry_;

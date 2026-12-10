@@ -22,7 +22,7 @@ struct MoveGroupGoal {
   double grip = -1.0;
   // 계획 속도 배율 (1.0=기본). 0.1~4.0으로 제한한다.
   double speed = 1.0;
-  // "home" | "stow" | 빈 문자열. preset이 있으면 target_pose/joint_goal보다 우선한다.
+  // 자세 이름 (moveit_planner 파라미터 pose_names · poses.<이름>) | 빈 문자열. preset이 있으면 target_pose/joint_goal보다 우선한다.
   std::string preset;
 };
 
