@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `ResourceMonitor`: closing a terminal no longer deadlocks — the pty is closed before waiting for the shell (on macOS a dying shell blocks in exit until the pty's unread output drains, which stalled every timer and service). `terminal_idle_s` is now a node parameter. `serial.cpp` includes `<cstdint>` (failed to build with GCC).
+
 ### Added
 
 - Core library split out of the srf repository as its own repository (`srf_core`, CMake target `srf::core`); depends only on the C++ standard library, pthread and zlib.

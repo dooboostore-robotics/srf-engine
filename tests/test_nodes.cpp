@@ -447,7 +447,9 @@ SRF_TEST(system_terminal_echo_read_close_and_idle) {
     const int id = static_cast<int>((*json)["id"].as_int());
     if (json->contains("exit")) exits[id] = *json; else output[id] += (*json)["data"].as_string();
   }, srf::QOS_KEEP_ALL);  // 큰 출력은 한 번에 여러 조각 — 버리지 않게 (viz-web 도 깊게 받는다)
-  srf::nodes::ResourceMonitor monitor(context, "diagnostics", 1.0, 1.0);
+  // 유휴 종료 30 s 로 에코 · 읽기 · 큰 출력을 본다: 200 kB 가 pty 로 오는 데 1 초 넘게 걸릴 수 있어, 1 s 로 두면 출력 중간에 닫혔다.
+  // 유휴 종료 자체는 아래에서 파라미터 terminal_idle_s 를 1 s 로 바꿔 본다
+  srf::nodes::ResourceMonitor monitor(context, "diagnostics", 1.0, 30.0);
   const auto call = [&](const std::string& name, const std::string& body) {
     return *srf::Json::parse(context.services().call<srf::msgs::String, srf::msgs::String>("system/terminal/" + name, srf::msgs::String{body}).data);
   };
@@ -485,6 +487,7 @@ SRF_TEST(system_terminal_echo_read_close_and_idle) {
   CHECK_EQ(std::string("close"), exits[id]["reason"].as_string());
   CHECK(!call("in", R"({"id":)" + std::to_string(id) + R"(,"data":"x"})")["ok"].as_bool());  // 닫힌 id
   // 입력이 없으면 (terminal_idle_s = 1) 닫힌다
+  context.parameters().set("resource_monitor", "terminal_idle_s", srf::ParamValue{1.0});
   const int idle = static_cast<int>(call("open", "{}")["id"].as_int());
   CHECK(wait_for([&] { return exits.count(idle) != 0; }));
   CHECK_EQ(std::string("idle"), exits[idle]["reason"].as_string());

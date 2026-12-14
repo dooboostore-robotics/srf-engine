@@ -345,7 +345,8 @@ CommandResult run_command(const std::string& command, double timeout_s, std::siz
 }
 
 ResourceMonitor::ResourceMonitor(srf::Context& context, std::string topic, double period, double terminal_idle_s)
-    : srf::Node(context, "resource_monitor"), topic_(std::move(topic)), terminal_idle_s_(terminal_idle_s) {
+    : srf::Node(context, "resource_monitor"), topic_(std::move(topic)) {
+  terminal_idle_s_ = declare_parameter<double>("terminal_idle_s", terminal_idle_s, [](const double& v) { return v > 0.0; });
   char host[256] = {0};
   if (gethostname(host, sizeof(host) - 1) == 0) hostname_ = host;
   timer_ = create_timer(period > 0.0 ? period : 1.0, [this] { sample(); });
@@ -489,16 +490,18 @@ void ResourceMonitor::pump_terminals() {
         sent += size;
       }
       terminal.pending.erase(0, ready);
-      const bool idle = std::chrono::duration<double>(now_time - terminal.last_input).count() > terminal_idle_s_;
+      const bool idle = std::chrono::duration<double>(now_time - terminal.last_input).count() > terminal_idle_s_.value();
       if (!exited && !idle && !terminal.closing) {
         ++it;
         continue;
       }
+      // Close our side of the pty before waiting: on macOS a dying shell blocks in exit until the pty's unread output
+      // drains, so waiting first deadlocks (and stalls every timer and service on this executor) — the destructor does the same.
+      close(terminal.fd);
       if (!exited) {
         kill(-terminal.pid, SIGKILL);
         waitpid(terminal.pid, &status, 0);
       }
-      close(terminal.fd);
       Json message = Json::object();
       message["id"] = it->first;
       message["exit"] = exit_code_of(status);
