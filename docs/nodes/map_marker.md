@@ -80,7 +80,7 @@ struct MapMarkers { Header header; std::vector<MapMarker> markers; std::vector<M
 - **`clear`**: clears everything and **also detaches from the current file** (used when unloading a map). The file itself is not touched.
 - **`load`**: reads that path, replaces the contents, and remembers it as the current file. **If the file doesn't exist, it succeeds with an empty list** (new map). Returns `false` on a format error.
 - **`save`**: with an empty path, writes to the current file; if there is no current file either, returns `false`. The written path becomes the current file.
-- **Autosave (`autosave`)**: when on and a current file exists, every insertion or deletion of a persistent entry is written to the file immediately. If no map has been loaded yet (no current file), entries stay in memory and are saved later when [map_catalog](map_catalog.md) saves the map.
+- **Autosave (`autosave`)**: when on and a current file exists, every insertion or deletion of a persistent entry is written to the file immediately. If no map has been loaded yet (no current file), entries stay in memory and are saved later when [map_catalog](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_catalog.md) saves the map.
 - **Expiry**: every 0.5 s, entries whose `lifetime` has passed are removed.
 - On every change, the full list is published latched with `header.frame_id = frame_id` and the current time.
 
@@ -205,7 +205,7 @@ Directly on the node object in the same process: `marker_node.upsert(update)`, `
 
 ## Related docs
 
-- [map_catalog](map_catalog.md) — ties maps to marker files; `role=start` start marker
+- [map_catalog](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_catalog.md) — ties maps to marker files; `role=start` start marker
 - [nav2](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/README.md) — costmap `keepout_filter` / `speed_filter`
 - [collision_monitor](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/collision_monitor.md) — real-time safety zones around the robot (separate from map zones)
 

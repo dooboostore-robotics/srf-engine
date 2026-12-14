@@ -5,7 +5,7 @@
 ## When to use
 
 - When **building a map** of a new place (`mode=mapping`).
-- When you want to keep track of **where the robot is** on a saved map (`mode=localization`, with [map_server](map_server.md)/[map_catalog](map_catalog.md) publishing the map).
+- When you want to keep track of **where the robot is** on a saved map (`mode=localization`, with [map_server](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_server.md)/[map_catalog](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_catalog.md) publishing the map).
 - For navigation that needs an accurate map-frame pose (`map → base_footprint`) even when wheel odometry slips.
 
 ## Flow diagram
@@ -97,7 +97,7 @@ In the following cases, **the very next match** searches wider than usual.
 | `initialpose` received with zero covariance (rough click on screen) | normal window × 5 |
 | `initialpose` with covariance | position: `max(linear_search_window, 3·σxy)`<br/>angle: `max(angular_search_window, 3·σyaw)` |
 
-`σxy = √max(cov[0], cov[7])`, `σyaw = √cov[35]`. In other words, a small covariance never narrows the search below the normal window. For example, if [map_catalog](map_catalog.md) announces a saved pose with σ 10 cm and 5°, it searches `max(0.1, 0.3) = ±0.3 m` in position and `max(6°, 15°) = ±15°` in angle.
+`σxy = √max(cov[0], cov[7])`, `σyaw = √cov[35]`. In other words, a small covariance never narrows the search below the normal window. For example, if [map_catalog](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_catalog.md) announces a saved pose with σ 10 cm and 5°, it searches `max(0.1, 0.3) = ±0.3 m` in position and `max(6°, 15°) = ±15°` in angle.
 
 ### 4. initialpose
 
@@ -170,7 +170,7 @@ nodes.push_back(std::make_unique<srf::nodes::Cartographer>(
     }));
 ```
 
-[map_catalog](map_catalog.md) switches modes for you (`map_catalog/mapping` → `mapping`, `map_catalog/load` → `localization`). To switch directly, change `mode` via `cartographer_node/set_parameters`.
+[map_catalog](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_catalog.md) switches modes for you (`map_catalog/mapping` → `mapping`, `map_catalog/load` → `localization`). To switch directly, change `mode` via `cartographer_node/set_parameters`.
 
 Status: `mode()`, `scans()` (number of accepted scans), `rejected()`, `localized()`, `map_cells()`, `map_to_odom()`.
 
@@ -184,17 +184,17 @@ Status: `mode()`, `scans()` (number of accepted scans), `rejected()`, `localized
 ## Caveats and limitations
 
 - Switching `mode` to `mapping` discards the current map and starts **a new one relative to the start point (the current odom origin)**.
-- On switching to `localization`, it sets `map_to_odom` to zero, assumes "map origin = current odom origin", and searches wide. If the robot is somewhere else, provide an `initialpose` ([map_catalog](map_catalog.md) announces the saved pose automatically).
+- On switching to `localization`, it sets `map_to_odom` to zero, assumes "map origin = current odom origin", and searches wide. If the robot is somewhere else, provide an `initialpose` ([map_catalog](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_catalog.md) announces the saved pose automatically).
 - Without TF between the scan, body, and odom, it does nothing.
 - With `tf_smoothing`, **smaller** values follow more slowly (0.1 = 10% each time). But 0 means "no smoothing (immediate)", so behavior is discontinuous near 0.
 - Maps with a rotated origin won't match.
 
 ## Related docs
 
-- [map_catalog](map_catalog.md) — map name management, mode switching, pose save/restore
-- [map_server](map_server.md) · [map_saver](map_saver.md)
+- [map_catalog](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_catalog.md) — map name management, mode switching, pose save/restore
+- [map_server](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_server.md) · [map_saver](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_saver.md)
 - [ekf](ekf.md) · [diff_drive_odometry](diff_drive_odometry.md) — `odom → base_footprint`
-- [frontier_explorer](frontier_explorer.md) — automatic exploration while mapping
+- [frontier_explorer](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/frontier_explorer.md) — automatic exploration while mapping
 
 ## Source locations
 

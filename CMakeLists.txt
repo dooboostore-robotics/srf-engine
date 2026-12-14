@@ -38,7 +38,6 @@ add_library(srf_core STATIC
   src/net/rpc.cpp
   src/msgs/rpc_builtin.cpp
   src/msgs/codec_basic.cpp
-  src/msgs/codec_nav2.cpp
   src/msgs/codec_parameters.cpp
   src/msgs/codec_control.cpp
   src/msgs/codec_actions.cpp
@@ -52,7 +51,6 @@ add_library(srf_core STATIC
   src/tf/tf.cpp
   src/tf/tf_ros.cpp
   src/urdf.cpp
-  src/nodes/explore/frontier_explorer.cpp
   src/util/args.cpp
   src/util/base64.cpp
   src/util/env.cpp
@@ -66,11 +64,8 @@ add_library(srf_core STATIC
   src/control/control_manager.cpp
   src/nodes/cartographer.cpp
   src/nodes/resource_monitor.cpp
-  src/nodes/map/map_catalog.cpp
   src/nodes/scheduler/cron.cpp
   src/nodes/scheduler/scheduler.cpp
-  src/nodes/map/map_saver.cpp
-  src/nodes/map/map_server.cpp
   src/nodes/map/map_marker.cpp
   src/nodes/map/map_io.cpp
   src/nodes/diff_drive_odometry.cpp
@@ -108,10 +103,8 @@ if(SRF_BUILD_TESTS)
     tests/test_nodes.cpp
     tests/test_cartographer.cpp
     tests/test_map_io.cpp
-    tests/test_map_nodes.cpp
     tests/test_map_marker.cpp
     tests/test_util.cpp
-    tests/test_explore.cpp
     tests/test_scheduler.cpp
     tests/test_net.cpp
     tests/test_control.cpp

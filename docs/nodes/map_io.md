@@ -4,7 +4,7 @@
 
 ## When to use
 
-- [map_server](map_server.md), [map_saver](map_saver.md), and [map_catalog](map_catalog.md) use them internally.
+- [map_server](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_server.md), [map_saver](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_saver.md), and [map_catalog](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_catalog.md) use them internally.
 - When you want to read or write map files directly in your own nodes, tools, or tests.
 - When moving maps from ROS 2 (nav2) to SRF or from SRF to ROS 2 — the format is the same.
 
@@ -113,7 +113,7 @@ try {
 
 ## Related docs
 
-- [map_server](map_server.md) · [map_saver](map_saver.md) · [map_catalog](map_catalog.md)
+- [map_server](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_server.md) · [map_saver](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_saver.md) · [map_catalog](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_catalog.md)
 
 ## Source locations
 

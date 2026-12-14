@@ -230,7 +230,7 @@ srf::ActionServer<srf::msgs::String, srf::msgs::String, srf::msgs::String> task(
 ## Related docs
 
 - [Engine guide: actions](../README.md#actions) — Goal/Feedback/Result, cancellation, result timeout
-- [map_catalog](map_catalog.md) — another node with the same file persistence approach
+- [map_catalog](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_catalog.md) — another node with the same file persistence approach
 
 ## Source locations
 

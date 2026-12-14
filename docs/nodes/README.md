@@ -46,9 +46,9 @@ flowchart LR
 
 | Node / module | Default name | Summary |
 |---|---|---|
-| [map_server](map_server.md) | `map_server` | Serves a yaml+PGM map on the `map` topic (latched); `load_map` and `unload_map` services |
-| [map_saver](map_saver.md) | `map_saver` | Saves the `map` topic as yaml+PGM via the `save_map` service |
-| [map_catalog](map_catalog.md) | `map_catalog` | Loads, saves, and deletes maps by name; switches SLAM mode; start marker; persists and restores the last map and pose |
+| [map_server](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_server.md) (srf-nav) | `map_server` | Serves a yaml+PGM map on the `map` topic (latched); `load_map` and `unload_map` services |
+| [map_saver](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_saver.md) (srf-nav) | `map_saver` | Saves the `map` topic as yaml+PGM via the `save_map` service |
+| [map_catalog](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_catalog.md) (srf-nav) | `map_catalog` | Loads, saves, and deletes maps by name; switches SLAM mode; start marker; persists and restores the last map and pose |
 | [map_marker](map_marker.md) | `map_marker` | Map markers and zones (keepout, speed, …) in a single message; add/update/delete services; `markers.yaml` |
 | [map_io](map_io.md) | (functions) | `load_map` / `save_map` — read and write the nav2 map file format |
 
@@ -61,7 +61,7 @@ flowchart LR
 | [velocity_smoother](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/velocity_smoother.md) (srf-nav) | `velocity_smoother` | Smooths commands within velocity and acceleration limits; outputs zero when input stops |
 | [resource_monitor](resource_monitor.md) | `resource_monitor` | Publishes machine CPU, RAM, swap, temperature, GPU, and this process's CPU and RSS on `diagnostics` (`Resources`) |
 | [collision_monitor](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/collision_monitor.md) (srf-nav) | `collision_monitor` | Last-stage stop, slowdown, or limit based on lidar and zones around the robot |
-| [frontier_explorer](frontier_explorer.md) | `explore` | `explore` action: sends `navigate_to_pose` goals to frontiers to fill in the map automatically |
+| [frontier_explorer](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/frontier_explorer.md) (srf-nav) | `explore` | `explore` action: sends `navigate_to_pose` goals to frontiers to fill in the map automatically |
 
 ### Tasks
 
@@ -90,4 +90,4 @@ Nodes marked (srf-nav) or (srf-manipulation) live in those repos and link as `sr
 
 - Headers: [`include/srf/nodes/`](../../include/srf/nodes/)
 - Implementation: [`src/nodes/`](../../src/nodes/)
-- Tests: [`tests/`](../../tests/) (`test_nodes.cpp`, `test_map_nodes.cpp`, `test_map_marker.cpp`, `test_cartographer.cpp`, `test_explore.cpp`, `test_scheduler.cpp` …)
+- Tests: [`tests/`](../../tests/) (`test_nodes.cpp`, `test_map_marker.cpp`, `test_cartographer.cpp`, `test_scheduler.cpp` …)

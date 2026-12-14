@@ -17,7 +17,6 @@
 
 #include "srf/action.hpp"
 #include "srf/context.hpp"
-#include "srf/msgs/nav2_msgs.hpp"
 #include "srf/msgs/rcl_interfaces.hpp"
 #include "srf/net/topic_codec.hpp"
 #include "srf/node.hpp"
@@ -551,100 +550,6 @@ SRF_TEST(net_rpc_service_and_parameter_services) {
   CHECK(missing_failed);
 
   lock.unlock();
-  client.shutdown();
-  server.shutdown();
-}
-
-SRF_TEST(net_rpc_nav2_actions_roundtrip) {
-  srf::Context::Options server_options;
-  server_options.network.name = "nav2_action_server";
-  server_options.network.host = "127.0.0.1";
-  server_options.network.port = 0;
-  srf::Context server(server_options);
-
-  using NavigateServer = srf::ActionServer<srf::msgs::nav2::NavigateToPoseGoal,
-                                             srf::msgs::nav2::NavigateToPoseFeedback,
-                                             srf::msgs::nav2::NavigateToPoseResult>;
-  NavigateServer navigate_server(
-      server, srf::msgs::nav2::NAVIGATE_TO_POSE_ACTION,
-      [](srf::ServerGoalHandle<srf::msgs::nav2::NavigateToPoseGoal,
-                                srf::msgs::nav2::NavigateToPoseFeedback>& handle) {
-        srf::msgs::nav2::NavigateToPoseFeedback feedback;
-        feedback.current_pose = handle.goal().pose;
-        feedback.distance_remaining = 1.5;
-        handle.publish_feedback(feedback);
-        srf::msgs::nav2::NavigateToPoseResult result;
-        result.error_code = srf::msgs::nav2::NavigateToPoseResult::NONE;
-        return result;
-      });
-  using ThroughServer = srf::ActionServer<srf::msgs::nav2::NavigateThroughPosesGoal,
-                                            srf::msgs::nav2::NavigateThroughPosesFeedback,
-                                            srf::msgs::nav2::NavigateThroughPosesResult>;
-  ThroughServer through_server(
-      server, srf::msgs::nav2::NAVIGATE_THROUGH_POSES_ACTION,
-      [](srf::ServerGoalHandle<srf::msgs::nav2::NavigateThroughPosesGoal,
-                                srf::msgs::nav2::NavigateThroughPosesFeedback>& handle) {
-        srf::msgs::nav2::NavigateThroughPosesFeedback feedback;
-        feedback.current_waypoint = static_cast<std::uint32_t>(handle.goal().poses.size() - 1);
-        handle.publish_feedback(feedback);
-        srf::msgs::nav2::NavigateThroughPosesResult result;
-        result.error_code = srf::msgs::nav2::NavigateThroughPosesResult::NONE;
-        return result;
-      });
-
-  srf::Context::Options client_options;
-  client_options.network.name = "nav2_action_client";
-  client_options.network.rpc_timeout_sec = 1.0;
-  client_options.network.servers = {"127.0.0.1:" + std::to_string(server.peer_network()->port())};
-  srf::Context client(client_options);
-  srf::ActionClient<srf::msgs::nav2::NavigateToPoseGoal,
-                      srf::msgs::nav2::NavigateToPoseFeedback,
-                      srf::msgs::nav2::NavigateToPoseResult>
-      navigate_client(client, srf::msgs::nav2::NAVIGATE_TO_POSE_ACTION);
-  srf::ActionClient<srf::msgs::nav2::NavigateThroughPosesGoal,
-                      srf::msgs::nav2::NavigateThroughPosesFeedback,
-                      srf::msgs::nav2::NavigateThroughPosesResult>
-      through_client(client, srf::msgs::nav2::NAVIGATE_THROUGH_POSES_ACTION);
-
-  std::mutex mutex;
-  std::condition_variable cv;
-  std::unique_lock<std::mutex> lock(mutex);
-  CHECK(cv.wait_for(lock, 3s, [&] { return !client.peer_network()->peer_endpoints().empty(); }));
-  std::this_thread::sleep_for(100ms);
-
-  srf::msgs::nav2::NavigateToPoseGoal goal;
-  goal.pose.header = srf::msgs::Header{1.0, "map"};
-  goal.pose.pose.position = {1.0, 2.0, 0.0};
-  std::atomic<double> feedback_distance{0.0};
-  auto navigate = navigate_client.send_goal(goal, [&](const srf::msgs::nav2::NavigateToPoseFeedback& feedback) {
-    feedback_distance.store(feedback.distance_remaining);
-    cv.notify_all();
-  });
-  const auto navigate_result = navigate->result(3.0);
-  CHECK(navigate_result.status == srf::GoalStatus::Succeeded);
-  CHECK_EQ(1.5, feedback_distance.load());
-
-  srf::msgs::nav2::NavigateThroughPosesGoal through_goal;
-  through_goal.poses.push_back(goal.pose);
-  srf::msgs::PoseStamped second;
-  second.header = goal.pose.header;
-  second.pose.position = {3.0, 4.0, 0.0};
-  through_goal.poses.push_back(second);
-  std::atomic<int> current_waypoint{-1};
-  auto through = through_client.send_goal(
-      through_goal, [&](const srf::msgs::nav2::NavigateThroughPosesFeedback& feedback) {
-        current_waypoint.store(static_cast<int>(feedback.current_waypoint));
-        cv.notify_all();
-      });
-  const auto through_result = through->result(3.0);
-  CHECK(through_result.status == srf::GoalStatus::Succeeded);
-  CHECK_EQ(1, current_waypoint.load());
-
-  lock.unlock();
-  navigate_client.shutdown();
-  through_client.shutdown();
-  navigate_server.shutdown();
-  through_server.shutdown();
   client.shutdown();
   server.shutdown();
 }
