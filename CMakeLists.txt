@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(srf_engine VERSION 0.1.0 LANGUAGES CXX)
+project(srf_engine VERSION 0.0.1 LANGUAGES CXX)
 
 if(PROJECT_IS_TOP_LEVEL)
   set(CMAKE_CXX_STANDARD 20)
