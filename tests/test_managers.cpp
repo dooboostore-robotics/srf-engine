@@ -141,3 +141,30 @@ SRF_TEST(managers_follow_simulated_time_without_wall_polling) {
   time->advance(0.5);  // 멈춘 뒤에는 리스너가 아무것도 하지 않는다
   CHECK_EQ(reads, sensor.reads);
 }
+
+SRF_TEST(context_managers_add_and_remove_while_running) {
+  // 하드웨어 노드처럼: Context 의 매니저에 언제든 붙이고, 소멸 전에 뗀다 (돌고 있어도)
+  auto time = std::make_shared<srf::SimulatedTimeSource>();
+  srf::Context::Options options;
+  options.time_source = time;
+  srf::Context context(options);
+  CHECK(context.sensors().start());  // 시간 원천은 Context 가 이미 이었다
+  CHECK(context.controls().start());
+  {
+    FakeSensor sensor(context);
+    FakeControl control;
+    CHECK(context.sensors().add(sensor, "imu", 0.02));
+    CHECK(context.controls().add(control, "control", 0.02, 0.02));
+    CHECK(!context.sensors().add(sensor, "imu", 0.02));  // 같은 이름은 거절
+    for (int i = 0; i < 10; ++i) {
+      time->advance(0.01);
+    }
+    CHECK(sensor.reads >= 4);
+    CHECK(control.writes >= 4);
+    CHECK(context.sensors().remove("imu"));
+    CHECK(context.controls().remove("control"));
+    CHECK(!context.sensors().remove("imu"));
+  }
+  time->advance(0.1);  // 뗀 뒤 소멸했어도 매니저는 손대지 않는다
+  context.shutdown();
+}

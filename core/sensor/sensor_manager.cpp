@@ -34,9 +34,10 @@ void SensorManager::set_time_source(TimeSource* source) {
 }
 
 bool SensorManager::add(Sensor& sensor, std::string name, double period) {
-  if (started_ || name.empty() || !(period > 0.0)) {
+  if (name.empty() || !(period > 0.0)) {
     return false;
   }
+  std::lock_guard<std::mutex> lock(entries_mutex_);
   for (const auto& entry : entries_) {
     if (entry.name == name) {
       return false;
@@ -46,19 +47,39 @@ bool SensorManager::add(Sensor& sensor, std::string name, double period) {
   entry.sensor = &sensor;
   entry.name = std::move(name);
   entry.period = period;
+  if (started_) {
+    sensor.start();
+  }
   entries_.push_back(std::move(entry));
   return true;
 }
 
+bool SensorManager::remove(const std::string& name) {
+  std::lock_guard<std::mutex> lock(entries_mutex_);
+  for (auto it = entries_.begin(); it != entries_.end(); ++it) {
+    if (it->name == name) {
+      if (started_) {
+        it->sensor->stop();
+      }
+      entries_.erase(it);
+      return true;
+    }
+  }
+  return false;
+}
+
 bool SensorManager::start(bool run_loop) {
-  if (started_) {
-    return false;
+  {
+    std::lock_guard<std::mutex> lock(entries_mutex_);
+    if (started_) {
+      return false;
+    }
+    for (auto& entry : entries_) {
+      entry.sensor->start();
+      entry.next_read = 0.0;
+    }
+    started_ = true;
   }
-  for (auto& entry : entries_) {
-    entry.sensor->start();
-    entry.next_read = 0.0;
-  }
-  started_ = true;
   if (run_loop && time_source_ != nullptr && !time_source_->realtime()) {
     // 시뮬레이션 시간: 시간을 민 스레드(월드 스텝 직후)에서 바로 poll 한다. 월드와 한 스텝씩 맞물려 돈다.
     hook_ = std::make_shared<TimeHook>();
@@ -92,13 +113,17 @@ void SensorManager::stop() {
   if (thread_.joinable()) {
     thread_.join();
   }
-  for (auto it = entries_.rbegin(); it != entries_.rend(); ++it) {
-    it->sensor->stop();
+  std::lock_guard<std::mutex> lock(entries_mutex_);
+  if (started_) {
+    for (auto it = entries_.rbegin(); it != entries_.rend(); ++it) {
+      it->sensor->stop();
+    }
   }
   started_ = false;
 }
 
 std::size_t SensorManager::poll(double time) {
+  std::lock_guard<std::mutex> lock(entries_mutex_);
   std::size_t failures = 0;
   for (auto& entry : entries_) {
     if (time + 1e-9 < entry.next_read) {
@@ -150,6 +175,7 @@ void SensorManager::loop() {
 }
 
 double SensorManager::next_due() const {
+  std::lock_guard<std::mutex> lock(entries_mutex_);
   double due = std::numeric_limits<double>::infinity();
   for (const auto& entry : entries_) {
     due = std::min(due, entry.next_read);

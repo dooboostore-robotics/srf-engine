@@ -35,9 +35,10 @@ void ControlManager::set_time_source(TimeSource* source) {
 
 bool ControlManager::add(Control& control, std::string name, double read_period,
                          double write_period) {
-  if (started_ || name.empty() || !(read_period > 0.0) || write_period < 0.0) {
+  if (name.empty() || !(read_period > 0.0) || write_period < 0.0) {
     return false;
   }
+  std::lock_guard<std::mutex> lock(entries_mutex_);
   for (const auto& entry : entries_) {
     if (entry.name == name) {
       return false;
@@ -48,8 +49,29 @@ bool ControlManager::add(Control& control, std::string name, double read_period,
   entry.name = std::move(name);
   entry.read_period = read_period;
   entry.write_period = write_period;
+  if (started_) {
+    const ControlInfo info{entry.name, "control", "srf"};
+    if (!control.on_init(info) || !control.on_activate()) {
+      ++hook_failures_;
+      return false;
+    }
+  }
   entries_.push_back(std::move(entry));
   return true;
+}
+
+bool ControlManager::remove(const std::string& name) {
+  std::lock_guard<std::mutex> lock(entries_mutex_);
+  for (auto it = entries_.begin(); it != entries_.end(); ++it) {
+    if (it->name == name) {
+      if (started_) {
+        it->control->on_deactivate();
+      }
+      entries_.erase(it);
+      return true;
+    }
+  }
+  return false;
 }
 
 void ControlManager::set_control_hook(ControlHook hook, double period) {
@@ -61,21 +83,27 @@ void ControlManager::set_control_hook(ControlHook hook, double period) {
 }
 
 bool ControlManager::start(bool run_loop) {
-  if (started_) {
-    return false;
-  }
-  for (auto& entry : entries_) {
-    const ControlInfo info{entry.name, "control", "srf"};
-    if (!entry.control->on_init(info) || !entry.control->on_activate()) {
-      ++hook_failures_;
-      stop();
+  {
+    std::lock_guard<std::mutex> lock(entries_mutex_);
+    if (started_) {
       return false;
     }
-    entry.next_read = 0.0;
-    entry.next_write = 0.0;
+    for (std::size_t i = 0; i < entries_.size(); ++i) {
+      auto& entry = entries_[i];
+      const ControlInfo info{entry.name, "control", "srf"};
+      if (!entry.control->on_init(info) || !entry.control->on_activate()) {
+        ++hook_failures_;
+        for (std::size_t j = i; j-- > 0;) {  // 이미 켠 것만 끈다
+          entries_[j].control->on_deactivate();
+        }
+        return false;
+      }
+      entry.next_read = 0.0;
+      entry.next_write = 0.0;
+    }
+    next_hook_ = 0.0;
+    started_ = true;
   }
-  next_hook_ = 0.0;
-  started_ = true;
   if (run_loop && time_source_ != nullptr && !time_source_->realtime()) {
     // 시뮬레이션 시간: 시간을 민 스레드(월드 스텝 직후)에서 바로 poll 한다. 월드와 한 스텝씩 맞물려 돈다.
     hook_ = std::make_shared<TimeHook>();
@@ -109,13 +137,17 @@ void ControlManager::stop() {
   if (thread_.joinable()) {
     thread_.join();
   }
-  for (auto it = entries_.rbegin(); it != entries_.rend(); ++it) {
-    it->control->on_deactivate();
+  std::lock_guard<std::mutex> lock(entries_mutex_);
+  if (started_) {
+    for (auto it = entries_.rbegin(); it != entries_.rend(); ++it) {
+      it->control->on_deactivate();
+    }
   }
   started_ = false;
 }
 
 std::size_t ControlManager::poll(double time) {
+  std::lock_guard<std::mutex> lock(entries_mutex_);
   std::size_t failures = 0;
 
   for (auto& entry : entries_) {
@@ -195,6 +227,7 @@ void ControlManager::loop() {
 }
 
 double ControlManager::next_due() const {
+  std::lock_guard<std::mutex> lock(entries_mutex_);
   double due = std::numeric_limits<double>::infinity();
   for (const auto& entry : entries_) {
     due = std::min(due, entry.next_read);

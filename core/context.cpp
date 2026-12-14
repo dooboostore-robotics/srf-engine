@@ -1,5 +1,8 @@
 #include "srf/context.hpp"
 
+#include "srf/control/control_manager.hpp"
+#include "srf/sensor/sensor_manager.hpp"
+
 #include <memory>
 #include <utility>
 
@@ -14,7 +17,11 @@ Context::Context(Options options)
       topics_(std::make_unique<TopicRegistry>(*executor_)),
       services_(std::make_unique<ServiceRegistry>()),
       timers_(std::make_unique<TimerManager>(*time_source_, *executor_)),
-      parameters_(std::make_unique<ParameterManager>(std::move(options.parameters))) {
+      parameters_(std::make_unique<ParameterManager>(std::move(options.parameters))),
+      sensors_(std::make_unique<sensor::SensorManager>()),
+      controls_(std::make_unique<control::ControlManager>()) {
+  sensors_->set_time_source(time_source_.get());
+  controls_->set_time_source(time_source_.get());
   if (options.network.enabled()) {
     peer_network_ = std::make_unique<net::PeerNetwork>(*this, std::move(options.network));
   }
@@ -44,6 +51,9 @@ void Context::shutdown() {
     return;
   }
   shutdown_ = true;
+  // 하드웨어 루프부터 멈춘다 (Control 의 쓰기 · Sensor 의 발행이 아래 토픽 · 실행기 정리와 겹치지 않게)
+  controls_->stop();
+  sensors_->stop();
   if (peer_network_) {
     peer_network_->shutdown();
   }

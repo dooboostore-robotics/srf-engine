@@ -30,7 +30,10 @@ class SensorManager {
   // 그 스레드에서 바로 poll 한다 — 실제 시간으로 깨어나 폴링하지 않으므로 배속과 상관없이 같은 시각에 읽는다.
   void set_time_source(TimeSource* source);
 
+  // 언제든 붙이고 뗄 수 있다. 돌고 있으면 붙일 때 start() · 뗄 때 stop() 을 부른다.
+  // Sensor 를 가진 쪽 (노드) 은 소멸 전에 remove 한다 — 매니저가 Context 처럼 노드보다 오래 산다.
   [[nodiscard]] bool add(Sensor& sensor, std::string name, double period);
+  bool remove(const std::string& name);
   [[nodiscard]] bool start(bool run_loop = true);
   void stop();
 
@@ -60,6 +63,7 @@ class SensorManager {
   TimeSource* time_source_ = nullptr;
   std::shared_ptr<TimeHook> hook_;
   std::thread thread_;
+  mutable std::mutex entries_mutex_;  // entries_ (poll · add · remove · next_due)
   std::mutex mutex_;
   std::condition_variable cv_;
 };
