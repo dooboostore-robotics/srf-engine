@@ -64,25 +64,25 @@ flowchart TD
 ```cpp
 #include <fstream>
 #include <sstream>
-#include "srf/nodes/robot_state_publisher.hpp"
+#include "srf_engine/nodes/robot_state_publisher.hpp"
 
 std::ifstream file("robot.urdf");
 std::stringstream urdf;
 urdf << file.rdbuf();
 
-nodes.push_back(std::make_unique<srf::nodes::RobotStatePublisher>(
+nodes.push_back(std::make_unique<srf_engine::nodes::RobotStatePublisher>(
     context, "robot_state_publisher",
-    std::map<std::string, srf::ParamValue>{{"robot_description", urdf.str()}}));
+    std::map<std::string, srf_engine::ParamValue>{{"robot_description", urdf.str()}}));
 ```
 
 Replacing it at runtime (from another node):
 
 ```cpp
-#include "srf/parameter_rpc.hpp"
-using namespace srf::msgs::rcl_interfaces;
+#include "srf_engine/parameter_rpc.hpp"
+using namespace srf_engine::msgs::rcl_interfaces;
 
 SetParametersRequest request;
-request.parameters.push_back({"robot_description", srf::parameter_value_message(srf::ParamValue{new_urdf})});
+request.parameters.push_back({"robot_description", srf_engine::parameter_value_message(srf_engine::ParamValue{new_urdf})});
 const auto response = call_service<SetParametersRequest, SetParametersResponse>(
     "robot_state_publisher/set_parameters", request);
 if (!response.results[0].successful) {
@@ -112,6 +112,6 @@ For how to use the parameter services, see [Engine guide: parameter services](..
 
 ## Source locations
 
-- [`include/srf/nodes/robot_state_publisher.hpp`](../../include/srf/nodes/robot_state_publisher.hpp)
+- [`include/srf_engine/nodes/robot_state_publisher.hpp`](../../include/srf_engine/nodes/robot_state_publisher.hpp)
 - [`src/nodes/robot_state_publisher.cpp`](../../src/nodes/robot_state_publisher.cpp)
-- [`include/srf/urdf.hpp`](../../include/srf/urdf.hpp)
+- [`include/srf_engine/urdf.hpp`](../../include/srf_engine/urdf.hpp)

@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Headers, namespace and CMake target renamed to `srf_engine`: `#include "srf_engine/..."`, `srf_engine::` (sub-namespaces `srf_engine::msgs`, `srf_engine::net`, `srf_engine::nodes`, ...) and `srf_engine::srf_engine` (were `srf/`, `srf::`, `srf::core`); the library target is `srf_engine` and the tests `srf_engine_tests` (ROS-style: repo name = include folder = namespace = CMake target). Wire, topic, service and action names are unchanged.
+
 ### Fixed
 
 - `ResourceMonitor`: closing a terminal no longer deadlocks — the pty is closed before waiting for the shell (on macOS a dying shell blocks in exit until the pty's unread output drains, which stalled every timer and service). `terminal_idle_s` is now a node parameter. `serial.cpp` includes `<cstdint>` (failed to build with GCC).

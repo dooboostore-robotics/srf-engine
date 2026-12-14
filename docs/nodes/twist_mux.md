@@ -68,11 +68,11 @@ flowchart TD
 ## Example
 
 ```cpp
-#include "srf/nodes/twist_mux.hpp"
+#include "srf_engine/nodes/twist_mux.hpp"
 
-nodes.push_back(std::make_unique<srf::nodes::TwistMux>(
+nodes.push_back(std::make_unique<srf_engine::nodes::TwistMux>(
     context, "twist_mux",
-    std::map<std::string, srf::ParamValue>{
+    std::map<std::string, srf_engine::ParamValue>{
         {"cmd_vel_out", std::string("cmd_vel_mux")},
         {"topics", std::vector<std::string>{"navigation", "teleop", "script"}},
         {"script.topic", std::string("cmd_vel_script")},
@@ -103,5 +103,5 @@ The currently winning input name is available via `mux.active()`, and the highes
 
 ## Source locations
 
-- [`include/srf/nodes/twist_mux.hpp`](../../include/srf/nodes/twist_mux.hpp)
+- [`include/srf_engine/nodes/twist_mux.hpp`](../../include/srf_engine/nodes/twist_mux.hpp)
 - [`src/nodes/twist_mux.cpp`](../../src/nodes/twist_mux.cpp)

@@ -68,5 +68,5 @@ flowchart LR
 
 ## Source
 
-- [`include/srf/control/joint_state_broadcaster.hpp`](../../include/srf/control/joint_state_broadcaster.hpp)
+- [`include/srf_engine/control/joint_state_broadcaster.hpp`](../../include/srf_engine/control/joint_state_broadcaster.hpp)
 - [`src/control/joint_state_broadcaster.cpp`](../../src/control/joint_state_broadcaster.cpp)

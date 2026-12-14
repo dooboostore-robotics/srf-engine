@@ -3,8 +3,8 @@
 Periodically publishes this machine's (and this process's) **CPU, RAM, swap, temperature, load, and GPU** on `diagnostics`. It works the same way sensors and robot status each publish to that topic, so the data shows up in viz's Diagnostics tab as is; the dedicated view is viz's `resources` plugin (web, TUI, Qt).
 
 ```cpp
-#include "srf/nodes/resource_monitor.hpp"
-srf::nodes::ResourceMonitor monitor(context, "diagnostics", /*period=*/1.0);
+#include "srf_engine/nodes/resource_monitor.hpp"
+srf_engine::nodes::ResourceMonitor monitor(context, "diagnostics", /*period=*/1.0);
 ```
 
 | | |
@@ -22,7 +22,7 @@ Missing values have their key omitted (no swap, no GPU, …). The first sample h
 
 ## Reading side
 
-`srf::nodes::parse_resources(const msgs::DiagnosticArray&)` reads the `Resources` entry into a `ResourceSample` (shared by the TUI and Qt plugins; web reads the same keys in JS).
+`srf_engine::nodes::parse_resources(const msgs::DiagnosticArray&)` reads the `Resources` entry into a `ResourceSample` (shared by the TUI and Qt plugins; web reads the same keys in JS).
 
 ## Limitations
 

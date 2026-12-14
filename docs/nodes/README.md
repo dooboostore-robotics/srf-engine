@@ -1,6 +1,6 @@
 # Built-in Nodes
 
-These are the nodes shipped with the SRF engine (`srf_core`). Each is a C++ class derived from `srf::Node`; create it with `std::make_unique<…>(context, "name", {{param, value}, …})` and hand it to `srf::App`. For basics such as nodes, topics, and parameters, read the [engine guide](../README.md) first.
+These are the nodes shipped with the SRF engine (`srf_engine`). Each is a C++ class derived from `srf_engine::Node`; create it with `std::make_unique<…>(context, "name", {{param, value}, …})` and hand it to `srf_engine::App`. For basics such as nodes, topics, and parameters, read the [engine guide](../README.md) first.
 
 ## Overview — typical wiring
 
@@ -71,7 +71,7 @@ flowchart LR
 
 ### Larger packages (separate docs)
 
-Nodes marked (srf-nav) or (srf-manipulation) live in those repos and link as `srf::nav` / `srf::manipulation`; the rest are in `srf::core`.
+Nodes marked (srf-nav) or (srf-manipulation) live in those repos and link as `srf_nav::srf_nav` / `srf_manipulation::srf_manipulation`; the rest are in `srf_engine::srf_engine`.
 
 | Package | Contents |
 |---|---|
@@ -82,12 +82,12 @@ Nodes marked (srf-nav) or (srf-manipulation) live in those repos and link as `sr
 ## Common rules
 
 - **Name**: the second constructor argument. Service names are usually `<node_name>/…`, so renaming a node renames its services too.
-- **Parameters**: pass them as the third argument (`std::map<std::string, srf::ParamValue>`) or via `Context::Options::parameters` (`Options` wins). Parameters marked "construction only" in the tables are not picked up if changed at runtime.
+- **Parameters**: pass them as the third argument (`std::map<std::string, srf_engine::ParamValue>`) or via `Context::Options::parameters` (`Options` wins). Parameters marked "construction only" in the tables are not picked up if changed at runtime.
 - **Common to all nodes**: the `log_level` parameter (default `"INFO"`) and five parameter services (`<node_name>/get_parameters`, etc.). [Engine guide: parameters](../README.md#parameters)
 - **Threads**: subscription and timer callbacks run one at a time on the node's strand; service handlers run on the caller's thread. [Engine guide: execution model](../README.md#executor-and-strand-execution-model)
 
 ## Source locations
 
-- Headers: [`include/srf/nodes/`](../../include/srf/nodes/)
+- Headers: [`include/srf_engine/nodes/`](../../include/srf_engine/nodes/)
 - Implementation: [`src/nodes/`](../../src/nodes/)
 - Tests: [`tests/`](../../tests/) (`test_nodes.cpp`, `test_map_marker.cpp`, `test_cartographer.cpp`, `test_scheduler.cpp` …)

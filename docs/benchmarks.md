@@ -15,7 +15,7 @@ Results are written to `benchmarks/results/<date>-<image>/`: `srf.json`, `ros2.j
 To measure SRF only:
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --target srf_perf -j
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --target srf_perf -j 4
 ./build/srf_perf                 # everything
 ./build/srf_perf --filter net.   # network only
 ./build/srf_perf --json out.json

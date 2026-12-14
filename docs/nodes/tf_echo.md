@@ -64,11 +64,11 @@ stateDiagram-v2
 ## Example
 
 ```cpp
-#include "srf/nodes/tf_echo.hpp"
+#include "srf_engine/nodes/tf_echo.hpp"
 
-nodes.push_back(std::make_unique<srf::nodes::TfEcho>(
+nodes.push_back(std::make_unique<srf_engine::nodes::TfEcho>(
     context, "tf_echo",
-    std::map<std::string, srf::ParamValue>{
+    std::map<std::string, srf_engine::ParamValue>{
         {"target_frame", std::string("map")},
         {"source_frame", std::string("base_footprint")},
         {"rate", 2.0},
@@ -94,5 +94,5 @@ nodes.push_back(std::make_unique<srf::nodes::TfEcho>(
 
 ## Source locations
 
-- [`include/srf/nodes/tf_echo.hpp`](../../include/srf/nodes/tf_echo.hpp)
+- [`include/srf_engine/nodes/tf_echo.hpp`](../../include/srf_engine/nodes/tf_echo.hpp)
 - [`src/nodes/tf_echo.cpp`](../../src/nodes/tf_echo.cpp)

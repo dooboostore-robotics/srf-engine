@@ -15,9 +15,9 @@
 | `ControlManager` | Real-time loop that runs several `Control`s, **each with its own read/write period** (+ control hook) | This document |
 | `ControllerManager` | Node. Loads, configures, activates and switches controllers; `update()` loop; 4 services | This document |
 | `JointStateBroadcaster` | position (+velocity, effort) state → `joint_states` | [joint_state_broadcaster.md](joint_state_broadcaster.md) |
-| `JointTrajectoryController` | `FollowJointTrajectory` action → interpolated position commands | [`joint_trajectory_controller.hpp`](../../include/srf/control/joint_trajectory_controller.hpp) |
-| `ForwardCommandController` | `JointState` topic → position commands as-is | [`forward_command_controller.hpp`](../../include/srf/control/forward_command_controller.hpp) |
-| `DiffDriveController` | `cmd_vel` → wheel velocity commands, wheel positions → `odom` | [`diff_drive_controller.hpp`](../../include/srf/control/diff_drive_controller.hpp) |
+| `JointTrajectoryController` | `FollowJointTrajectory` action → interpolated position commands | [`joint_trajectory_controller.hpp`](../../include/srf_engine/control/joint_trajectory_controller.hpp) |
+| `ForwardCommandController` | `JointState` topic → position commands as-is | [`forward_command_controller.hpp`](../../include/srf_engine/control/forward_command_controller.hpp) |
+| `DiffDriveController` | `cmd_vel` → wheel velocity commands, wheel positions → `odom` | [`diff_drive_controller.hpp`](../../include/srf_engine/control/diff_drive_controller.hpp) |
 
 ## Overview
 
@@ -70,7 +70,7 @@ stateDiagram-v2
   Inactive --> [*]
 ```
 
-The SRF engine ships no default `Control` implementation. The project provides one (e.g. an OpenCR board, a simulator), and starting/stopping the physical connection is handled separately by `srf::hardware::Hardware`.
+The SRF engine ships no default `Control` implementation. The project provides one (e.g. an OpenCR board, a simulator), and starting/stopping the physical connection is handled separately by `srf_engine::hardware::Hardware`.
 
 ## Two execution modes
 
@@ -184,12 +184,12 @@ Only Active controllers receive `update(time, period)`. `time` is the node clock
 ### ① Owned mode (tests · simulator)
 
 ```cpp
-#include "srf/control/controller_manager.hpp"
+#include "srf_engine/control/controller_manager.hpp"
 
-srf::control::ControlRegistry hardware;
+srf_engine::control::ControlRegistry hardware;
 hardware.add("my_robot/ArmSystem", [] { return std::make_unique<ArmSystem>(); });
 
-srf::control::ControllerManager manager(
+srf_engine::control::ControllerManager manager(
     context, "controller_manager",
     {{"update_rate", 50.0},
      {"hardware.plugin", std::string("my_robot/ArmSystem")},
@@ -210,9 +210,9 @@ srf::control::ControllerManager manager(
 ### ② External mode (real-robot app, same approach as the `recycling-ws` engine (srf-examples))
 
 ```cpp
-#include "srf/control/control_manager.hpp"
+#include "srf_engine/control/control_manager.hpp"
 
-auto cm = std::make_unique<srf::control::ControllerManager>(
+auto cm = std::make_unique<srf_engine::control::ControllerManager>(
     context, "controller_manager", controller_params, *opencr_control);   // Control&
 
 // a driver node (e.g. opencr_srf::OpenCrNode) has already added opencr_control to context.controls()
@@ -223,21 +223,21 @@ context.controls().set_control_hook([&](double t, double p) { cm->update(t, p); 
 ### Writing your own Control
 
 ```cpp
-class ArmSystem final : public srf::control::Control {
+class ArmSystem final : public srf_engine::control::Control {
  public:
   ArmSystem() {
     for (const char* j : {"joint1", "joint2", "joint3", "joint4"}) {
-      state_.push_back(std::make_shared<srf::control::StateInterface>(std::string(j) + "/position"));
-      command_.push_back(std::make_shared<srf::control::CommandInterface>(std::string(j) + "/position"));
+      state_.push_back(std::make_shared<srf_engine::control::StateInterface>(std::string(j) + "/position"));
+      command_.push_back(std::make_shared<srf_engine::control::CommandInterface>(std::string(j) + "/position"));
     }
   }
-  std::vector<std::shared_ptr<srf::control::StateInterface>> export_state_interfaces() override { return state_; }
-  std::vector<std::shared_ptr<srf::control::CommandInterface>> export_command_interfaces() override { return command_; }
+  std::vector<std::shared_ptr<srf_engine::control::StateInterface>> export_state_interfaces() override { return state_; }
+  std::vector<std::shared_ptr<srf_engine::control::CommandInterface>> export_command_interfaces() override { return command_; }
   bool read(double, double) override { /* read from the device into state_[i]->set(...) */ return true; }
   bool write(double, double) override { /* send command_[i]->get() to the device */ return true; }
  private:
-  std::vector<std::shared_ptr<srf::control::StateInterface>> state_;
-  std::vector<std::shared_ptr<srf::control::CommandInterface>> command_;
+  std::vector<std::shared_ptr<srf_engine::control::StateInterface>> state_;
+  std::vector<std::shared_ptr<srf_engine::control::CommandInterface>> command_;
 };
 ```
 
@@ -273,6 +273,6 @@ Derive from `Controller` and implement `update()` · `type()` (and, if needed, `
 
 ## Source
 
-- [`include/srf/control/`](../../include/srf/control/) — `control.hpp` · `controller.hpp` · `controller_manager.hpp` · `control_manager.hpp` · controller headers
+- [`include/srf_engine/control/`](../../include/srf_engine/control/) — `control.hpp` · `controller.hpp` · `controller_manager.hpp` · `control_manager.hpp` · controller headers
 - [`src/control/`](../../src/control/) — implementation; `builtin_controllers()` is in `controller_manager.cpp`
 - [`tests/test_control.cpp`](../../tests/test_control.cpp) — `control_manager_jsb_jtc_and_switch`

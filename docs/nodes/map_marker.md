@@ -160,15 +160,15 @@ zones:
 Creating the node:
 
 ```cpp
-#include "srf/nodes/map/map_marker.hpp"
-nodes.push_back(std::make_unique<srf::nodes::MapMarker>(context));   // name "map_marker"
+#include "srf_engine/nodes/map/map_marker.hpp"
+nodes.push_back(std::make_unique<srf_engine::nodes::MapMarker>(context));   // name "map_marker"
 ```
 
 Posting a detection from another node as a 10-second temporary marker:
 
 ```cpp
-srf::msgs::MapMarkers update;
-srf::msgs::MapMarker can;
+srf_engine::msgs::MapMarkers update;
+srf_engine::msgs::MapMarker can;
 can.name = "can_1";
 can.kind = "detected";
 can.pose.position = {3.2, 1.1, 0.0};
@@ -177,16 +177,16 @@ can.properties = {{"category", "can"}};
 can.lifetime = 10.0;
 can.persistent = false;
 update.markers.push_back(can);
-call_service<srf::msgs::MapMarkers, srf::msgs::Bool>("map_marker/upsert", update);
+call_service<srf_engine::msgs::MapMarkers, srf_engine::msgs::Bool>("map_marker/upsert", update);
 ```
 
 Subscribing and using it:
 
 ```cpp
-subscribe<srf::msgs::MapMarkers>("map_markers", [this](const srf::msgs::MapMarkers& markers) {
-  if (const auto* bin = srf::nodes::find_marker(markers, "bin_can")) { goal_ = bin->pose; }
-  if (auto limit = srf::nodes::speed_limit_at(markers, x_, y_)) { max_speed_ = *limit; }
-}, srf::QOS_LATCHED);   // latched, so a late subscriber still gets the current list
+subscribe<srf_engine::msgs::MapMarkers>("map_markers", [this](const srf_engine::msgs::MapMarkers& markers) {
+  if (const auto* bin = srf_engine::nodes::find_marker(markers, "bin_can")) { goal_ = bin->pose; }
+  if (auto limit = srf_engine::nodes::speed_limit_at(markers, x_, y_)) { max_speed_ = *limit; }
+}, srf_engine::QOS_LATCHED);   // latched, so a late subscriber still gets the current list
 ```
 
 Directly on the node object in the same process: `marker_node.upsert(update)`, `marker_node.remove({"can_1"})`, `marker_node.markers()`.
@@ -211,7 +211,7 @@ Directly on the node object in the same process: `marker_node.upsert(update)`, `
 
 ## Source locations
 
-- [`include/srf/nodes/map/map_marker.hpp`](../../include/srf/nodes/map/map_marker.hpp)
+- [`include/srf_engine/nodes/map/map_marker.hpp`](../../include/srf_engine/nodes/map/map_marker.hpp)
 - [`src/nodes/map/map_marker.cpp`](../../src/nodes/map/map_marker.cpp)
-- Messages: [`include/srf/msgs.hpp`](../../include/srf/msgs.hpp) (`MapMarker`, `MapZone`, `MapMarkers`)
+- Messages: [`include/srf_engine/msgs.hpp`](../../include/srf_engine/msgs.hpp) (`MapMarker`, `MapZone`, `MapMarkers`)
 - Tests: [`tests/test_map_marker.cpp`](../../tests/test_map_marker.cpp)

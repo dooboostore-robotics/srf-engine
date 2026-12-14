@@ -36,7 +36,7 @@ flowchart TD
 
 ### `load_map(yaml_path, frame_id = "map", stamp = 0.0)`
 
-1. Reads the yaml with [`srf::yaml`](../README.md#srfutil-helpers). Required keys:
+1. Reads the yaml with [`srf_engine::yaml`](../README.md#srfutil-helpers). Required keys:
    - `image` (string, **path relative to the yaml file**) — required
    - `resolution` (> 0) — required
    - `origin: [x, y, yaw]` (3 numbers) — required
@@ -64,7 +64,7 @@ All errors are thrown as `MapIoError` (file missing, bad format, not a number, �
 ## Interface
 
 ```cpp
-namespace srf::nodes {
+namespace srf_engine::nodes {
 class MapIoError : public std::runtime_error;
 
 msgs::OccupancyGrid load_map(const std::string& yaml_path, const std::string& frame_id = "map", double stamp = 0.0);
@@ -88,13 +88,13 @@ free_thresh: 0.196
 ## Example
 
 ```cpp
-#include "srf/nodes/map/map_io.hpp"
+#include "srf_engine/nodes/map/map_io.hpp"
 
 try {
-  srf::msgs::OccupancyGrid grid = srf::nodes::load_map("maps/office/map.yaml", "map", node.now());
+  srf_engine::msgs::OccupancyGrid grid = srf_engine::nodes::load_map("maps/office/map.yaml", "map", node.now());
   // ... edit the map ...
-  const std::string written = srf::nodes::save_map(grid, "maps/office_edited/map");
-} catch (const srf::nodes::MapIoError& error) {
+  const std::string written = srf_engine::nodes::save_map(grid, "maps/office_edited/map");
+} catch (const srf_engine::nodes::MapIoError& error) {
   std::fprintf(stderr, "map error: %s\n", error.what());
 }
 ```
@@ -117,6 +117,6 @@ try {
 
 ## Source locations
 
-- [`include/srf/nodes/map/map_io.hpp`](../../include/srf/nodes/map/map_io.hpp)
+- [`include/srf_engine/nodes/map/map_io.hpp`](../../include/srf_engine/nodes/map/map_io.hpp)
 - [`src/nodes/map/map_io.cpp`](../../src/nodes/map/map_io.cpp)
 - Tests: [`tests/test_map_io.cpp`](../../tests/test_map_io.cpp)

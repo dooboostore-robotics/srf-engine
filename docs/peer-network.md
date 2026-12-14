@@ -5,16 +5,16 @@
 > and even when the links form a loop, **each message arrives exactly once**.
 
 ```cpp
-srf::net::PeerNetworkOptions network;
+srf_engine::net::PeerNetworkOptions network;
 network.name = "robot1";
 network.host = "0.0.0.0";              // listen on 9000
 network.port = 9000;
 network.add_server("192.168.0.12", 9000);   // and connect to this robot
-srf::App app(create_nodes, network);    // done. topics, services and actions now cross the network
+srf_engine::App app(create_nodes, network);    // done. topics, services and actions now cross the network
 ```
 
-This document follows the code directly ([`net_peer.cpp`](../src/net/net_peer.cpp), [`net_protocol.hpp`](../include/srf/net/net_protocol.hpp),
-[`rpc.cpp`](../src/net/rpc.cpp), [`topic_codec.hpp`](../include/srf/net/topic_codec.hpp)).
+This document follows the code directly ([`net_peer.cpp`](../src/net/net_peer.cpp), [`net_protocol.hpp`](../include/srf_engine/net/net_protocol.hpp),
+[`rpc.cpp`](../src/net/rpc.cpp), [`topic_codec.hpp`](../include/srf_engine/net/topic_codec.hpp)).
 Every number (queue sizes, timeouts, …) is a constant from the code.
 
 **Contents**
@@ -75,22 +75,22 @@ flowchart LR
 ### Robot (listening side)
 
 ```cpp
-srf::net::PeerNetworkOptions network;
+srf_engine::net::PeerNetworkOptions network;
 network.name = "robot";
 network.host = "0.0.0.0";   // on all interfaces
 network.port = 9000;
 network.token = std::getenv("SRF_TOKEN") ? std::getenv("SRF_TOKEN") : "";   // optional: only peers with the same token
-srf::App app(create_nodes, network);
+srf_engine::App app(create_nodes, network);
 ```
 
 ### PC (connecting side)
 
 ```cpp
-srf::net::PeerNetworkOptions network;
+srf_engine::net::PeerNetworkOptions network;
 network.name = "pc";
 network.add_server("192.168.0.12", 9000);         // reconnects every 1 s when dropped
 network.receive_remap["cmd_vel"] = "cmd_vel_teleop";   // receive the remote cmd_vel under a different local name
-srf::App app(create_nodes, network);
+srf_engine::App app(create_nodes, network);
 ```
 
 ### Look at it from the command line
@@ -188,7 +188,7 @@ flowchart LR
 | Anyone connects and sends commands (`cmd_vel`) | **Token (optional)**: the same `token` on both sides. HMAC-SHA256 challenge-response |
 | Replaying an overheard response | A fresh 128-bit nonce per connection (`random_hex(16)`) — an old response doesn't match a new nonce |
 | Overhearing the token itself | The token **never goes over the network** — only the HMAC result does |
-| Recovering the token from comparison timing (timing attack) | Constant-time comparison (`srf::hash::equal`) |
+| Recovering the token from comparison timing (timing attack) | Constant-time comparison (`srf_engine::hash::equal`) |
 | Only one side sets a token and silently connects unauthenticated | Mismatched token settings are **rejected** ("상대가 토큰을 요구한다" — peer requires a token / "상대에 토큰이 설정되어 있지 않다" — peer has no token set) |
 | A different version misinterprets frames | Protocol version in hello; on mismatch, disconnect with a clear message |
 | Blowing up memory with a huge length | Frame length ≤ 4 MiB (`kMaxFrame`); fragment reassembly has the same cap |
@@ -238,7 +238,7 @@ All integers are **little-endian**. Only **frames** flow over TCP.
 | 7 | `kFrameActionEvent` | action feedback/result | action event ([6.6](#66-action-events)) |
 | 8 | `kFramePeerFragment` | fragment of a large frame | fragment header + part of the original payload ([6.7](#67-fragments)) |
 
-The browser (WebSocket) uses the same definition minus `length` — the numbers are assigned in one place only ([`net_protocol.hpp`](../include/srf/net/net_protocol.hpp))
+The browser (WebSocket) uses the same definition minus `length` — the numbers are assigned in one place only ([`net_protocol.hpp`](../include/srf_engine/net/net_protocol.hpp))
 so they never collide.
 
 ### 6.2 Peer topic header (15 bytes)
@@ -274,10 +274,10 @@ Kinds 1~63 are reserved for SRF. **Register** your message **once** under a numb
 ```cpp
 struct BatteryState { double voltage = 0; double percent = 0; };
 SRF_MESSAGE_NAME(BatteryState, "my_robot/BatteryState")
-srf::net::register_topic_type<BatteryState>(
+srf_engine::net::register_topic_type<BatteryState>(
     64,
-    [](srf::net::RpcWriter& w, const BatteryState& m) { w.f64(m.voltage); w.f64(m.percent); },
-    [](srf::net::RpcReader& r, BatteryState& m) { m.voltage = r.f64(); m.percent = r.f64(); return true; });
+    [](srf_engine::net::RpcWriter& w, const BatteryState& m) { w.f64(m.voltage); w.f64(m.percent); },
+    [](srf_engine::net::RpcReader& r, BatteryState& m) { m.voltage = r.f64(); m.percent = r.f64(); return true; });
 ```
 
 A type without a codec **still works locally**; if a remote peer subscribes to that topic, it warns once ("토픽 코덱이 없어 원격으로 보내지 않는다" — no topic codec, not sending remotely).
@@ -568,4 +568,4 @@ Inter-process round-trip (64 B) measured on the same machine in the same contain
 Related: [Engine concepts (topics, QoS, execution model)](README.md) · [srf command](https://github.com/dooboostore-robotics/srf/blob/main/docs/srf-cli.md) · [Recording and playback](https://github.com/dooboostore-robotics/srf/blob/main/docs/bag.md) ·
 [Web viewer (browser frames)](https://github.com/dooboostore-robotics/srf-viz/blob/main/docs/web.md) · [ROS 2 bridge](https://github.com/dooboostore-robotics/ros2-bridge-srf/blob/main/README.md) · [Performance](benchmarks.md)
 
-Source: [`include/srf/net/`](../include/srf/net/) · [`src/net/`](../src/net/) · tests [`tests/test_net.cpp`](../tests/test_net.cpp)
+Source: [`include/srf_engine/net/`](../include/srf_engine/net/) · [`src/net/`](../src/net/) · tests [`tests/test_net.cpp`](../tests/test_net.cpp)

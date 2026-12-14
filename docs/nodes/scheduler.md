@@ -107,7 +107,7 @@ If empty, nothing is saved. If set:
 └── recycle.log
 ```
 
-`schedule.yaml` (temporary file → rename, via [`srf::yaml::save`](../README.md#srfutil-helpers)):
+`schedule.yaml` (temporary file → rename, via [`srf_engine::yaml::save`](../README.md#srfutil-helpers)):
 
 ```yaml
 # srf scheduler 작업 목록 — 추가·수정·삭제하면 바로 저장된다. 회차 기록은 같은 폴더의 <이름>.log
@@ -185,33 +185,33 @@ An `ActionClient<String, String, String>` named by each job's `action`.
 ## Example
 
 ```cpp
-#include "srf/nodes/scheduler/scheduler.hpp"
+#include "srf_engine/nodes/scheduler/scheduler.hpp"
 
-nodes.push_back(std::make_unique<srf::nodes::Scheduler>(
+nodes.push_back(std::make_unique<srf_engine::nodes::Scheduler>(
     context, "scheduler",
-    std::map<std::string, srf::ParamValue>{{"directory", std::string("artifacts/schedule")}}));
+    std::map<std::string, srf_engine::ParamValue>{{"directory", std::string("artifacts/schedule")}}));
 ```
 
 Registering from another node:
 
 ```cpp
-const auto reply = call_service<srf::msgs::String, srf::msgs::String>(
+const auto reply = call_service<srf_engine::msgs::String, srf_engine::msgs::String>(
     "scheduler/add",
-    srf::msgs::String{R"({"name":"recycle","cron":"0 9 * * 1-5","goal":"sort the recycling","timeout":1800})"});
-auto json = srf::Json::parse(reply.data).value_or(srf::Json());
+    srf_engine::msgs::String{R"({"name":"recycle","cron":"0 9 * * 1-5","goal":"sort the recycling","timeout":1800})"});
+auto json = srf_engine::Json::parse(reply.data).value_or(srf_engine::Json());
 if (!json["ok"].as_bool()) logger().warn("add failed: %s", json["error"].as_string().c_str());
 ```
 
-Directly in the same process: `scheduler.call("list", srf::Json::object())`.
+Directly in the same process: `scheduler.call("list", srf_engine::Json::object())`.
 
 Example of the receiving side (task action server):
 
 ```cpp
-srf::ActionServer<srf::msgs::String, srf::msgs::String, srf::msgs::String> task(
+srf_engine::ActionServer<srf_engine::msgs::String, srf_engine::msgs::String, srf_engine::msgs::String> task(
     context, "coordinator/task", [](auto& handle) {
-      handle.publish_feedback(srf::msgs::String{R"({"stage":"navigating"})"});
+      handle.publish_feedback(srf_engine::msgs::String{R"({"stage":"navigating"})"});
       // ... do the work, check handle.is_cancel_requested() ...
-      return srf::msgs::String{R"({"stage":"done"})"};
+      return srf_engine::msgs::String{R"({"stage":"done"})"};
     });
 ```
 
@@ -234,7 +234,7 @@ srf::ActionServer<srf::msgs::String, srf::msgs::String, srf::msgs::String> task(
 
 ## Source locations
 
-- [`include/srf/nodes/scheduler/scheduler.hpp`](../../include/srf/nodes/scheduler/scheduler.hpp)
+- [`include/srf_engine/nodes/scheduler/scheduler.hpp`](../../include/srf_engine/nodes/scheduler/scheduler.hpp)
 - [`src/nodes/scheduler/scheduler.cpp`](../../src/nodes/scheduler/scheduler.cpp)
-- [`include/srf/nodes/scheduler/cron.hpp`](../../include/srf/nodes/scheduler/cron.hpp) · [`cron.cpp`](../../src/nodes/scheduler/cron.cpp)
+- [`include/srf_engine/nodes/scheduler/cron.hpp`](../../include/srf_engine/nodes/scheduler/cron.hpp) · [`cron.cpp`](../../src/nodes/scheduler/cron.cpp)
 - Tests: [`tests/test_scheduler.cpp`](../../tests/test_scheduler.cpp)

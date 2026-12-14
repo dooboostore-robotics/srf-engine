@@ -76,14 +76,14 @@ Like every node, it also has the `log_level` parameter and the parameter service
 ## Example
 
 ```cpp
-#include "srf/app.hpp"
-#include "srf/nodes/diff_drive_odometry.hpp"
+#include "srf_engine/app.hpp"
+#include "srf_engine/nodes/diff_drive_odometry.hpp"
 
-srf::App app([](srf::Context& context) {
-  std::vector<std::unique_ptr<srf::Node>> nodes;
-  nodes.push_back(std::make_unique<srf::nodes::DiffDriveOdometry>(
+srf_engine::App app([](srf_engine::Context& context) {
+  std::vector<std::unique_ptr<srf_engine::Node>> nodes;
+  nodes.push_back(std::make_unique<srf_engine::nodes::DiffDriveOdometry>(
       context, "diff_drive_odometry",
-      std::map<std::string, srf::ParamValue>{
+      std::map<std::string, srf_engine::ParamValue>{
           {"wheel_radius", 0.05},
           {"wheel_separation", 0.30},
           {"publish_tf", false},  // ekf publishes odom → base_footprint
@@ -114,5 +114,5 @@ The current estimate can also be read directly from the node: `odometry.x()`, `y
 
 ## Source locations
 
-- [`include/srf/nodes/diff_drive_odometry.hpp`](../../include/srf/nodes/diff_drive_odometry.hpp)
+- [`include/srf_engine/nodes/diff_drive_odometry.hpp`](../../include/srf_engine/nodes/diff_drive_odometry.hpp)
 - [`src/nodes/diff_drive_odometry.cpp`](../../src/nodes/diff_drive_odometry.cpp)

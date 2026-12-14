@@ -86,8 +86,8 @@ sequenceDiagram
 ## Example
 
 ```cpp
-#include "srf/nodes/diff_drive_odometry.hpp"
-#include "srf/nodes/ekf.hpp"
+#include "srf_engine/nodes/diff_drive_odometry.hpp"
+#include "srf_engine/nodes/ekf.hpp"
 
 // 15 elements: x y z roll pitch yaw | vx vy vz vroll vpitch vyaw | ax ay az
 std::vector<bool> odom_config(15, false);
@@ -96,11 +96,11 @@ odom_config[11] = true;   // vyaw
 std::vector<bool> imu_config(15, false);
 imu_config[11] = true;    // vyaw (gyro)
 
-nodes.push_back(std::make_unique<srf::nodes::DiffDriveOdometry>(
-    context, "diff_drive_odometry", std::map<std::string, srf::ParamValue>{{"publish_tf", false}}));
-nodes.push_back(std::make_unique<srf::nodes::Ekf>(
+nodes.push_back(std::make_unique<srf_engine::nodes::DiffDriveOdometry>(
+    context, "diff_drive_odometry", std::map<std::string, srf_engine::ParamValue>{{"publish_tf", false}}));
+nodes.push_back(std::make_unique<srf_engine::nodes::Ekf>(
     context, "ekf_filter_node",
-    std::map<std::string, srf::ParamValue>{
+    std::map<std::string, srf_engine::ParamValue>{
         {"odom0", std::string("odom")},
         {"odom0_config", odom_config},
         {"imu0", std::string("imu")},
@@ -133,5 +133,5 @@ You can also inspect the filter directly: state via `ekf.state()` (`[x, y, yaw, 
 
 ## Source locations
 
-- [`include/srf/nodes/ekf.hpp`](../../include/srf/nodes/ekf.hpp)
+- [`include/srf_engine/nodes/ekf.hpp`](../../include/srf_engine/nodes/ekf.hpp)
 - [`src/nodes/ekf.cpp`](../../src/nodes/ekf.cpp)

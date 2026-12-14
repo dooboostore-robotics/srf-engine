@@ -1,6 +1,6 @@
 # srf-engine — the SRF core library
 
-The core of [SRF (Simple Robot Framework)](https://github.com/dooboostore-robotics/srf#readme): nodes, topics with QoS, the executor and per-node strands, timers, parameters, services, actions, TF, URDF, messages, logging, the PeerNetwork that links processes and machines, and the built-in nodes (odometry, EKF, SLAM, map files and markers, hardware control, scheduling). It is one static library, `srf_core` (CMake target `srf::core`), written in C++20 against **only the standard library + pthread** (zlib for depth-image compression on the wire). Navigation ([srf-nav](https://github.com/dooboostore-robotics/srf-nav)), arm planning ([srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation)), the viewers, simulator, `srf` command, ROS 2 bridge and hardware drivers live in [their own repos](https://github.com/dooboostore-robotics/srf#the-srf-family) and build on top of this one.
+The core of [SRF (Simple Robot Framework)](https://github.com/dooboostore-robotics/srf#readme): nodes, topics with QoS, the executor and per-node strands, timers, parameters, services, actions, TF, URDF, messages, logging, the PeerNetwork that links processes and machines, and the built-in nodes (odometry, EKF, SLAM, map files and markers, hardware control, scheduling). It is one static library, `srf_engine` (CMake target `srf_engine::srf_engine`), written in C++20 against **only the standard library + pthread** (zlib for depth-image compression on the wire). Navigation ([srf-nav](https://github.com/dooboostore-robotics/srf-nav)), arm planning ([srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation)), the viewers, simulator, `srf` command, ROS 2 bridge and hardware drivers live in [their own repos](https://github.com/dooboostore-robotics/srf#the-srf-family) and build on top of this one.
 
 ## Getting started
 
@@ -42,7 +42,7 @@ The engine depends on nothing but the standard library, pthread and zlib, so not
 ### 4. Build
 
 ```bash
-cmake --build build -j
+cmake --build build -j 4
 ```
 
 ### 5. Test
@@ -51,7 +51,7 @@ cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
 
-You should see `100% tests passed, 0 tests failed out of 1` (`srf_core_tests` runs about 90 cases: topics, QoS, strands, timers, parameters, TF, services, actions, networking, control).
+You should see `100% tests passed, 0 tests failed out of 1` (`srf_engine_tests` runs about 90 cases: topics, QoS, strands, timers, parameters, TF, services, actions, networking, control).
 
 ### 6. Try it
 
@@ -75,7 +75,7 @@ FetchContent_Declare(srf_engine GIT_REPOSITORY https://github.com/dooboostore-ro
 FetchContent_MakeAvailable(srf_engine)
 
 add_executable(my_robot main.cpp)
-target_link_libraries(my_robot PRIVATE srf::core)
+target_link_libraries(my_robot PRIVATE srf_engine::srf_engine)
 ```
 
 Or as a git submodule (what [srf-examples](https://github.com/dooboostore-robotics/srf-examples) does — every srf library sits under `libs/`):
@@ -86,10 +86,10 @@ git submodule add https://github.com/dooboostore-robotics/srf-engine.git libs/sr
 
 ```cmake
 add_subdirectory(libs/srf-engine)
-target_link_libraries(my_robot PRIVATE srf::core)
+target_link_libraries(my_robot PRIVATE srf_engine::srf_engine)
 ```
 
-Add the engine before any other srf library: they all use the `srf::core` that is already there instead of fetching their own. `GIT_TAG main` follows the latest commit; pin a commit hash for reproducible builds.
+Add the engine before any other srf library: they all use the `srf_engine::srf_engine` that is already there instead of fetching their own. `GIT_TAG main` follows the latest commit; pin a commit hash for reproducible builds.
 
 ### 8. Troubleshooting
 
@@ -98,7 +98,7 @@ Add the engine before any other srf library: they all use the `srf::core` that i
 - **`No CMAKE_CXX_COMPILER could be found`** — the compiler is missing: `build-essential` (Ubuntu) or the Command Line Tools (macOS).
 - **Strange errors after switching compilers or CMake versions** — the build directory caches them; configure into a new directory (`cmake -S . -B build2 …`) or delete `build/`.
 - **Race detection** — see [Tests](#tests) for the ThreadSanitizer / AddressSanitizer builds.
-- **The machine slows to a crawl or the compiler gets killed during the build** — with the default Makefile generator, `-j` without a number starts every compile job at once. Use `cmake --build build -j 4`, or configure with `-G Ninja`, which picks a sensible number by itself.
+- **The machine slows to a crawl or the compiler gets killed during the build** — with the default Makefile generator, `-j` without a number starts every compile job at once, which is why the build commands here say `-j 4`. Raise the number if you have more cores and RAM (about 1 GB per job), or configure with `-G Ninja`, which picks a sensible number by itself.
 
 ## First node
 
@@ -108,22 +108,22 @@ Add the engine before any other srf library: they all use the `srf::core` that i
 #include <csignal>
 #include <thread>
 
-#include "srf/app.hpp"
+#include "srf_engine/app.hpp"
 
-class Talker : public srf::Node {
+class Talker : public srf_engine::Node {
  public:
-  explicit Talker(srf::Context& context) : Node(context, "talker") {
+  explicit Talker(srf_engine::Context& context) : Node(context, "talker") {
     rate_ = declare_parameter<double>("rate", 10.0, [](double hz) { return hz > 0.0; });
-    chatter_ = create_publisher<srf::msgs::String>("chatter");
+    chatter_ = create_publisher<srf_engine::msgs::String>("chatter");
     timer_ = create_timer(1.0 / rate_.value(), [this] {
-      chatter_.publish(srf::msgs::String{"hello " + std::to_string(count_++)});  // no lock needed for count_
+      chatter_.publish(srf_engine::msgs::String{"hello " + std::to_string(count_++)});  // no lock needed for count_
     });
   }
 
  private:
-  srf::Parameter<double> rate_;
-  srf::Publisher<srf::msgs::String> chatter_;
-  srf::Timer timer_;
+  srf_engine::Parameter<double> rate_;
+  srf_engine::Publisher<srf_engine::msgs::String> chatter_;
+  srf_engine::Timer timer_;
   int count_ = 0;
 };
 
@@ -131,8 +131,8 @@ std::atomic<bool> running{true};
 
 int main() {
   std::signal(SIGINT, [](int) { running = false; });
-  srf::App app([](srf::Context& context) {
-    std::vector<std::unique_ptr<srf::Node>> nodes;
+  srf_engine::App app([](srf_engine::Context& context) {
+    std::vector<std::unique_ptr<srf_engine::Node>> nodes;
     nodes.push_back(std::make_unique<Talker>(context));
     return nodes;
   });
@@ -145,13 +145,13 @@ int main() {
 ### Subscriptions · Services · TF
 
 ```cpp
-subscribe<srf::msgs::LaserScan>("scan", [this](const auto& scan) { on_scan(scan); }, srf::QOS_SENSOR_DATA);
+subscribe<srf_engine::msgs::LaserScan>("scan", [this](const auto& scan) { on_scan(scan); }, srf_engine::QOS_SENSOR_DATA);
 
-create_service<srf::msgs::SetBoolRequest, srf::msgs::SetBoolResponse>(
-    "enable", [](const auto& request) { return srf::msgs::SetBoolResponse{request.data, "ok"}; });
+create_service<srf_engine::msgs::SetBoolRequest, srf_engine::msgs::SetBoolResponse>(
+    "enable", [](const auto& request) { return srf_engine::msgs::SetBoolResponse{request.data, "ok"}; });
 
-srf::Buffer buffer;
-srf::TransformListener listener(buffer, *this);
+srf_engine::Buffer buffer;
+srf_engine::TransformListener listener(buffer, *this);
 const auto map_to_scan = buffer.lookup_transform("map", "base_scan");
 ```
 
@@ -163,7 +163,7 @@ logger().warn_throttle(1.0, "battery low: %.1fV", v);   // at most once per seco
 logger().info_once("controller ready");                 // only the first time
 ```
 
-Logs go both to the console (printed by a separate thread so the control loop is never blocked) and to the `rosout` topic, with file:line recorded. Because it is a topic, it gets recorded and can be watched remotely (`srf topic echo rosout` — see the [srf command](https://github.com/dooboostore-robotics/srf/blob/main/docs/srf-cli.md)). Messages from outside nodes (executor, timers, network, TF) use the same format via `srf::system_log(level, "srf.net", ...)`.
+Logs go both to the console (printed by a separate thread so the control loop is never blocked) and to the `rosout` topic, with file:line recorded. Because it is a topic, it gets recorded and can be watched remotely (`srf topic echo rosout` — see the [srf command](https://github.com/dooboostore-robotics/srf/blob/main/docs/srf-cli.md)). Messages from outside nodes (executor, timers, network, TF) use the same format via `srf_engine::system_log(level, "srf.net", ...)`.
 
 ## Execution model
 
@@ -202,14 +202,14 @@ Node C strand: [c1, c2]     ─┘
 Give it just `host` (the address to listen on) and `servers` (peers to connect to), and processes exchange topics, services, actions and parameters over TCP. Leave both empty to run local-only with no network.
 
 ```cpp
-srf::net::PeerNetworkOptions network;
+srf_engine::net::PeerNetworkOptions network;
 network.name = "robot";
 network.host = "0.0.0.0";            // listen on 9100
 network.port = 9100;
 network.add_server("192.168.0.12", 9100);
 network.receive_remap["cmd_vel"] = "cmd_vel_teleop";   // receive remote cmd_vel under another name
 
-srf::App app(create_nodes, network);
+srf_engine::App app(create_nodes, network);
 ```
 
 - **Only topics the peer subscribes to** are sent. If nobody is watching, nothing is even serialized.
@@ -222,7 +222,7 @@ srf::App app(create_nodes, network);
 - **Fleet-wide flooding**: received topics are relayed to every peer except the sender (chain and star topologies). Even when connected in a loop (A–B–C–A), each frame carries the original publisher ID and sequence number, so **each message arrives exactly once**. Services and actions reach only directly connected peers (one hop).
 - **Auto-discovery**: a listening app announces its name and port on UDP 9099 every second (disable with `announce = false`). `srf discover` lists them, and `--robot auto` attaches to the only robot found.
 - **Large messages and commands**: to cut worst-case command latency while streaming a camera over a slow link like WiFi, enable two knobs together: `fragment_threshold = 128 * 1024` (split large frames into 64 KiB fragments interleaved with small frames) + `socket_send_buffer = 128 * 1024` (shrink the kernel send buffer). On a 100 Mbps link with a 10 fps camera, command round-trip p99 drops from 87 ms → 30 ms, at the cost of the median going from 0.15 ms → 19 ms. Enabling fragmentation alone gives no benefit and only slows large-message round-trips (Linux 1 MiB 1.7 → 2.5 ms), so **both are off by default** ([measurements](docs/benchmarks.md#large-messages-and-commands-on-a-slow-link)).
-- To send and record your own message type over the network, register it once with `srf::net::register_topic_type<T>(kind, encode, decode)` ([example](https://github.com/dooboostore-robotics/srf/blob/main/docs/bag.md#recording-your-own-message-types)).
+- To send and record your own message type over the network, register it once with `srf_engine::net::register_topic_type<T>(kind, encode, decode)` ([example](https://github.com/dooboostore-robotics/srf/blob/main/docs/bag.md#recording-your-own-message-types)).
 
 **How peers find each other, connect, validate, send and flood** — down to the byte-level message layout, with diagrams: [**peer networking docs**](docs/peer-network.md).
 
@@ -265,40 +265,40 @@ zones:
 
 ```cpp
 // In task logic: find a position by name, and which zone you are in
-#include "srf/nodes/map/map_marker.hpp"
-const auto* bin = srf::nodes::find_marker(markers, "bin_can");
-auto zones = srf::nodes::zones_at(markers, x, y);             // zones covering the current position
-bool inside = srf::nodes::zone_contains(zone, x, y, z);       // 3D test (without z, projected onto the floor)
+#include "srf_engine/nodes/map/map_marker.hpp"
+const auto* bin = srf_engine::nodes::find_marker(markers, "bin_can");
+auto zones = srf_engine::nodes::zones_at(markers, x, y);             // zones covering the current position
+bool inside = srf_engine::nodes::zone_contains(zone, x, y, z);       // 3D test (without z, projected onto the floor)
 ```
 
 ## What's included
 
-Headers are under [`include/srf/`](include/srf/), implementations under [`src/`](src/) with the same layout.
+Headers are under [`include/srf_engine/`](include/srf_engine/), implementations under [`src/`](src/) with the same layout.
 
 | Directory | Contents | Docs |
 |---|---|---|
-| `include/srf/` · `src/` | Core `srf_core`: Node/Context, topics + QoS, executor, timers, parameters, services, actions, TF, URDF, messages, PeerNetwork | [Engine guide](docs/README.md) · [Peer networking](docs/peer-network.md) |
-| [`nodes/`](include/srf/nodes/) | Odometry, EKF, robot state publisher, velocity muxing, SLAM | [Built-in nodes](docs/nodes/README.md) |
-| [`nodes/map/`](include/srf/nodes/map/) | Maps: map files (map_io), **map markers and zones (map_marker)** | [map_io](docs/nodes/map_io.md) · [map_marker](docs/nodes/map_marker.md) |
-| [`nodes/scheduler/`](include/srf/nodes/scheduler/) | Scheduling: sends work as actions at set times, like crontab; persisted via `schedule.yaml` and per-run logs | [scheduler](docs/nodes/scheduler.md) |
-| [`control/`](include/srf/control/) | Hardware control: controller manager, joint state broadcaster, trajectory, forward command and diff drive controllers | [Hardware control](docs/control/README.md) |
+| `include/srf_engine/` · `src/` | Core `srf_engine`: Node/Context, topics + QoS, executor, timers, parameters, services, actions, TF, URDF, messages, PeerNetwork | [Engine guide](docs/README.md) · [Peer networking](docs/peer-network.md) |
+| [`nodes/`](include/srf_engine/nodes/) | Odometry, EKF, robot state publisher, velocity muxing, SLAM | [Built-in nodes](docs/nodes/README.md) |
+| [`nodes/map/`](include/srf_engine/nodes/map/) | Maps: map files (map_io), **map markers and zones (map_marker)** | [map_io](docs/nodes/map_io.md) · [map_marker](docs/nodes/map_marker.md) |
+| [`nodes/scheduler/`](include/srf_engine/nodes/scheduler/) | Scheduling: sends work as actions at set times, like crontab; persisted via `schedule.yaml` and per-run logs | [scheduler](docs/nodes/scheduler.md) |
+| [`control/`](include/srf_engine/control/) | Hardware control: controller manager, joint state broadcaster, trajectory, forward command and diff drive controllers | [Hardware control](docs/control/README.md) |
 
-Navigation and arm planning are separate libraries that build on `srf::core` (headers under `srf/nav/` and `srf/manipulation/`):
+Navigation and arm planning are separate libraries that build on `srf_engine::srf_engine` (headers under `srf_nav/` and `srf_manipulation/`):
 
 | Repo | Provides | CMake target |
 |---|---|---|
-| [srf-nav](https://github.com/dooboostore-robotics/srf-nav) | Nav2-style stack (`BtNavigator`, `PlannerServer`, `ControllerServer`, `BehaviorServer`, `Costmap2DROS`, planner and controller plugins), `Navigator`, `VelocitySmoother`, `CollisionMonitor`, the map nodes (`MapServer`, `MapSaver`, `MapCatalog`), `FrontierExplorer`, the nav2 messages and their wire codecs | `srf::nav` |
-| [srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation) | MoveIt-style arm planning (`MoveGroup`, `MoveItPlanner`, `MoveItExecutor`, kinematics / planner / controller-manager plugins), `ArmServo`, `ArmChain`, the moveit messages and their wire codec | `srf::manipulation` |
+| [srf-nav](https://github.com/dooboostore-robotics/srf-nav) | Nav2-style stack (`BtNavigator`, `PlannerServer`, `ControllerServer`, `BehaviorServer`, `Costmap2DROS`, planner and controller plugins), `Navigator`, `VelocitySmoother`, `CollisionMonitor`, the map nodes (`MapServer`, `MapSaver`, `MapCatalog`), `FrontierExplorer`, the nav2 messages and their wire codecs | `srf_nav::srf_nav` |
+| [srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation) | MoveIt-style arm planning (`MoveGroup`, `MoveItPlanner`, `MoveItExecutor`, kinematics / planner / controller-manager plugins), `ArmServo`, `ArmChain`, the moveit messages and their wire codec | `srf_manipulation::srf_manipulation` |
 
-Each library owns its messages (`srf/nav/msgs.hpp`, `srf/nav/map_srv.hpp`, `srf/manipulation/msgs.hpp`) and registers their wire codecs with the engine's registry (`net::register_action_codec` / `net::register_rpc_codec`) itself, so the engine carries no navigation or arm types. The engine keeps the generic action plumbing, `control_msgs` (`follow_joint_trajectory`) and `rcl_interfaces`.
+Each library owns its messages (`srf_nav/msgs.hpp`, `srf_nav/map_srv.hpp`, `srf_manipulation/msgs.hpp`) and registers their wire codecs with the engine's registry (`net::register_action_codec` / `net::register_rpc_codec`) itself, so the engine carries no navigation or arm types. The engine keeps the generic action plumbing, `control_msgs` (`follow_joint_trajectory`) and `rcl_interfaces`.
 
 ### Extensions — bridges, recording
 
-Pass a list of extensions to `srf::App` and it calls `start` before the nodes, `ready` after the nodes are created, and `shutdown` before the nodes on exit. The engine knows only the `srf::Extension` interface; external libraries appear only in the implementations, which live in other repos.
+Pass a list of extensions to `srf_engine::App` and it calls `start` before the nodes, `ready` after the nodes are created, and `shutdown` before the nodes on exit. The engine knows only the `srf_engine::Extension` interface; external libraries appear only in the implementations, which live in other repos.
 
 ```cpp
-srf::App app(create_nodes, options,
-             srf::extensions(std::make_unique<srf::ros2::Ros2Bridge>(),      // connect to ROS 2
+srf_engine::App app(create_nodes, options,
+             srf_engine::extensions(std::make_unique<ros2_bridge_srf::Ros2Bridge>(),      // connect to ROS 2
                              std::make_unique<srf::bag::Recorder>(bag)));    // record
 ```
 
@@ -329,7 +329,7 @@ Device drivers live in their own repos. Each ships the device (behind an interfa
 | [lds03-srf](https://github.com/dooboostore-robotics/lds03-srf) | ROBOTIS LDS-03 2D lidar | `Lds03Node` · `Lds03Device` · `Lds03Sensor` (`LaserScan`) |
 | [opencr-srf](https://github.com/dooboostore-robotics/opencr-srf) | ROBOTIS OpenCR 1.0 (TurtleBot3 + OpenMANIPULATOR-X) | `OpenCrNode` · `OpenCrSerial` · `OpenCrControl` (wheel + arm interfaces) · `OpenCrImu` (`Imu`) · board firmware |
 
-Drivers share [`srf/hardware/hardware.hpp`](include/srf/hardware/hardware.hpp) (device lifecycle) and [`srf/hardware/serial.hpp`](include/srf/hardware/serial.hpp) (POSIX serial helpers).
+Drivers share [`srf_engine/hardware/hardware.hpp`](include/srf_engine/hardware/hardware.hpp) (device lifecycle) and [`srf_engine/hardware/serial.hpp`](include/srf_engine/hardware/serial.hpp) (POSIX serial helpers).
 
 ## Performance
 
@@ -357,8 +357,8 @@ The full tables, methodology and caveats (Docker-on-macOS numbers, ROS 2 default
 Beyond `ctest` ([Getting started › 5](#5-test)):
 
 ```bash
-cmake -S . -B build-tsan -DSRF_SANITIZE=thread && cmake --build build-tsan --target srf_core_tests   # race detection (address,undefined also available)
-SRF_STRESS=1 SRF_TEST_FILTER=concurrency ./build/srf_core_tests   # concurrency stress (TSan build recommended)
+cmake -S . -B build-tsan -DSRF_SANITIZE=thread && cmake --build build-tsan --target srf_engine_tests   # race detection (address,undefined also available)
+SRF_STRESS=1 SRF_TEST_FILTER=concurrency ./build/srf_engine_tests   # concurrency stress (TSan build recommended)
 ```
 
 Tests run without a test framework, using a single [`tests/test_framework.hpp`](tests/test_framework.hpp). Coverage spans topics, QoS, strands, timers, parameters, TF, URDF, services, actions, networking, the built-in nodes and control.
@@ -366,9 +366,9 @@ Tests run without a test framework, using a single [`tests/test_framework.hpp`](
 ## Layout
 
 ```
-include/srf/   public headers (namespace srf) — app, node, topic, qos, executor, tf, msgs, net, nodes, control, util …
-src/           implementation, mirroring include/srf/
-tests/         srf_core_tests (test_framework.hpp, one test_*.cpp per area)
+include/srf_engine/   public headers (namespace srf_engine) — app, node, topic, qos, executor, tf, msgs, net, nodes, control, util …
+src/           implementation, mirroring include/srf_engine/
+tests/         srf_engine_tests (test_framework.hpp, one test_*.cpp per area)
 benchmarks/    srf_perf, the SRF vs ROS 2 comparison (compare.sh, ros2/) and its results/
 docs/          the engine guide, built-in nodes, control, peer networking, performance
 ```

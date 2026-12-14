@@ -155,15 +155,15 @@ Every `tf_publish_period_sec` (when not `idle` and localized at least once), it 
 ## Example
 
 ```cpp
-#include "srf/nodes/cartographer.hpp"
+#include "srf_engine/nodes/cartographer.hpp"
 
 // Build a map
-nodes.push_back(std::make_unique<srf::nodes::Cartographer>(context));
+nodes.push_back(std::make_unique<srf_engine::nodes::Cartographer>(context));
 
 // Localize on a saved map (map_server/map_catalog publishes the map topic)
-nodes.push_back(std::make_unique<srf::nodes::Cartographer>(
+nodes.push_back(std::make_unique<srf_engine::nodes::Cartographer>(
     context, "cartographer_node",
-    std::map<std::string, srf::ParamValue>{
+    std::map<std::string, srf_engine::ParamValue>{
         {"mode", std::string("localization")},
         {"translation_delta_cost_weight", 10.0},
         {"rotation_delta_cost_weight", 10.0},
@@ -198,7 +198,7 @@ Status: `mode()`, `scans()` (number of accepted scans), `rejected()`, `localized
 
 ## Source locations
 
-- [`include/srf/nodes/cartographer.hpp`](../../include/srf/nodes/cartographer.hpp)
+- [`include/srf_engine/nodes/cartographer.hpp`](../../include/srf_engine/nodes/cartographer.hpp)
 - [`src/nodes/cartographer.cpp`](../../src/nodes/cartographer.cpp)
-- [`include/srf/cartographer/scan_matcher.hpp`](../../include/srf/cartographer/scan_matcher.hpp)
-- [`include/srf/cartographer/probability_grid.hpp`](../../include/srf/cartographer/probability_grid.hpp)
+- [`include/srf_engine/cartographer/scan_matcher.hpp`](../../include/srf_engine/cartographer/scan_matcher.hpp)
+- [`include/srf_engine/cartographer/probability_grid.hpp`](../../include/srf_engine/cartographer/probability_grid.hpp)

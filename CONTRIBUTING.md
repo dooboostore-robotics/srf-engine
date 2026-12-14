@@ -1,6 +1,6 @@
 # Contributing to srf-engine
 
-Thank you for helping out! srf-engine is the core library of the srf framework (`srf::core`). It is part of the srf family of repositories
+Thank you for helping out! srf-engine is the core library of the srf framework (`srf_engine::srf_engine`). It is part of the srf family of repositories
 (a ROS 2–style C++20 robotics framework that needs no ROS) published by the
 [dooboostore-robotics](https://github.com/dooboostore-robotics) organization.
 
@@ -34,7 +34,7 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-The unit tests are `srf_core_tests` (`tests/`). To check for data races or memory errors, configure a separate build
+The unit tests are `srf_engine_tests` (`tests/`). To check for data races or memory errors, configure a separate build
 directory with `-DSRF_SANITIZE=thread` (or `address`, `undefined`). Benchmarks (`srf_perf`) are
 built by default when srf-engine is the top-level project; turn them off with `-DSRF_BUILD_BENCH=OFF`. If you change
 something on a hot path (topics, executor, peer network), include `srf_perf` numbers before and after in the PR — see

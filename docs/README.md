@@ -1,8 +1,8 @@
 # SRF Engine Guide — Core Concepts
 
-The SRF engine (this repo, library `srf_core`, CMake target `srf::core`) is a robot framework core that uses **only the C++ standard library + pthread**. This document walks through the concepts you need to write nodes, in order. If you have used ROS 2, the names and semantics are nearly identical, so it will read quickly; if you are new, just read from the top.
+The SRF engine (this repo, library `srf_engine`, CMake target `srf_engine::srf_engine`) is a robot framework core that uses **only the C++ standard library + pthread**. This document walks through the concepts you need to write nodes, in order. If you have used ROS 2, the names and semantics are nearly identical, so it will read quickly; if you are new, just read from the top.
 
-> Everything described here is based on the [`include/srf/**`](../include/srf/) headers and the [`src/**`](../src/) implementation. Ready-made nodes (SLAM, maps, navigation …) are in the [built-in node list](nodes/README.md).
+> Everything described here is based on the [`include/srf_engine/**`](../include/srf_engine/) headers and the [`src/**`](../src/) implementation. Ready-made nodes (SLAM, maps, navigation …) are in the [built-in node list](nodes/README.md).
 
 ## Contents
 
@@ -16,7 +16,7 @@ The SRF engine (this repo, library `srf_core`, CMake target `srf::core`) is a ro
 - [Actions](#actions)
 - [TF (coordinate transforms)](#tf-coordinate-transforms)
 - [URDF](#urdf)
-- [Messages (srf::msgs)](#messages-srfmsgs)
+- [Messages (srf_engine::msgs)](#messages-srfmsgs)
 - [Logging and rosout](#logging-and-rosout)
 - [Extensions](#extensions)
 - [srf/util helpers](#srfutil-helpers)
@@ -28,9 +28,9 @@ The SRF engine (this repo, library `srf_core`, CMake target `srf::core`) is a ro
 
 ```mermaid
 flowchart TB
-    APP["srf::App<br/>(bootstrap)"] --> CTX["srf::Context<br/>(shared by all nodes)"]
+    APP["srf_engine::App<br/>(bootstrap)"] --> CTX["srf_engine::Context<br/>(shared by all nodes)"]
     APP --> EXT["Extensions<br/>(ROS 2 bridge, bag recording …)"]
-    APP --> NODES["Nodes<br/>(derive from srf::Node)"]
+    APP --> NODES["Nodes<br/>(derive from srf_engine::Node)"]
     CTX --> EXE["Executor<br/>worker thread pool (0 = inline)"]
     CTX --> TOP["TopicRegistry<br/>topic name → channel"]
     CTX --> SRV["ServiceRegistry<br/>service name → handler"]
@@ -46,16 +46,16 @@ flowchart TB
 
 | Concept | In one line | Header |
 |---|---|---|
-| Context | Bundles the executor, topics, services, timers, parameters and time. Every node belongs to exactly one Context | [`context.hpp`](../include/srf/context.hpp) |
-| App | Creates the Context, creates and owns the nodes, cleans up on destruction | [`app.hpp`](../include/srf/app.hpp) |
-| Node | Base class you derive from. Creates subscriptions, publishers, timers, services and parameters | [`node.hpp`](../include/srf/node.hpp) |
-| Topic / QoS | Named message channel. Shares a `shared_ptr<const T>` with no copies | [`topic.hpp`](../include/srf/topic.hpp), [`qos.hpp`](../include/srf/qos.hpp) |
-| Executor / Strand | Shared worker pool + one serial queue per node | [`executor.hpp`](../include/srf/executor.hpp) |
-| Timer / TimeSource | Periodic callbacks, real and simulated time | [`time/timer.hpp`](../include/srf/time/timer.hpp), [`time/time.hpp`](../include/srf/time/time.hpp) |
-| Parameter | Declared settings, validators, change callbacks, remote services | [`parameter.hpp`](../include/srf/parameter.hpp) |
-| Service | Synchronous request-response | [`service.hpp`](../include/srf/service.hpp) |
-| Action | Long-running task with Goal / Feedback / Result | [`action.hpp`](../include/srf/action.hpp) |
-| TF | Coordinate frame tree and transform history | [`tf/tf.hpp`](../include/srf/tf/tf.hpp), [`tf/tf_ros.hpp`](../include/srf/tf/tf_ros.hpp) |
+| Context | Bundles the executor, topics, services, timers, parameters and time. Every node belongs to exactly one Context | [`context.hpp`](../include/srf_engine/context.hpp) |
+| App | Creates the Context, creates and owns the nodes, cleans up on destruction | [`app.hpp`](../include/srf_engine/app.hpp) |
+| Node | Base class you derive from. Creates subscriptions, publishers, timers, services and parameters | [`node.hpp`](../include/srf_engine/node.hpp) |
+| Topic / QoS | Named message channel. Shares a `shared_ptr<const T>` with no copies | [`topic.hpp`](../include/srf_engine/topic.hpp), [`qos.hpp`](../include/srf_engine/qos.hpp) |
+| Executor / Strand | Shared worker pool + one serial queue per node | [`executor.hpp`](../include/srf_engine/executor.hpp) |
+| Timer / TimeSource | Periodic callbacks, real and simulated time | [`time/timer.hpp`](../include/srf_engine/time/timer.hpp), [`time/time.hpp`](../include/srf_engine/time/time.hpp) |
+| Parameter | Declared settings, validators, change callbacks, remote services | [`parameter.hpp`](../include/srf_engine/parameter.hpp) |
+| Service | Synchronous request-response | [`service.hpp`](../include/srf_engine/service.hpp) |
+| Action | Long-running task with Goal / Feedback / Result | [`action.hpp`](../include/srf_engine/action.hpp) |
+| TF | Coordinate frame tree and transform history | [`tf/tf.hpp`](../include/srf_engine/tf/tf.hpp), [`tf/tf_ros.hpp`](../include/srf_engine/tf/tf_ros.hpp) |
 
 ---
 
@@ -69,22 +69,22 @@ flowchart TB
 #include <csignal>
 #include <thread>
 
-#include "srf/app.hpp"
+#include "srf_engine/app.hpp"
 
-class Talker : public srf::Node {
+class Talker : public srf_engine::Node {
  public:
-  explicit Talker(srf::Context& context) : Node(context, "talker") {
+  explicit Talker(srf_engine::Context& context) : Node(context, "talker") {
     rate_ = declare_parameter<double>("rate", 10.0, [](double hz) { return hz > 0.0; });
-    chatter_ = create_publisher<srf::msgs::String>("chatter");
+    chatter_ = create_publisher<srf_engine::msgs::String>("chatter");
     timer_ = create_timer(1.0 / rate_.value(), [this] {
-      chatter_.publish(srf::msgs::String{"hello " + std::to_string(count_++)});  // no lock needed for count_
+      chatter_.publish(srf_engine::msgs::String{"hello " + std::to_string(count_++)});  // no lock needed for count_
     });
   }
 
  private:
-  srf::Parameter<double> rate_;
-  srf::Publisher<srf::msgs::String> chatter_;
-  srf::Timer timer_;
+  srf_engine::Parameter<double> rate_;
+  srf_engine::Publisher<srf_engine::msgs::String> chatter_;
+  srf_engine::Timer timer_;
   int count_ = 0;
 };
 
@@ -92,8 +92,8 @@ std::atomic<bool> running{true};
 
 int main() {
   std::signal(SIGINT, [](int) { running = false; });
-  srf::App app([](srf::Context& context) {
-    std::vector<std::unique_ptr<srf::Node>> nodes;
+  srf_engine::App app([](srf_engine::Context& context) {
+    std::vector<std::unique_ptr<srf_engine::Node>> nodes;
     nodes.push_back(std::make_unique<Talker>(context));
     return nodes;
   });
@@ -103,7 +103,7 @@ int main() {
 
 ### Context
 
-`srf::Context` holds everything the nodes share. Create it with `Context::Options`.
+`srf_engine::Context` holds everything the nodes share. Create it with `Context::Options`.
 
 | `Options` field | Default | Meaning |
 |---|---|---|
@@ -118,14 +118,14 @@ int main() {
 
 ### App
 
-`srf::App` creates the Context and uses the function you pass to create and own the nodes.
+`srf_engine::App` creates the Context and uses the function you pass to create and own the nodes.
 
 ```cpp
-srf::App app(create_nodes);                                   // no network
-srf::App app(create_nodes, options);                          // Context::Options
-srf::App app(create_nodes, options, srf::extensions(...));    // + extensions
-srf::App app(create_nodes, {"192.168.0.12:9100"}, 9100);      // peer list + listen on this side too
-srf::App app(create_nodes, network);                          // net::PeerNetworkOptions
+srf_engine::App app(create_nodes);                                   // no network
+srf_engine::App app(create_nodes, options);                          // Context::Options
+srf_engine::App app(create_nodes, options, srf_engine::extensions(...));    // + extensions
+srf_engine::App app(create_nodes, {"192.168.0.12:9100"}, 9100);      // peer list + listen on this side too
+srf_engine::App app(create_nodes, network);                          // net::PeerNetworkOptions
 ```
 
 Lifecycle:
@@ -181,14 +181,14 @@ Node(Context& context, std::string name = {}, std::map<std::string, ParamValue> 
 
 ```cpp
 // Subscribe: callbacks run one at a time on the node's queue
-subscribe<srf::msgs::LaserScan>("scan", [this](const srf::msgs::LaserScan& scan) { on_scan(scan); },
-                                srf::QOS_SENSOR_DATA);
+subscribe<srf_engine::msgs::LaserScan>("scan", [this](const srf_engine::msgs::LaserScan& scan) { on_scan(scan); },
+                                srf_engine::QOS_SENSOR_DATA);
 
 // One-off publish (looks up the name every time)
-publish("cmd_vel", twist, srf::QOS_COMMAND);
+publish("cmd_vel", twist, srf_engine::QOS_COMMAND);
 
 // Frequent publishing: create a handle once and skip the name lookup
-auto pub = create_publisher<srf::msgs::Twist>("cmd_vel", srf::QOS_COMMAND);
+auto pub = create_publisher<srf_engine::msgs::Twist>("cmd_vel", srf_engine::QOS_COMMAND);
 pub.publish(twist);
 ```
 
@@ -327,10 +327,10 @@ timer_.calls(); timer_.missed(); timer_.period();
 | `SimulatedTimeSource(start = 0)` | Time set by the simulator | Only via `set(t)` / `advance(dt)` |
 
 ```cpp
-auto clock = std::make_shared<srf::SimulatedTimeSource>();
-srf::Context::Options options;
+auto clock = std::make_shared<srf_engine::SimulatedTimeSource>();
+srf_engine::Context::Options options;
 options.time_source = clock;          // same role as ROS use_sim_time
-srf::Context context(options);        // executor_threads = 0 → fully deterministic
+srf_engine::Context context(options);        // executor_threads = 0 → fully deterministic
 // ...
 clock->advance(0.01);                 // timers that came due run right here
 ```
@@ -381,7 +381,7 @@ flowchart LR
 
 ### Parameter services
 
-Every node automatically gets 5 services with the same names as ROS 2 (`srf::msgs::rcl_interfaces`).
+Every node automatically gets 5 services with the same names as ROS 2 (`srf_engine::msgs::rcl_interfaces`).
 
 | Service | Request → response |
 |---|---|
@@ -392,11 +392,11 @@ Every node automatically gets 5 services with the same names as ROS 2 (`srf::msg
 | `<node>/describe_parameters` | `DescribeParametersRequest{names}` → `DescribeParametersResponse{descriptors}` (name, type) |
 
 ```cpp
-#include "srf/parameter_rpc.hpp"
-using namespace srf::msgs::rcl_interfaces;
+#include "srf_engine/parameter_rpc.hpp"
+using namespace srf_engine::msgs::rcl_interfaces;
 
 SetParametersRequest request;
-request.parameters.push_back({"enabled", srf::parameter_value_message(srf::ParamValue{false})});
+request.parameters.push_back({"enabled", srf_engine::parameter_value_message(srf_engine::ParamValue{false})});
 auto response = call_service<SetParametersRequest, SetParametersResponse>("collision_monitor/set_parameters", request);
 ```
 
@@ -413,14 +413,14 @@ auto response = call_service<SetParametersRequest, SetParametersResponse>("colli
 
 ```cpp
 // Server
-create_service<srf::msgs::SetBoolRequest, srf::msgs::SetBoolResponse>(
-    "enable", [this](const srf::msgs::SetBoolRequest& request) {
+create_service<srf_engine::msgs::SetBoolRequest, srf_engine::msgs::SetBoolResponse>(
+    "enable", [this](const srf_engine::msgs::SetBoolRequest& request) {
       enabled_ = request.data;              // note: runs on the caller's thread
-      return srf::msgs::SetBoolResponse{true, "ok"};
+      return srf_engine::msgs::SetBoolResponse{true, "ok"};
     });
 
 // Client (synchronous)
-auto response = call_service<srf::msgs::SetBoolRequest, srf::msgs::SetBoolResponse>("enable", {true});
+auto response = call_service<srf_engine::msgs::SetBoolRequest, srf_engine::msgs::SetBoolResponse>("enable", {true});
 ```
 
 ```mermaid
@@ -453,13 +453,13 @@ sequenceDiagram
 Like ROS 2 actions, these are long-running tasks with **Goal (what) → Feedback (progress) → Result (outcome)**. They can be canceled.
 
 ```cpp
-#include "srf/action.hpp"
-using Goal = srf::msgs::String; using Feedback = srf::msgs::String; using Result = srf::msgs::String;
+#include "srf_engine/action.hpp"
+using Goal = srf_engine::msgs::String; using Feedback = srf_engine::msgs::String; using Result = srf_engine::msgs::String;
 
 // Server
-srf::ActionServer<Goal, Feedback, Result> server(
+srf_engine::ActionServer<Goal, Feedback, Result> server(
     context, "count",
-    [](srf::ServerGoalHandle<Goal, Feedback>& handle) {
+    [](srf_engine::ServerGoalHandle<Goal, Feedback>& handle) {
       for (int i = 0; i < 10; ++i) {
         if (handle.is_cancel_requested()) return Result{"stopped"};   // check for cancellation yourself
         handle.publish_feedback(Feedback{std::to_string(i)});
@@ -470,10 +470,10 @@ srf::ActionServer<Goal, Feedback, Result> server(
     [](const Goal& goal) { return !goal.data.empty(); });              // GoalCallback: false = reject
 
 // Client
-srf::ActionClient<Goal, Feedback, Result> client(context, "count");
+srf_engine::ActionClient<Goal, Feedback, Result> client(context, "count");
 auto handle = client.send_goal(Goal{"go"}, [](const Feedback& f) { /* progress */ });
-srf::ActionResult outcome = handle->result(5.0);      // wait up to 5 s
-if (outcome.status == srf::GoalStatus::Succeeded) {
+srf_engine::ActionResult outcome = handle->result(5.0);      // wait up to 5 s
+if (outcome.status == srf_engine::GoalStatus::Succeeded) {
   auto value = std::any_cast<Result>(outcome.result);
 }
 handle->cancel();
@@ -551,22 +551,22 @@ flowchart TD
 ### Broadcasting
 
 ```cpp
-srf::TransformBroadcaster tf(*this);              // tf (moving transforms, QOS_TF)
-srf::StaticTransformBroadcaster static_tf(*this); // tf_static (fixed transforms, latched)
+srf_engine::TransformBroadcaster tf(*this);              // tf (moving transforms, QOS_TF)
+srf_engine::StaticTransformBroadcaster static_tf(*this); // tf_static (fixed transforms, latched)
 
-srf::msgs::TransformStamped t;
+srf_engine::msgs::TransformStamped t;
 t.header = {now(), "odom"};        // parent
 t.child_frame_id = "base_footprint";
 t.transform.translation = {x, y, 0.0};
-t.transform.rotation = srf::tfmath::from_yaw(yaw);
+t.transform.rotation = srf_engine::tfmath::from_yaw(yaw);
 tf.send_transform(t);              // also accepts a vector. sendTransform alias available
 ```
 
 ### Receiving and looking up
 
 ```cpp
-srf::Buffer buffer;                              // cache_time = 10 s
-srf::TransformListener listener(buffer, *this);  // subscribes to tf · tf_static (Reentrant)
+srf_engine::Buffer buffer;                              // cache_time = 10 s
+srf_engine::TransformListener listener(buffer, *this);  // subscribes to tf · tf_static (Reentrant)
 
 auto t = buffer.lookup_transform("map", "base_scan");             // latest common time
 auto t2 = buffer.lookup_transform("map", "base_scan", stamp);     // at that time (interpolated)
@@ -596,7 +596,7 @@ Exceptions (all derive from `TransformException`):
 
 ### tfmath
 
-`srf::tfmath` in [`tf/math.hpp`](../include/srf/tf/math.hpp): `from_yaw`, `yaw_of`, `from_rpy`, `to_rpy`, `from_axis_angle`, `multiply`, `rotate`, `normalize`, `conjugate`, `compose(outer, inner)`, `inverse`, `apply(t, point)`, `slerp`, `interpolate`, `kIdentity`.
+`srf_engine::tfmath` in [`tf/math.hpp`](../include/srf_engine/tf/math.hpp): `from_yaw`, `yaw_of`, `from_rpy`, `to_rpy`, `from_axis_angle`, `multiply`, `rotate`, `normalize`, `conjugate`, `compose(outer, inner)`, `inverse`, `apply(t, point)`, `slerp`, `interpolate`, `kIdentity`.
 
 Topic name constants: `TF_TOPIC_NAME` (`tf`), `TF_STATIC_TOPIC_NAME` (`tf_static`), `JOINT_STATES_TOPIC_NAME` (`joint_states`), `ROBOT_DESCRIPTION_TOPIC_NAME` (`robot_description`).
 
@@ -605,9 +605,9 @@ Topic name constants: `TF_TOPIC_NAME` (`tf`), `TF_STATIC_TOPIC_NAME` (`tf_static
 ## URDF
 
 ```cpp
-#include "srf/urdf.hpp"
-srf::UrdfRobot robot = srf::parse_urdf(text);                       // throws srf::UrdfError on failure
-srf::UrdfRobot robot2 = srf::parse_urdf(text, {{"namespace", "r1_"}}); // xacro ${name} substitution
+#include "srf_engine/urdf.hpp"
+srf_engine::UrdfRobot robot = srf_engine::parse_urdf(text);                       // throws srf_engine::UrdfError on failure
+srf_engine::UrdfRobot robot2 = srf_engine::parse_urdf(text, {{"namespace", "r1_"}}); // xacro ${name} substitution
 ```
 
 - Reads URDF XML with only the standard library and builds `UrdfRobot{name, root, links, joints, materials}`.
@@ -620,7 +620,7 @@ Publishing TF from a URDF is done by [robot_state_publisher](nodes/robot_state_p
 
 ---
 
-## Messages (srf::msgs)
+## Messages (srf_engine::msgs)
 
 SRF messages are plain C++ value types (`struct`s with defaults) that use **the same names and fields** as ROS messages. Time (`Time`) is `double` seconds.
 
@@ -632,15 +632,15 @@ SRF messages are plain C++ value types (`struct`s with defaults) that use **the 
 | sensor_msgs | `LaserScan`, `JointState`, `Imu`, `Image` (`jpeg`, `rgb8`, `bgr8`, `16UC1`) |
 | tf2_msgs | `TFMessage` |
 | diagnostic_msgs | `DiagnosticArray`, `DiagnosticStatus`, `KeyValue` |
-| rcl_interfaces | `Log`, parameter service messages ([`msgs/rcl_interfaces.hpp`](../include/srf/msgs/rcl_interfaces.hpp)) |
+| rcl_interfaces | `Log`, parameter service messages ([`msgs/rcl_interfaces.hpp`](../include/srf_engine/msgs/rcl_interfaces.hpp)) |
 | std_srvs | `SetBoolRequest/Response`, `TriggerRequest/Response` |
 | SRF-specific | `MapMarker`, `MapZone`, `MapMarkers` ([map_marker](nodes/map_marker.md)) |
-| control_msgs | [`msgs/control_msgs.hpp`](../include/srf/msgs/control_msgs.hpp) (`follow_joint_trajectory`) |
-| nav2 / moveit | not in the engine: [srf-nav](https://github.com/dooboostore-robotics/srf-nav) (`srf/nav/msgs.hpp`, `srf/nav/map_srv.hpp`) and [srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation) (`srf/manipulation/msgs.hpp`) own them and register their wire codecs |
+| control_msgs | [`msgs/control_msgs.hpp`](../include/srf_engine/msgs/control_msgs.hpp) (`follow_joint_trajectory`) |
+| nav2 / moveit | not in the engine: [srf-nav](https://github.com/dooboostore-robotics/srf-nav) (`srf_nav/msgs.hpp`, `srf_nav/map_srv.hpp`) and [srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation) (`srf_manipulation/msgs.hpp`) own them and register their wire codecs |
 
 ### Type names (`message_type_name`)
 
-`srf::msgs::message_type_name<T>()` returns the same name as ROS, e.g. `"nav_msgs/Odometry"`. It is used in viewer panels, logs and error messages, and **by the network and bag to tell types apart**. Types without a registered name fall back to `typeid(T).name()` (compiler-specific).
+`srf_engine::msgs::message_type_name<T>()` returns the same name as ROS, e.g. `"nav_msgs/Odometry"`. It is used in viewer panels, logs and error messages, and **by the network and bag to tell types apart**. Types without a registered name fall back to `typeid(T).name()` (compiler-specific).
 
 Name your own message types at global scope:
 
@@ -678,13 +678,13 @@ flowchart LR
 - Throttle intervals use node time (`now()`), so they are correct under simulated time too.
 - If the console queue overflows, messages are dropped and the drop count is reported on the next line. `FATAL` is written immediately.
 - `rosout` is published with `QOS_DEFAULT`.
-- Code outside nodes (engine internals such as the executor, timers, network and TF) writes to the console only, in the same format: `srf::system_log(srf::LogLevel::Warn, "srf.net", "invalid address: %s", text.c_str());`
+- Code outside nodes (engine internals such as the executor, timers, network and TF) writes to the console only, in the same format: `srf_engine::system_log(srf_engine::LogLevel::Warn, "srf.net", "invalid address: %s", text.c_str());`
 
 ---
 
 ## Extensions
 
-Extensions attach to `srf::App` (ROS 2 bridge, bag recording and playback …). The engine only knows the interface; implementations and their external library dependencies live in their own libraries.
+Extensions attach to `srf_engine::App` (ROS 2 bridge, bag recording and playback …). The engine only knows the interface; implementations and their external library dependencies live in their own libraries.
 
 ```cpp
 class Extension {
@@ -694,8 +694,8 @@ class Extension {
   virtual void shutdown() = 0;               // on shutdown, before the nodes (must be safe to call more than once)
 };
 
-srf::App app(create_nodes, options,
-             srf::extensions(std::make_unique<srf::ros2::Ros2Bridge>(),     // connect to ROS 2
+srf_engine::App app(create_nodes, options,
+             srf_engine::extensions(std::make_unique<ros2_bridge_srf::Ros2Bridge>(),     // connect to ROS 2
                              std::make_unique<srf::bag::Recorder>(bag)));   // record
 ```
 
@@ -708,17 +708,17 @@ Extensions typically work through `context.topics().add_publish_hook(...)` (obse
 
 ## srf/util helpers
 
-Small, dependency-free tools for common tasks. Headers are in [`include/srf/util/`](../include/srf/util/).
+Small, dependency-free tools for common tasks. Headers are in [`include/srf_engine/util/`](../include/srf_engine/util/).
 
-### `srf::Json` — minimal JSON ([`json.hpp`](../include/srf/util/json.hpp))
+### `srf_engine::Json` — minimal JSON ([`json.hpp`](../include/srf_engine/util/json.hpp))
 
 Shared by web RPC, sidecar HTTP bodies, node status messages (e.g. [scheduler](nodes/scheduler.md)) and YAML trees. Topic data uses binary; JSON is only for low-frequency, human-readable places.
 
 ```cpp
-srf::Json j = srf::Json::object();
+srf_engine::Json j = srf_engine::Json::object();
 j["name"] = "recycle";
 j["tags"].push("a");                                   // creates the array if missing
-auto parsed = srf::Json::parse(R"({"x": 1.5})");       // std::optional<Json>, nullopt on failure
+auto parsed = srf_engine::Json::parse(R"({"x": 1.5})");       // std::optional<Json>, nullopt on failure
 double x = (*parsed)["x"].as_double(0.0);              // fallback for missing keys or other types
 std::string text = j.dump();
 ```
@@ -728,13 +728,13 @@ std::string text = j.dump();
 - Caution: a reference returned by non-const `operator[]` can be invalidated by inserting a new key into the same object.
 - Numbers are stored as a single `double`.
 
-### `srf::yaml` — YAML subset ↔ Json ([`yaml.hpp`](../include/srf/util/yaml.hpp))
+### `srf_engine::yaml` — YAML subset ↔ Json ([`yaml.hpp`](../include/srf_engine/util/yaml.hpp))
 
 ```cpp
-srf::Json config = srf::yaml::load("maps/office/map.yaml");    // file (runtime_error if unreadable)
-srf::Json tree = srf::yaml::parse(text);                         // syntax error: srf::yaml::Error (line())
-std::string out = srf::yaml::dump(tree);                         // Json → YAML
-srf::yaml::save(tree, "schedule.yaml", "top comment\nsecond line");    // atomic save
+srf_engine::Json config = srf_engine::yaml::load("maps/office/map.yaml");    // file (runtime_error if unreadable)
+srf_engine::Json tree = srf_engine::yaml::parse(text);                         // syntax error: srf_engine::yaml::Error (line())
+std::string out = srf_engine::yaml::dump(tree);                         // Json → YAML
+srf_engine::yaml::save(tree, "schedule.yaml", "top comment\nsecond line");    // atomic save
 ```
 
 - Supported: block maps and block lists, flow style `[a, b]` and `{k: v}` (nestable), `"…"` and `'…'` strings, numbers, `true`/`false`, `null`/`~`, `#` comments.
@@ -746,15 +746,15 @@ srf::yaml::save(tree, "schedule.yaml", "top comment\nsecond line");    // atomic
 
 | Header | Functions | Description |
 |---|---|---|
-| [`base64.hpp`](../include/srf/util/base64.hpp) | `srf::base64::encode(data)`, `decode(text)` | RFC 4648 standard alphabet, `=` padding. Decode returns `nullopt` on invalid characters and skips whitespace and newlines |
-| [`strings.hpp`](../include/srf/util/strings.hpp) | `trim`, `lower` (ASCII only), `split(text, sep)` (keeps empty pieces), `unquote`, `fixed(v, digits=3)`, `to_int`, `to_double` | `to_*` returns a value only if the whole string is a number |
-| [`http.hpp`](../include/srf/util/http.hpp) | `srf::http::get(url, timeout_s)`, `post_json(url, body, timeout_s)` | Dependency-free HTTP/1.1 client (POSIX sockets, **`http://` only**). `Response{ok, status, body, error}` |
-| [`args.hpp`](../include/srf/util/args.hpp) | `srf::Args args(argc, argv, {"--headless"})` | `--name value`, `--name=value`, flags, positional arguments. `get("--port", 9000)`, `flag`, `numbers("--size")`, `help()`, `positional()`, `unknown()` (arguments nobody read). Non-numeric values throw `std::invalid_argument` |
-| [`env.hpp`](../include/srf/util/env.hpp) | `srf::env::get(name, fallback)`, `flag(name, fallback)` | Fallback if missing, empty or malformed. `flag`: `0`/`false`/`off`/`no` mean false |
-| [`hash.hpp`](../include/srf/util/hash.hpp) | `sha1`, `sha256`, `hmac_sha256(key, msg)`, `hex`, `equal(a, b)`, `random_hex(bytes)` | Use `hmac_sha256` to authenticate messages with a secret, constant-time `equal` for comparisons, `random_hex` for nonces. SHA-1 only where a protocol mandates it, like WebSocket |
+| [`base64.hpp`](../include/srf_engine/util/base64.hpp) | `srf_engine::base64::encode(data)`, `decode(text)` | RFC 4648 standard alphabet, `=` padding. Decode returns `nullopt` on invalid characters and skips whitespace and newlines |
+| [`strings.hpp`](../include/srf_engine/util/strings.hpp) | `trim`, `lower` (ASCII only), `split(text, sep)` (keeps empty pieces), `unquote`, `fixed(v, digits=3)`, `to_int`, `to_double` | `to_*` returns a value only if the whole string is a number |
+| [`http.hpp`](../include/srf_engine/util/http.hpp) | `srf_engine::http::get(url, timeout_s)`, `post_json(url, body, timeout_s)` | Dependency-free HTTP/1.1 client (POSIX sockets, **`http://` only**). `Response{ok, status, body, error}` |
+| [`args.hpp`](../include/srf_engine/util/args.hpp) | `srf_engine::Args args(argc, argv, {"--headless"})` | `--name value`, `--name=value`, flags, positional arguments. `get("--port", 9000)`, `flag`, `numbers("--size")`, `help()`, `positional()`, `unknown()` (arguments nobody read). Non-numeric values throw `std::invalid_argument` |
+| [`env.hpp`](../include/srf_engine/util/env.hpp) | `srf_engine::env::get(name, fallback)`, `flag(name, fallback)` | Fallback if missing, empty or malformed. `flag`: `0`/`false`/`off`/`no` mean false |
+| [`hash.hpp`](../include/srf_engine/util/hash.hpp) | `sha1`, `sha256`, `hmac_sha256(key, msg)`, `hex`, `equal(a, b)`, `random_hex(bytes)` | Use `hmac_sha256` to authenticate messages with a secret, constant-time `equal` for comparisons, `random_hex` for nonces. SHA-1 only where a protocol mandates it, like WebSocket |
 
 ```cpp
-srf::Args args(argc, argv, {"--headless"});
+srf_engine::Args args(argc, argv, {"--headless"});
 const int port = args.get("--port", 9000);
 const bool headless = args.flag("--headless");
 if (args.help()) { print_usage(); return 0; }
@@ -768,12 +768,12 @@ for (const auto& bad : args.unknown()) std::fprintf(stderr, "unknown argument: %
 `Context::Options::network` (or the `App` constructor taking `net::PeerNetworkOptions`) exchanges topics, services, actions and parameters with other SRF processes over TCP. Node code does not change — services not available locally go to a remote peer, and topics a remote peer subscribed to are sent to it.
 
 ```cpp
-srf::net::PeerNetworkOptions network;
+srf_engine::net::PeerNetworkOptions network;
 network.name = "robot";
 network.host = "0.0.0.0";       // listen on 9100
 network.port = 9100;
 network.add_server("192.168.0.12", 9100);
-srf::App app(create_nodes, network);
+srf_engine::App app(create_nodes, network);
 ```
 
 For details (sending only subscribed topics, QoS propagation, auth tokens, auto-discovery, fragmenting large messages, etc.), see the **[PeerNetwork docs](peer-network.md)**.
