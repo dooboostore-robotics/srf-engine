@@ -37,6 +37,7 @@ add_library(srf_core STATIC
   core/util/yaml.cpp
   core/manipulation/arm_chain.cpp
   core/sensor/sensor_manager.cpp
+  core/hardware/serial.cpp
   core/control/control_manager.cpp
   core/nodes/cartographer.cpp
   core/nodes/collision_monitor.cpp
