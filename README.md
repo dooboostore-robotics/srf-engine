@@ -269,12 +269,24 @@ Tests run without a test framework, using a single [`tests/test_framework.hpp`](
 Requirements: CMake 3.25+, a C++20 compiler (GCC 12+ / Clang 15+), zlib.
 
 ```bash
+git clone https://github.com/dooboostore-robotics/srf-engine.git && cd srf-engine
 cmake -S . -B build && cmake --build build -j && ctest --test-dir build
 ```
 
 Tests (`SRF_BUILD_TESTS`) and benchmarks (`SRF_BUILD_BENCH`) are on when the engine is the top-level project and off when it is pulled in by another one.
 
 ## Use it in your project
+
+With CMake's FetchContent — nothing to clone by hand:
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(srf_engine GIT_REPOSITORY https://github.com/dooboostore-robotics/srf-engine.git GIT_TAG main)
+FetchContent_MakeAvailable(srf_engine)
+target_link_libraries(my_robot PRIVATE srf::core)
+```
+
+Or from a checkout next to your project (a git submodule, as [srf-examples](https://github.com/dooboostore-robotics/srf-examples) does):
 
 ```cmake
 add_subdirectory(../srf-engine srf_engine_build)
