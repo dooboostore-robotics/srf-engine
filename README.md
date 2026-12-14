@@ -2,6 +2,103 @@
 
 The core of [SRF (Simple Robot Framework)](https://github.com/dooboostore-robotics/srf#readme): nodes, topics with QoS, the executor and per-node strands, timers, parameters, services, actions, TF, URDF, messages, logging, the PeerNetwork that links processes and machines, and the built-in nodes (odometry, EKF, SLAM, map files and markers, hardware control, scheduling). It is one static library, `srf_core` (CMake target `srf::core`), written in C++20 against **only the standard library + pthread** (zlib for depth-image compression on the wire). Navigation ([srf-nav](https://github.com/dooboostore-robotics/srf-nav)), arm planning ([srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation)), the viewers, simulator, `srf` command, ROS 2 bridge and hardware drivers live in [their own repos](https://github.com/dooboostore-robotics/srf#the-srf-family) and build on top of this one.
 
+## Getting started
+
+Copy the blocks in order. Each one was run as written on macOS and on clean Ubuntu 24.04 and 26.04 machines.
+
+### 1. Prerequisites
+
+CMake 3.25 or newer, a C++20 compiler, git and zlib — nothing else.
+
+**macOS** — the Xcode Command Line Tools (compiler, git, zlib) and [Homebrew](https://brew.sh) for CMake:
+
+```bash
+xcode-select --install
+brew install cmake
+```
+
+**Ubuntu 24.04 / 26.04**:
+
+```bash
+sudo apt update && sudo apt install -y build-essential cmake git zlib1g-dev
+```
+
+Tested with Apple Clang 21 (Xcode 27) + CMake 3.28 on macOS, GCC 13 + CMake 3.28 (Ubuntu 24.04) and GCC 15 + CMake 4.2 (Ubuntu 26.04).
+
+### 2. Get the source
+
+```bash
+git clone https://github.com/dooboostore-robotics/srf-engine.git && cd srf-engine
+```
+
+### 3. Configure
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+```
+
+The engine depends on nothing but the standard library, pthread and zlib, so nothing is downloaded. Tests (`SRF_BUILD_TESTS`) and benchmarks (`SRF_BUILD_BENCH`) are on because the engine is the top-level project. For faster builds add `-G Ninja` (`brew install ninja` / `sudo apt install ninja-build`).
+
+### 4. Build
+
+```bash
+cmake --build build -j
+```
+
+### 5. Test
+
+```bash
+ctest --test-dir build --output-on-failure
+```
+
+You should see `100% tests passed, 0 tests failed out of 1` (`srf_core_tests` runs about 90 cases: topics, QoS, strands, timers, parameters, TF, services, actions, networking, control).
+
+### 6. Try it
+
+```bash
+./build/srf_perf --quick --filter intra
+```
+
+It measures the in-process path and prints one line per scenario, e.g. `intra.publish_deliver  118.54 ns/msg` and `intra.throughput_pool4  8.31 Mmsg/s` (numbers depend on the machine). Without `--filter` it also measures the codecs, TF, services and the TCP link between two processes.
+
+### 7. Use it in your project
+
+With CMake's FetchContent — nothing to clone by hand. A complete `CMakeLists.txt` for the [First node](#first-node) below as `main.cpp`:
+
+```cmake
+cmake_minimum_required(VERSION 3.25)
+project(my_robot LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+
+include(FetchContent)
+FetchContent_Declare(srf_engine GIT_REPOSITORY https://github.com/dooboostore-robotics/srf-engine.git GIT_TAG main GIT_SHALLOW TRUE)
+FetchContent_MakeAvailable(srf_engine)
+
+add_executable(my_robot main.cpp)
+target_link_libraries(my_robot PRIVATE srf::core)
+```
+
+Or as a git submodule (what [srf-examples](https://github.com/dooboostore-robotics/srf-examples) does — every srf library sits under `libs/`):
+
+```bash
+git submodule add https://github.com/dooboostore-robotics/srf-engine.git libs/srf-engine
+```
+
+```cmake
+add_subdirectory(libs/srf-engine)
+target_link_libraries(my_robot PRIVATE srf::core)
+```
+
+Add the engine before any other srf library: they all use the `srf::core` that is already there instead of fetching their own. `GIT_TAG main` follows the latest commit; pin a commit hash for reproducible builds.
+
+### 8. Troubleshooting
+
+- **`CMake 3.25 or higher is required`** — your CMake is too old (Ubuntu 22.04 ships 3.22). Install a newer one from [Kitware's APT repository](https://apt.kitware.com/) or with `pip install cmake`.
+- **`Could NOT find ZLIB`** — install `zlib1g-dev` (Ubuntu). On macOS zlib comes with the Command Line Tools; run `xcode-select --install` again after a macOS update.
+- **`No CMAKE_CXX_COMPILER could be found`** — the compiler is missing: `build-essential` (Ubuntu) or the Command Line Tools (macOS).
+- **Strange errors after switching compilers or CMake versions** — the build directory caches them; configure into a new directory (`cmake -S . -B build2 …`) or delete `build/`.
+- **Race detection** — see [Tests](#tests) for the ThreadSanitizer / AddressSanitizer builds.
+
 ## First node
 
 ```cpp
@@ -256,44 +353,14 @@ The full tables, methodology and caveats (Docker-on-macOS numbers, ROS 2 default
 
 ## Tests
 
+Beyond `ctest` ([Getting started › 5](#5-test)):
+
 ```bash
-ctest --test-dir build --output-on-failure
 cmake -S . -B build-tsan -DSRF_SANITIZE=thread && cmake --build build-tsan --target srf_core_tests   # race detection (address,undefined also available)
 SRF_STRESS=1 SRF_TEST_FILTER=concurrency ./build/srf_core_tests   # concurrency stress (TSan build recommended)
 ```
 
-Tests run without a test framework, using a single [`tests/test_framework.hpp`](tests/test_framework.hpp). Coverage spans topics, QoS, strands, timers, parameters, TF, URDF, services, actions, networking, navigation, control and arm planning.
-
-## Build and test on its own
-
-Requirements: CMake 3.25+, a C++20 compiler (GCC 12+ / Clang 15+), zlib.
-
-```bash
-git clone https://github.com/dooboostore-robotics/srf-engine.git && cd srf-engine
-cmake -S . -B build && cmake --build build -j && ctest --test-dir build
-```
-
-Tests (`SRF_BUILD_TESTS`) and benchmarks (`SRF_BUILD_BENCH`) are on when the engine is the top-level project and off when it is pulled in by another one.
-
-## Use it in your project
-
-With CMake's FetchContent — nothing to clone by hand:
-
-```cmake
-include(FetchContent)
-FetchContent_Declare(srf_engine GIT_REPOSITORY https://github.com/dooboostore-robotics/srf-engine.git GIT_TAG main)
-FetchContent_MakeAvailable(srf_engine)
-target_link_libraries(my_robot PRIVATE srf::core)
-```
-
-Or from a checkout next to your project (a git submodule, as [srf-examples](https://github.com/dooboostore-robotics/srf-examples) does):
-
-```cmake
-add_subdirectory(../srf-engine srf_engine_build)
-target_link_libraries(my_robot PRIVATE srf::core)
-```
-
-Or let [srf](https://github.com/dooboostore-robotics/srf#readme)'s workspace build pull it in: with srf-engine checked out next to srf, `cmake -S srf -B build` builds the engine, the `srf` command and any viewers / simulator sitting next to it. The [srf-examples](https://github.com/dooboostore-robotics/srf-examples) workspaces show complete robots built this way.
+Tests run without a test framework, using a single [`tests/test_framework.hpp`](tests/test_framework.hpp). Coverage spans topics, QoS, strands, timers, parameters, TF, URDF, services, actions, networking, the built-in nodes and control.
 
 ## Layout
 
