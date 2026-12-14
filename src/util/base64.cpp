@@ -1,6 +1,6 @@
-#include "srf/util/base64.hpp"
+#include "srf_engine/util/base64.hpp"
 
-namespace srf::base64 {
+namespace srf_engine::base64 {
 
 namespace {
 constexpr char kTable[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -45,4 +45,4 @@ std::optional<std::vector<std::uint8_t>> decode(std::string_view text) {
   return out;
 }
 
-}  // namespace srf::base64
+}  // namespace srf_engine::base64

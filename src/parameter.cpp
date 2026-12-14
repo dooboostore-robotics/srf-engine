@@ -1,12 +1,12 @@
-#include "srf/parameter.hpp"
+#include "srf_engine/parameter.hpp"
 
-#include "srf/msgs/rcl_interfaces.hpp"
-#include "srf/parameter_rpc.hpp"
+#include "srf_engine/msgs/rcl_interfaces.hpp"
+#include "srf_engine/parameter_rpc.hpp"
 
 #include <algorithm>
 #include <utility>
 
-namespace srf {
+namespace srf_engine {
 
 namespace {
 
@@ -198,9 +198,9 @@ void ParameterManager::publish_event(const ParameterEvent& event) const {
   }
 }
 
-}  // namespace srf
+}  // namespace srf_engine
 
-namespace srf {
+namespace srf_engine {
 
 namespace rcl = msgs::rcl_interfaces;
 
@@ -287,4 +287,4 @@ ParamValue param_value_from_message(const msgs::rcl_interfaces::ParameterValue& 
   }
 }
 
-}  // namespace srf
+}  // namespace srf_engine

@@ -1,9 +1,9 @@
-#include "srf/net/rpc_codec.hpp"
+#include "srf_engine/net/rpc_codec.hpp"
 
-#include "srf/msgs.hpp"
-#include "srf/net/topic_codec.hpp"
+#include "srf_engine/msgs.hpp"
+#include "srf_engine/net/topic_codec.hpp"
 
-namespace srf::msgs::codec {
+namespace srf_engine::msgs::codec {
 
 void register_basic_rpc_codecs() {
   net::register_rpc_codec<msgs::Empty>(
@@ -76,4 +76,4 @@ void register_basic_rpc_codecs() {
       });
 }
 
-}  // namespace srf::msgs::codec
+}  // namespace srf_engine::msgs::codec

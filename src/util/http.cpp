@@ -1,4 +1,4 @@
-#include "srf/util/http.hpp"
+#include "srf_engine/util/http.hpp"
 
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -20,7 +20,7 @@
 #include <string>
 #include <string_view>
 
-namespace srf::http {
+namespace srf_engine::http {
 
 namespace {
 
@@ -414,4 +414,4 @@ Response get(const std::string& url, double timeout_s) {
   return response;
 }
 
-}  // namespace srf::http
+}  // namespace srf_engine::http

@@ -1,7 +1,7 @@
-#include "srf/util/hash.hpp"
-#include "srf/net/net_peer.hpp"
+#include "srf_engine/util/hash.hpp"
+#include "srf_engine/net/net_peer.hpp"
 
-#include "srf/log/log.hpp"
+#include "srf_engine/log/log.hpp"
 
 #include <arpa/inet.h>
 #include <netdb.h>
@@ -31,18 +31,18 @@
 #include <utility>
 #include <vector>
 
-#include "srf/context.hpp"
-#include "srf/net/topic_codec.hpp"
-#include "srf/log/log.hpp"
-#include "srf/qos.hpp"
-#include "srf/net/rpc.hpp"
-#include "srf/net/rpc_codec.hpp"
+#include "srf_engine/context.hpp"
+#include "srf_engine/net/topic_codec.hpp"
+#include "srf_engine/log/log.hpp"
+#include "srf_engine/qos.hpp"
+#include "srf_engine/net/rpc.hpp"
+#include "srf_engine/net/rpc_codec.hpp"
 
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
 #endif
 
-namespace srf::net {
+namespace srf_engine::net {
 
 namespace {
 
@@ -751,7 +751,7 @@ struct PeerNetwork::Impl {
 
   // ---- 핸드셰이크: hello(버전, nonce, 인증 여부) → (토큰을 쓰면) auth → ready ----
   void send_hello(Peer& peer) {
-    peer.nonce = srf::hash::random_hex(16);  // 128비트 챌린지
+    peer.nonce = srf_engine::hash::random_hex(16);  // 128비트 챌린지
     send_control(peer, "__hello",
                  "srf\nversion=" + std::to_string(kPeerProtocolVersion) + "\nnonce=" + peer.nonce +
                      "\nauth=" + (options.token.empty() ? "0" : "1") + "\nname=" + options.name);
@@ -806,7 +806,7 @@ struct PeerNetwork::Impl {
       peer.hello_ok = true;
       if (!options.token.empty()) {
         // 토큰 자체는 보내지 않는다: HMAC-SHA256(토큰, 상대 nonce)로 안다는 것만 보인다.
-        send_control(peer, "__auth", srf::hash::hex(srf::hash::hmac_sha256(options.token, fields["nonce"])));
+        send_control(peer, "__auth", srf_engine::hash::hex(srf_engine::hash::hmac_sha256(options.token, fields["nonce"])));
       }
       become_ready(peer);
       return;
@@ -815,7 +815,7 @@ struct PeerNetwork::Impl {
       reject(peer, "예상하지 못한 인증 응답");
       return;
     }
-    if (!srf::hash::equal(text, srf::hash::hex(srf::hash::hmac_sha256(options.token, peer.nonce)))) {
+    if (!srf_engine::hash::equal(text, srf_engine::hash::hex(srf_engine::hash::hmac_sha256(options.token, peer.nonce)))) {
       reject(peer, "토큰이 맞지 않는다");
       return;
     }
@@ -1207,7 +1207,7 @@ struct PeerNetwork::Impl {
       }
       std::lock_guard<std::mutex> lock(latched_mutex);
       if (missing_codecs.insert(topic).second) {
-        system_log(LogLevel::Warn, "srf.net", "\'%s\' 타입(%s)에 토픽 코덱이 없어 원격으로 보내지 않는다 (srf::net::register_topic_type)",
+        system_log(LogLevel::Warn, "srf.net", "\'%s\' 타입(%s)에 토픽 코덱이 없어 원격으로 보내지 않는다 (srf_engine::net::register_topic_type)",
                      topic.c_str(), type.name());
       }
       return;
@@ -1728,4 +1728,4 @@ std::uint64_t PeerNetwork::duplicates_dropped() const { return impl_ ? impl_->du
 
 std::uint64_t PeerNetwork::origin_id() const { return impl_ ? impl_->origin_id : 0; }
 
-}  // namespace srf::net
+}  // namespace srf_engine::net

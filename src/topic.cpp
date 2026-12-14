@@ -1,9 +1,9 @@
-#include "srf/topic.hpp"
+#include "srf_engine/topic.hpp"
 
 #include <algorithm>
 #include <utility>
 
-namespace srf {
+namespace srf_engine {
 
 namespace detail {
 
@@ -123,4 +123,4 @@ std::vector<TopicRegistry::TopicInfo> TopicRegistry::topic_info() const {
   return result;
 }
 
-}  // namespace srf
+}  // namespace srf_engine

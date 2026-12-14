@@ -1,11 +1,11 @@
-#include "srf/app.hpp"
+#include "srf_engine/app.hpp"
 
-#include "srf/log/log.hpp"
+#include "srf_engine/log/log.hpp"
 
 #include <cstdio>
 #include <utility>
 
-namespace srf {
+namespace srf_engine {
 
 App::App() : App(nullptr, Context::Options{}) {}
 
@@ -72,4 +72,4 @@ void App::shutdown() {
   nodes_.clear();
 }
 
-}  // namespace srf
+}  // namespace srf_engine

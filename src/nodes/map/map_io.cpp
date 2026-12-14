@@ -1,4 +1,4 @@
-#include "srf/nodes/map/map_io.hpp"
+#include "srf_engine/nodes/map/map_io.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -13,11 +13,11 @@
 #include <utility>
 #include <vector>
 
-#include "srf/tf/math.hpp"
-#include "srf/util/json.hpp"
-#include "srf/util/yaml.hpp"
+#include "srf_engine/tf/math.hpp"
+#include "srf_engine/util/json.hpp"
+#include "srf_engine/util/yaml.hpp"
 
-namespace srf::nodes {
+namespace srf_engine::nodes {
 
 namespace {
 
@@ -27,7 +27,7 @@ constexpr int kWallPixel = 0;
 constexpr int kFreePixel = 254;
 constexpr int kUnknownPixel = 205;
 
-// map.yaml 값 읽기 (srf::yaml 트리)
+// map.yaml 값 읽기 (srf_engine::yaml 트리)
 double number(const Json& values, const std::string& key, double fallback) {
   if (!values.contains(key)) {
     return fallback;
@@ -118,8 +118,8 @@ msgs::OccupancyGrid load_map(const std::string& yaml_path, const std::string& fr
   const std::filesystem::path yaml_file(yaml_path);
   Json values;
   try {
-    values = srf::yaml::parse(read_file(yaml_file));
-  } catch (const srf::yaml::Error& error) {
+    values = srf_engine::yaml::parse(read_file(yaml_file));
+  } catch (const srf_engine::yaml::Error& error) {
     throw MapIoError(std::string(error.what()) + ": " + yaml_path);
   }
   if (!values.is_object() || !values.contains("image") || !values["image"].is_string()) {
@@ -212,4 +212,4 @@ std::string save_map(const msgs::OccupancyGrid& grid, const std::string& path_wi
   return yaml.string();
 }
 
-}  // namespace srf::nodes
+}  // namespace srf_engine::nodes

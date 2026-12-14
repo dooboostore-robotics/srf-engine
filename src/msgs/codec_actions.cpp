@@ -1,18 +1,18 @@
-#include "srf/net/rpc.hpp"
+#include "srf_engine/net/rpc.hpp"
 
 #include <any>
 #include <cstdint>
 #include <vector>
 
-#include "srf/action_types.hpp"
-#include "srf/msgs/control_msgs.hpp"
-#include "srf/net/rpc_codec.hpp"
+#include "srf_engine/action_types.hpp"
+#include "srf_engine/msgs/control_msgs.hpp"
+#include "srf_engine/net/rpc_codec.hpp"
 
 #include "codec_util.hpp"
 
 // Generic action codecs: the send_goal / cancel_goal responses and control_msgs follow_joint_trajectory.
 // Domain actions (nav2, moveit) register their own codecs from their libraries (srf-nav, srf-manipulation).
-namespace srf::msgs::codec {
+namespace srf_engine::msgs::codec {
 
 void register_action_rpc_codecs() {
   using net::ActionCodec;
@@ -109,4 +109,4 @@ void register_action_rpc_codecs() {
   net::register_action_codec(std::move(follow));
 }
 
-}  // namespace srf::msgs::codec
+}  // namespace srf_engine::msgs::codec

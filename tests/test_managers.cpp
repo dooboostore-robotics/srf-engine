@@ -2,19 +2,19 @@
 #include <string>
 #include <vector>
 
-#include "srf/context.hpp"
-#include "srf/control/control.hpp"
-#include "srf/control/control_manager.hpp"
-#include "srf/sensor/sensor.hpp"
-#include "srf/sensor/sensor_manager.hpp"
+#include "srf_engine/context.hpp"
+#include "srf_engine/control/control.hpp"
+#include "srf_engine/control/control_manager.hpp"
+#include "srf_engine/sensor/sensor.hpp"
+#include "srf_engine/sensor/sensor_manager.hpp"
 
 #include "test_framework.hpp"
 
 namespace {
 
-class FakeSensor final : public srf::sensor::Sensor {
+class FakeSensor final : public srf_engine::sensor::Sensor {
  public:
-  explicit FakeSensor(srf::Context& context) : Sensor(context) {}
+  explicit FakeSensor(srf_engine::Context& context) : Sensor(context) {}
   bool fail = false;
   int reads = 0;
   double last_period = 0.0;
@@ -26,7 +26,7 @@ class FakeSensor final : public srf::sensor::Sensor {
   }
 };
 
-class FakeControl final : public srf::control::Control {
+class FakeControl final : public srf_engine::control::Control {
  public:
   bool fail_read = false;
   bool fail_write = false;
@@ -34,10 +34,10 @@ class FakeControl final : public srf::control::Control {
   int writes = 0;
   std::vector<std::string> events;
 
-  std::vector<std::shared_ptr<srf::control::StateInterface>> export_state_interfaces() override {
+  std::vector<std::shared_ptr<srf_engine::control::StateInterface>> export_state_interfaces() override {
     return {};
   }
-  std::vector<std::shared_ptr<srf::control::CommandInterface>> export_command_interfaces() override {
+  std::vector<std::shared_ptr<srf_engine::control::CommandInterface>> export_command_interfaces() override {
     return {};
   }
   bool read(double, double) override {
@@ -55,9 +55,9 @@ class FakeControl final : public srf::control::Control {
 }  // namespace
 
 SRF_TEST(sensor_manager_schedules_period) {
-  srf::Context context;
+  srf_engine::Context context;
   FakeSensor sensor(context);
-  srf::sensor::SensorManager manager;
+  srf_engine::sensor::SensorManager manager;
   CHECK(manager.add(sensor, "sensor", 0.1));
   CHECK(!manager.add(sensor, "sensor", 0.1));
   CHECK(!manager.add(sensor, "zero", 0.0));
@@ -81,7 +81,7 @@ SRF_TEST(sensor_manager_schedules_period) {
 
 SRF_TEST(control_manager_read_hook_write_order) {
   FakeControl control;
-  srf::control::ControlManager manager;
+  srf_engine::control::ControlManager manager;
   CHECK(manager.add(control, "control", 0.1, 0.25));
   CHECK(!manager.add(control, "control", 0.1, 0.25));
 
@@ -113,14 +113,14 @@ SRF_TEST(control_manager_read_hook_write_order) {
 
 // 배속과 무관해야 한다: 시뮬레이션 시간을 밀면(스레드 대기 없이) 센서·제어가 그 시각에 맞춰 정확히 돈다.
 SRF_TEST(managers_follow_simulated_time_without_wall_polling) {
-  auto time = std::make_shared<srf::SimulatedTimeSource>();
-  srf::Context::Options options;
+  auto time = std::make_shared<srf_engine::SimulatedTimeSource>();
+  srf_engine::Context::Options options;
   options.time_source = time;
-  srf::Context context(options);
+  srf_engine::Context context(options);
   FakeSensor sensor(context);
   FakeControl control;
-  srf::sensor::SensorManager sensors;
-  srf::control::ControlManager controls;
+  srf_engine::sensor::SensorManager sensors;
+  srf_engine::control::ControlManager controls;
   sensors.set_time_source(time.get());
   controls.set_time_source(time.get());
   CHECK(sensors.add(sensor, "imu", 0.02));
@@ -144,10 +144,10 @@ SRF_TEST(managers_follow_simulated_time_without_wall_polling) {
 
 SRF_TEST(context_managers_add_and_remove_while_running) {
   // 하드웨어 노드처럼: Context 의 매니저에 언제든 붙이고, 소멸 전에 뗀다 (돌고 있어도)
-  auto time = std::make_shared<srf::SimulatedTimeSource>();
-  srf::Context::Options options;
+  auto time = std::make_shared<srf_engine::SimulatedTimeSource>();
+  srf_engine::Context::Options options;
   options.time_source = time;
-  srf::Context context(options);
+  srf_engine::Context context(options);
   CHECK(context.sensors().start());  // 시간 원천은 Context 가 이미 이었다
   CHECK(context.controls().start());
   {

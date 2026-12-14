@@ -15,14 +15,14 @@
 #include <set>
 #include <thread>
 
-#include "srf/action.hpp"
-#include "srf/context.hpp"
-#include "srf/msgs/rcl_interfaces.hpp"
-#include "srf/net/topic_codec.hpp"
-#include "srf/node.hpp"
-#include "srf/parameter_rpc.hpp"
-#include "srf/net/rpc.hpp"
-#include "srf/qos.hpp"
+#include "srf_engine/action.hpp"
+#include "srf_engine/context.hpp"
+#include "srf_engine/msgs/rcl_interfaces.hpp"
+#include "srf_engine/net/topic_codec.hpp"
+#include "srf_engine/node.hpp"
+#include "srf_engine/parameter_rpc.hpp"
+#include "srf_engine/net/rpc.hpp"
+#include "srf_engine/qos.hpp"
 
 #include "test_framework.hpp"
 
@@ -36,23 +36,23 @@ using namespace std::chrono_literals;
 
 SRF_TEST(net_protocol_frame_roundtrip) {
   // 웹 게이트웨이와 브라우저가 같은 body 포맷을 쓴다.
-  srf::net::Frame frame;
-  frame.type = srf::net::kFrameTopic;
+  srf_engine::net::Frame frame;
+  frame.type = srf_engine::net::kFrameTopic;
   frame.topic = "moveit_target";
-  frame.kind = srf::net::Kind::String;
+  frame.kind = srf_engine::net::Kind::String;
   frame.payload = {1, 2, 3, 4};
 
-  const auto body = srf::net::encode_body(frame);
+  const auto body = srf_engine::net::encode_body(frame);
   CHECK_EQ(body.size(), 3U + frame.topic.size() + 1U + frame.payload.size());
-  const auto decoded = srf::net::decode_body(body);
+  const auto decoded = srf_engine::net::decode_body(body);
   CHECK(decoded.has_value());
   CHECK_EQ(frame.type, decoded->type);
   CHECK_EQ(frame.topic, decoded->topic);
   CHECK(frame.kind == decoded->kind);
   CHECK(frame.payload == decoded->payload);
-  CHECK_EQ(frame.topic, srf::net::frame_topic(body).value());
+  CHECK_EQ(frame.topic, srf_engine::net::frame_topic(body).value());
 
-  const auto encoded = srf::net::encode_frame(frame);
+  const auto encoded = srf_engine::net::encode_frame(frame);
   CHECK_EQ(encoded.size(), body.size() + 4U);
   CHECK_EQ(static_cast<std::uint32_t>(body.size()),
            static_cast<std::uint32_t>(encoded[0]) |
@@ -62,23 +62,23 @@ SRF_TEST(net_protocol_frame_roundtrip) {
 }
 
 SRF_TEST(net_message_codec_roundtrip) {
-  srf::msgs::Path path;
-  path.header = srf::msgs::Header{12.5, "map"};
-  srf::msgs::PoseStamped pose;
+  srf_engine::msgs::Path path;
+  path.header = srf_engine::msgs::Header{12.5, "map"};
+  srf_engine::msgs::PoseStamped pose;
   pose.header = path.header;
   pose.pose.position = {1.0, 2.0, 0.0};
   path.poses.push_back(pose);
 
-  const auto* codec = srf::net::find_topic_type(std::type_index(typeid(srf::msgs::Path)));
+  const auto* codec = srf_engine::net::find_topic_type(std::type_index(typeid(srf_engine::msgs::Path)));
   CHECK(codec != nullptr);
-  CHECK(codec == srf::net::find_topic_type(srf::net::Kind::Path));
-  srf::net::RpcWriter writer;
+  CHECK(codec == srf_engine::net::find_topic_type(srf_engine::net::Kind::Path));
+  srf_engine::net::RpcWriter writer;
   codec->encode(writer, &path);
   CHECK(!writer.data.empty());
   const auto decoded = codec->decode(writer.data.data(), writer.data.size());
   CHECK(codec->decode(writer.data.data(), writer.data.size() - 1) == nullptr);  // 잘린 데이터는 거부
   CHECK(decoded != nullptr);
-  const auto typed = std::static_pointer_cast<const srf::msgs::Path>(decoded);
+  const auto typed = std::static_pointer_cast<const srf_engine::msgs::Path>(decoded);
   CHECK_EQ(1U, typed->poses.size());
   CHECK_NEAR(1.0, typed->poses[0].pose.position.x, 1e-9);
   CHECK_EQ(std::string("map"), typed->header.frame_id);
@@ -86,19 +86,19 @@ SRF_TEST(net_message_codec_roundtrip) {
 
 // depth(16UC1) 는 선 위에서만 zlib 으로 줄고, 받으면 원래 16UC1 그대로
 SRF_TEST(net_depth_image_is_compressed_on_the_wire) {
-  srf::msgs::Image depth;
+  srf_engine::msgs::Image depth;
   depth.width = 212;
   depth.height = 120;
   depth.encoding = "16UC1";
   depth.step = depth.width * 2;
   depth.data.resize(depth.step * depth.height);
   for (std::size_t i = 0; i < depth.data.size(); i += 2) depth.data[i] = static_cast<std::uint8_t>((i / 64) & 0xff);
-  const auto* codec = srf::net::find_topic_type(std::type_index(typeid(srf::msgs::Image)));
+  const auto* codec = srf_engine::net::find_topic_type(std::type_index(typeid(srf_engine::msgs::Image)));
   CHECK(codec != nullptr);
-  srf::net::RpcWriter writer;
+  srf_engine::net::RpcWriter writer;
   codec->encode(writer, &depth);
   CHECK(writer.data.size() < depth.data.size() / 2);
-  const auto decoded = std::static_pointer_cast<const srf::msgs::Image>(codec->decode(writer.data.data(), writer.data.size()));
+  const auto decoded = std::static_pointer_cast<const srf_engine::msgs::Image>(codec->decode(writer.data.data(), writer.data.size()));
   CHECK(decoded != nullptr);
   if (decoded != nullptr) {
     CHECK_EQ(std::string("16UC1"), decoded->encoding);
@@ -108,16 +108,16 @@ SRF_TEST(net_depth_image_is_compressed_on_the_wire) {
 
 namespace {
 
-srf::Context::Options peer_server_options(const std::string& name) {
-  srf::Context::Options options;
+srf_engine::Context::Options peer_server_options(const std::string& name) {
+  srf_engine::Context::Options options;
   options.network.name = name;
   options.network.host = "127.0.0.1";
   options.network.port = 0;
   return options;
 }
 
-srf::Context::Options peer_client_options(const std::string& name, std::uint16_t port) {
-  srf::Context::Options options;
+srf_engine::Context::Options peer_client_options(const std::string& name, std::uint16_t port) {
+  srf_engine::Context::Options options;
   options.network.name = name;
   options.network.servers = {"127.0.0.1:" + std::to_string(port)};
   return options;
@@ -126,62 +126,62 @@ srf::Context::Options peer_client_options(const std::string& name, std::uint16_t
 }  // namespace
 
 SRF_TEST(net_peer_roundtrip_topics_and_teleop) {
-  srf::Context server_context(peer_server_options("robot"));
+  srf_engine::Context server_context(peer_server_options("robot"));
 
   // latched: 클라이언트가 나중에 붙어도 받아야 한다.
-  server_context.topics().publish("robot_description", srf::msgs::String{"<robot name='net_test'/>"},
-                                  srf::QOS_LATCHED);
-  srf::msgs::OccupancyGrid map;
-  map.header = srf::msgs::Header{0.0, "map"};
+  server_context.topics().publish("robot_description", srf_engine::msgs::String{"<robot name='net_test'/>"},
+                                  srf_engine::QOS_LATCHED);
+  srf_engine::msgs::OccupancyGrid map;
+  map.header = srf_engine::msgs::Header{0.0, "map"};
   map.info.resolution = 0.05;
   map.info.width = 2;
   map.info.height = 2;
   map.info.origin.orientation.w = 1.0;
   map.data = {0, 100, -1, 50};
-  server_context.topics().publish("map", map, srf::QOS_LATCHED);
+  server_context.topics().publish("map", map, srf_engine::QOS_LATCHED);
 
-  srf::Context client_context(peer_client_options("viz", server_context.peer_network()->port()));
+  srf_engine::Context client_context(peer_client_options("viz", server_context.peer_network()->port()));
   std::atomic<bool> got_description{false};
   std::atomic<bool> got_map{false};
   std::atomic<bool> got_scan{false};
   std::mutex mutex;
   std::condition_variable cv;
-  client_context.topics().subscribe<srf::msgs::String>(
+  client_context.topics().subscribe<srf_engine::msgs::String>(
       "robot_description",
-      [&](const srf::msgs::String& message) {
+      [&](const srf_engine::msgs::String& message) {
         if (message.data.find("net_test") != std::string::npos) {
           got_description.store(true);
         }
         cv.notify_all();
       },
-      srf::QOS_LATCHED);
-  client_context.topics().subscribe<srf::msgs::OccupancyGrid>(
+      srf_engine::QOS_LATCHED);
+  client_context.topics().subscribe<srf_engine::msgs::OccupancyGrid>(
       "map",
-      [&](const srf::msgs::OccupancyGrid& message) {
+      [&](const srf_engine::msgs::OccupancyGrid& message) {
         if (message.info.width == 2 && message.data.size() == 4 && message.data[1] == 100) {
           got_map.store(true);
         }
         cv.notify_all();
       },
-      srf::QOS_LATCHED);
-  client_context.topics().subscribe<srf::msgs::LaserScan>(
+      srf_engine::QOS_LATCHED);
+  client_context.topics().subscribe<srf_engine::msgs::LaserScan>(
       "scan",
-      [&](const srf::msgs::LaserScan& message) {
+      [&](const srf_engine::msgs::LaserScan& message) {
         if (message.ranges.size() == 3) {
           got_scan.store(true);
         }
         cv.notify_all();
       },
-      srf::QOS_SENSOR_DATA);
+      srf_engine::QOS_SENSOR_DATA);
 
   std::unique_lock<std::mutex> lock(mutex);
   CHECK(cv.wait_for(lock, 3s, [&] { return got_description.load() && got_map.load(); }));
 
-  srf::msgs::LaserScan scan;
-  scan.header = srf::msgs::Header{1.0, "base_scan"};
+  srf_engine::msgs::LaserScan scan;
+  scan.header = srf_engine::msgs::Header{1.0, "base_scan"};
   scan.ranges = {1.0F, 2.0F, 3.0F};
   for (int i = 0; i < 20 && !got_scan.load(); ++i) {
-    server_context.topics().publish("scan", scan, srf::QOS_SENSOR_DATA);
+    server_context.topics().publish("scan", scan, srf_engine::QOS_SENSOR_DATA);
     cv.wait_for(lock, 50ms);
   }
   CHECK(got_scan.load());
@@ -195,25 +195,25 @@ SRF_TEST(net_peer_teleop_receive_remap) {
   // 로봇은 원격 cmd_vel을 cmd_vel_teleop으로 받는다 (default-ws/engine/main.cpp와 같은 설정).
   auto server_options = peer_server_options("robot");
   server_options.network.receive_remap["cmd_vel"] = "cmd_vel_teleop";
-  srf::Context server_context(server_options);
-  srf::Context client_context(peer_client_options("viz", server_context.peer_network()->port()));
+  srf_engine::Context server_context(server_options);
+  srf_engine::Context client_context(peer_client_options("viz", server_context.peer_network()->port()));
 
   std::atomic<bool> got_command{false};
   std::atomic<double> command_linear{0.0};
   std::mutex mutex;
   std::condition_variable cv;
-  server_context.topics().subscribe<srf::msgs::Twist>(
+  server_context.topics().subscribe<srf_engine::msgs::Twist>(
       "cmd_vel_teleop",
-      [&](const srf::msgs::Twist& twist) {
+      [&](const srf_engine::msgs::Twist& twist) {
         command_linear.store(twist.linear.x);
         got_command.store(true);
         cv.notify_all();
       },
-      srf::QOS_COMMAND);
+      srf_engine::QOS_COMMAND);
   std::unique_lock<std::mutex> lock(mutex);
   for (int i = 0; i < 40 && !got_command.load(); ++i) {
-    client_context.topics().publish("cmd_vel", srf::msgs::Twist{{0.17, 0.0, 0.0}, {0.0, 0.0, -0.4}},
-                                    srf::QOS_COMMAND);
+    client_context.topics().publish("cmd_vel", srf_engine::msgs::Twist{{0.17, 0.0, 0.0}, {0.0, 0.0, -0.4}},
+                                    srf_engine::QOS_COMMAND);
     cv.wait_for(lock, 50ms);
   }
   CHECK(got_command.load());
@@ -224,9 +224,9 @@ SRF_TEST(net_peer_teleop_receive_remap) {
 }
 
 SRF_TEST(net_peer_large_latched_map_roundtrip) {
-  srf::Context server_context(peer_server_options("robot"));
-  srf::msgs::OccupancyGrid map;
-  map.header = srf::msgs::Header{2.0, "map"};
+  srf_engine::Context server_context(peer_server_options("robot"));
+  srf_engine::msgs::OccupancyGrid map;
+  map.header = srf_engine::msgs::Header{2.0, "map"};
   map.info.resolution = 0.05;
   map.info.width = 163;
   map.info.height = 262;
@@ -234,21 +234,21 @@ SRF_TEST(net_peer_large_latched_map_roundtrip) {
   map.data.assign(163U * 262U, static_cast<std::int8_t>(-1));
   map.data[0] = 100;
   map.data[163U * 262U - 1] = 50;
-  server_context.topics().publish("map", map, srf::QOS_LATCHED);
+  server_context.topics().publish("map", map, srf_engine::QOS_LATCHED);
 
-  srf::Context client_context(peer_client_options("viz", server_context.peer_network()->port()));
+  srf_engine::Context client_context(peer_client_options("viz", server_context.peer_network()->port()));
   std::atomic<bool> got_map{false};
   std::mutex mutex;
   std::condition_variable cv;
-  client_context.topics().subscribe<srf::msgs::OccupancyGrid>(
+  client_context.topics().subscribe<srf_engine::msgs::OccupancyGrid>(
       "map",
-      [&](const srf::msgs::OccupancyGrid& message) {
+      [&](const srf_engine::msgs::OccupancyGrid& message) {
         if (message.info.width == 163 && message.data.size() == 163U * 262U && message.data.back() == 50) {
           got_map.store(true);
         }
         cv.notify_all();
       },
-      srf::QOS_LATCHED);
+      srf_engine::QOS_LATCHED);
   std::unique_lock<std::mutex> lock(mutex);
   CHECK(cv.wait_for(lock, 3s, [&] { return got_map.load(); }));
   lock.unlock();
@@ -259,45 +259,45 @@ SRF_TEST(net_peer_large_latched_map_roundtrip) {
 SRF_TEST(net_peer_tf_static_keeps_every_broadcaster) {
   // tf_static은 발행자마다 메시지가 따로다. 발행자 QoS(depth)가 그대로 전달되어
   // 늦게 붙은 피어도 모든 고정 변환을 받아야 한다 (이름 추측으로 depth 1이 되면 하나만 남는다).
-  srf::Context server_context(peer_server_options("robot"));
+  srf_engine::Context server_context(peer_server_options("robot"));
   const auto stamped = [](const std::string& parent, const std::string& child) {
-    return srf::msgs::TFMessage{{srf::msgs::TransformStamped{
-        srf::msgs::Header{0.0, parent}, child, srf::msgs::Transform{{0.1, 0.0, 0.0}, srf::msgs::Quaternion{}}}}};
+    return srf_engine::msgs::TFMessage{{srf_engine::msgs::TransformStamped{
+        srf_engine::msgs::Header{0.0, parent}, child, srf_engine::msgs::Transform{{0.1, 0.0, 0.0}, srf_engine::msgs::Quaternion{}}}}};
   };
-  server_context.topics().publish("tf_static", stamped("base_link", "base_scan"), srf::QOS_TF_STATIC);
-  server_context.topics().publish("tf_static", stamped("base_link", "imu_link"), srf::QOS_TF_STATIC);
-  server_context.topics().publish("tf_static", stamped("base_link", "camera_link"), srf::QOS_TF_STATIC);
+  server_context.topics().publish("tf_static", stamped("base_link", "base_scan"), srf_engine::QOS_TF_STATIC);
+  server_context.topics().publish("tf_static", stamped("base_link", "imu_link"), srf_engine::QOS_TF_STATIC);
+  server_context.topics().publish("tf_static", stamped("base_link", "camera_link"), srf_engine::QOS_TF_STATIC);
 
-  srf::Context client_context(peer_client_options("viz", server_context.peer_network()->port()));
+  srf_engine::Context client_context(peer_client_options("viz", server_context.peer_network()->port()));
   std::mutex mutex;
   std::condition_variable cv;
   std::set<std::string> children;
-  client_context.topics().subscribe<srf::msgs::TFMessage>(
+  client_context.topics().subscribe<srf_engine::msgs::TFMessage>(
       "tf_static",
-      [&](const srf::msgs::TFMessage& message) {
+      [&](const srf_engine::msgs::TFMessage& message) {
         std::lock_guard<std::mutex> lock(mutex);
         for (const auto& transform : message.transforms) {
           children.insert(transform.child_frame_id);
         }
         cv.notify_all();
       },
-      srf::QOS_TF_STATIC);
+      srf_engine::QOS_TF_STATIC);
   std::unique_lock<std::mutex> lock(mutex);
   CHECK(cv.wait_for(lock, 3s, [&] { return children.size() == 3; }));
   lock.unlock();
 
   // 원격에서 다시 발행된 tf_static도 depth를 유지해, 그 프로세스의 늦은 구독자도 셋 다 받는다.
   std::set<std::string> late_children;
-  client_context.topics().subscribe<srf::msgs::TFMessage>(
+  client_context.topics().subscribe<srf_engine::msgs::TFMessage>(
       "tf_static",
-      [&](const srf::msgs::TFMessage& message) {
+      [&](const srf_engine::msgs::TFMessage& message) {
         std::lock_guard<std::mutex> late_lock(mutex);
         for (const auto& transform : message.transforms) {
           late_children.insert(transform.child_frame_id);
         }
         cv.notify_all();
       },
-      srf::QOS_TF_STATIC);
+      srf_engine::QOS_TF_STATIC);
   lock.lock();
   CHECK(cv.wait_for(lock, 3s, [&] { return late_children.size() == 3; }));
   lock.unlock();
@@ -306,68 +306,68 @@ SRF_TEST(net_peer_tf_static_keeps_every_broadcaster) {
 }
 
 SRF_TEST(net_peer_local_only_and_host) {
-  srf::Context local;
+  srf_engine::Context local;
   CHECK(local.peer_network() == nullptr);
 
-  srf::Context::Options host_options;
+  srf_engine::Context::Options host_options;
   host_options.network.host = "127.0.0.1";
   host_options.network.port = 0;  // 임시 포트
-  srf::Context host(host_options);
+  srf_engine::Context host(host_options);
   CHECK(host.peer_network() != nullptr);
   CHECK(host.peer_network()->port() != 0);
   CHECK(host.peer_network()->peer_endpoints().empty());
 }
 
 SRF_TEST(net_peer_topic_mesh_and_latched) {
-  srf::Context::Options server_options;
+  srf_engine::Context::Options server_options;
   server_options.network.name = "peer_server";
   server_options.network.host = "127.0.0.1";
   server_options.network.port = 0;
-  srf::Context server(server_options);
+  srf_engine::Context server(server_options);
   CHECK(server.peer_network() != nullptr);
   CHECK(server.peer_network()->port() != 0);
 
-  srf::Context::Options client_options;
+  srf_engine::Context::Options client_options;
   client_options.network.name = "peer_client";
   client_options.network.servers = {"127.0.0.1:" + std::to_string(server.peer_network()->port())};
-  srf::Context client(client_options);
+  srf_engine::Context client(client_options);
   CHECK(client.peer_network() != nullptr);
 
   std::atomic<bool> got{false};
   std::mutex mutex;
   std::condition_variable cv;
-  client.topics().subscribe<srf::msgs::String>(
+  client.topics().subscribe<srf_engine::msgs::String>(
       "chatter",
-      [&](const srf::msgs::String& message) {
+      [&](const srf_engine::msgs::String& message) {
         if (message.data == "hello peer") {
           got.store(true);
         }
         cv.notify_all();
       },
-      srf::QOS_DEFAULT);
+      srf_engine::QOS_DEFAULT);
 
   std::unique_lock<std::mutex> lock(mutex);
   CHECK(cv.wait_for(lock, 3s, [&] { return !client.peer_network()->peer_endpoints().empty(); }));
   // discover/subscribe가 오갈 시간을 준다.
   std::this_thread::sleep_for(200ms);
   for (int i = 0; i < 10 && !got.load(); ++i) {
-    server.topics().publish("chatter", srf::msgs::String{"hello peer"}, srf::QOS_DEFAULT);
+    server.topics().publish("chatter", srf_engine::msgs::String{"hello peer"}, srf_engine::QOS_DEFAULT);
     cv.wait_for(lock, 50ms);
   }
   CHECK(got.load());
 
   // latched: 구독 전에 발행된 값도 새 구독자에게 재전송되어야 한다.
-  server.topics().publish("map_status", srf::msgs::String{"ready"}, srf::QOS_LATCHED);
+  server.topics().publish("map_status", srf_engine::msgs::String{"ready"}, srf_engine::QOS_LATCHED);
   std::atomic<bool> latched{false};
-  client.topics().subscribe<srf::msgs::String>(
+  client.topics().subscribe<srf_engine::msgs::String>(
       "map_status",
-      [&](const srf::msgs::String& message) {
+      [&](const srf_engine::msgs::String& message) {
         if (message.data == "ready") {
           latched.store(true);
         }
         cv.notify_all();
       },
-      srf::QOS_LATCHED);
+      srf_engine::QOS_LATCHED);
   CHECK(cv.wait_for(lock, 3s, [&] { return latched.load(); }));
 
   lock.unlock();
@@ -378,30 +378,30 @@ SRF_TEST(net_peer_topic_mesh_and_latched) {
 SRF_TEST(net_peer_replays_latched_published_before_connect) {
   // 로봇이 먼저 뜨고 Viz가 나중에 붙는 실제 순서. map/robot_description은 연결 전에
   // 한 번만 발행되므로, 새 peer가 구독할 때 latched 캐시에서 재전송되어야 한다.
-  srf::Context::Options server_options;
+  srf_engine::Context::Options server_options;
   server_options.network.name = "late_server";
   server_options.network.host = "127.0.0.1";
   server_options.network.port = 0;
-  srf::Context server(server_options);
-  server.topics().publish("map_status", srf::msgs::String{"ready-before"}, srf::QOS_LATCHED);
+  srf_engine::Context server(server_options);
+  server.topics().publish("map_status", srf_engine::msgs::String{"ready-before"}, srf_engine::QOS_LATCHED);
 
-  srf::Context::Options client_options;
+  srf_engine::Context::Options client_options;
   client_options.network.name = "late_client";
   client_options.network.servers = {"127.0.0.1:" + std::to_string(server.peer_network()->port())};
-  srf::Context client(client_options);
+  srf_engine::Context client(client_options);
 
   std::atomic<bool> got{false};
   std::mutex mutex;
   std::condition_variable cv;
-  client.topics().subscribe<srf::msgs::String>(
+  client.topics().subscribe<srf_engine::msgs::String>(
       "map_status",
-      [&](const srf::msgs::String& message) {
+      [&](const srf_engine::msgs::String& message) {
         if (message.data == "ready-before") {
           got.store(true);
         }
         cv.notify_all();
       },
-      srf::QOS_LATCHED);
+      srf_engine::QOS_LATCHED);
   std::unique_lock<std::mutex> lock(mutex);
   CHECK(cv.wait_for(lock, 3s, [&] { return got.load(); }));
   lock.unlock();
@@ -410,38 +410,38 @@ SRF_TEST(net_peer_replays_latched_published_before_connect) {
 }
 
 SRF_TEST(net_peer_receive_remap_cmd_vel) {
-  srf::Context::Options robot_options;
+  srf_engine::Context::Options robot_options;
   robot_options.network.name = "remap_robot";
   robot_options.network.host = "127.0.0.1";
   robot_options.network.port = 0;
   robot_options.network.receive_remap["cmd_vel"] = "cmd_vel_teleop";
-  srf::Context robot(robot_options);
+  srf_engine::Context robot(robot_options);
   CHECK(robot.peer_network() != nullptr);
 
-  srf::Context::Options viz_options;
+  srf_engine::Context::Options viz_options;
   viz_options.network.name = "remap_viz";
   viz_options.network.add_server("127.0.0.1", robot.peer_network()->port());
-  srf::Context viz(viz_options);
+  srf_engine::Context viz(viz_options);
   CHECK(viz.peer_network() != nullptr);
 
   std::atomic<double> teleop_linear{0.0};
   std::mutex mutex;
   std::condition_variable cv;
-  robot.topics().subscribe<srf::msgs::Twist>(
+  robot.topics().subscribe<srf_engine::msgs::Twist>(
       "cmd_vel_teleop",
-      [&](const srf::msgs::Twist& message) {
+      [&](const srf_engine::msgs::Twist& message) {
         teleop_linear.store(message.linear.x);
         cv.notify_all();
       },
-      srf::QOS_COMMAND);
+      srf_engine::QOS_COMMAND);
 
   std::unique_lock<std::mutex> lock(mutex);
   CHECK(cv.wait_for(lock, 3s, [&] { return !viz.peer_network()->peer_endpoints().empty(); }));
   std::this_thread::sleep_for(300ms);
-  srf::msgs::Twist twist;
+  srf_engine::msgs::Twist twist;
   twist.linear.x = 0.23;
   for (int i = 0; i < 20 && std::abs(teleop_linear.load() - 0.23) > 1e-9; ++i) {
-    viz.topics().publish("cmd_vel", twist, srf::QOS_COMMAND);
+    viz.topics().publish("cmd_vel", twist, srf_engine::QOS_COMMAND);
     cv.wait_for(lock, 100ms);
   }
   CHECK_NEAR(0.23, teleop_linear.load(), 1e-9);
@@ -469,7 +469,7 @@ void register_test_action_codec() {
     std::memcpy(&number, data, sizeof(number));
     return std::any(number);
   };
-  srf::net::ActionCodec codec;
+  srf_engine::net::ActionCodec codec;
   codec.name = "test_action";
   codec.encode_goal = encode_int;
   codec.decode_goal = decode_int;
@@ -477,7 +477,7 @@ void register_test_action_codec() {
   codec.decode_feedback = decode_int;
   codec.encode_result = encode_int;
   codec.decode_result = decode_int;
-  srf::net::register_action_codec(std::move(codec));
+  srf_engine::net::register_action_codec(std::move(codec));
 }
 
 }  // namespace
@@ -485,24 +485,24 @@ void register_test_action_codec() {
 SRF_TEST(net_rpc_service_and_parameter_services) {
   register_test_action_codec();
 
-  srf::Context::Options server_options;
+  srf_engine::Context::Options server_options;
   server_options.network.name = "rpc_server";
   server_options.network.host = "127.0.0.1";
   server_options.network.port = 0;
-  srf::Context server(server_options);
-  srf::Node server_node(server, "rpc_param_node");
+  srf_engine::Context server(server_options);
+  srf_engine::Node server_node(server, "rpc_param_node");
   auto answer = server_node.declare_parameter<std::int64_t>("answer", 1);
-  auto add_service = server_node.create_service<srf::msgs::SetBoolRequest,
-                                                srf::msgs::SetBoolResponse>(
-      "test/add", [](const srf::msgs::SetBoolRequest& request) {
-        return srf::msgs::SetBoolResponse{request.data, request.data ? "yes" : "no"};
+  auto add_service = server_node.create_service<srf_engine::msgs::SetBoolRequest,
+                                                srf_engine::msgs::SetBoolResponse>(
+      "test/add", [](const srf_engine::msgs::SetBoolRequest& request) {
+        return srf_engine::msgs::SetBoolResponse{request.data, request.data ? "yes" : "no"};
       });
 
-  srf::Context::Options client_options;
+  srf_engine::Context::Options client_options;
   client_options.network.name = "rpc_client";
   client_options.network.rpc_timeout_sec = 0.4;
   client_options.network.servers = {"127.0.0.1:" + std::to_string(server.peer_network()->port())};
-  srf::Context client(client_options);
+  srf_engine::Context client(client_options);
 
   std::mutex mutex;
   std::condition_variable cv;
@@ -510,40 +510,40 @@ SRF_TEST(net_rpc_service_and_parameter_services) {
   CHECK(cv.wait_for(lock, 3s, [&] { return !client.peer_network()->peer_endpoints().empty(); }));
   std::this_thread::sleep_for(100ms);
 
-  const auto response = client.services().call<srf::msgs::SetBoolRequest,
-                                               srf::msgs::SetBoolResponse>(
-      "test/add", srf::msgs::SetBoolRequest{true});
+  const auto response = client.services().call<srf_engine::msgs::SetBoolRequest,
+                                               srf_engine::msgs::SetBoolResponse>(
+      "test/add", srf_engine::msgs::SetBoolRequest{true});
   CHECK(response.success);
   CHECK_EQ(std::string("yes"), response.message);
 
-  srf::msgs::rcl_interfaces::SetParametersRequest update;
-  srf::msgs::rcl_interfaces::Parameter parameter;
+  srf_engine::msgs::rcl_interfaces::SetParametersRequest update;
+  srf_engine::msgs::rcl_interfaces::Parameter parameter;
   parameter.name = "answer";
   parameter.value.type = static_cast<std::uint8_t>(
-      srf::msgs::rcl_interfaces::ParameterType::Integer);
+      srf_engine::msgs::rcl_interfaces::ParameterType::Integer);
   parameter.value.integer_value = 42;
   update.parameters.push_back(parameter);
   const auto set_response = client.services().call<
-      srf::msgs::rcl_interfaces::SetParametersRequest,
-      srf::msgs::rcl_interfaces::SetParametersResponse>(
+      srf_engine::msgs::rcl_interfaces::SetParametersRequest,
+      srf_engine::msgs::rcl_interfaces::SetParametersResponse>(
       "rpc_param_node/set_parameters", update);
   CHECK_EQ(1U, set_response.results.size());
   CHECK(set_response.results[0].successful);
   CHECK_EQ(std::int64_t{42}, answer.value());
 
-  srf::msgs::rcl_interfaces::GetParametersRequest query;
+  srf_engine::msgs::rcl_interfaces::GetParametersRequest query;
   query.names = {"answer"};
   const auto get_response = client.services().call<
-      srf::msgs::rcl_interfaces::GetParametersRequest,
-      srf::msgs::rcl_interfaces::GetParametersResponse>(
+      srf_engine::msgs::rcl_interfaces::GetParametersRequest,
+      srf_engine::msgs::rcl_interfaces::GetParametersResponse>(
       "rpc_param_node/get_parameters", query);
   CHECK_EQ(1U, get_response.values.size());
   CHECK_EQ(std::int64_t{42}, get_response.values[0].integer_value);
 
   bool missing_failed = false;
   try {
-    (void)client.services().call<srf::msgs::Empty, srf::msgs::Empty>(
-        "missing_service", srf::msgs::Empty{});
+    (void)client.services().call<srf_engine::msgs::Empty, srf_engine::msgs::Empty>(
+        "missing_service", srf_engine::msgs::Empty{});
   } catch (const std::exception&) {
     missing_failed = true;
   }
@@ -557,24 +557,24 @@ SRF_TEST(net_rpc_service_and_parameter_services) {
 SRF_TEST(net_rpc_action_roundtrip) {
   register_test_action_codec();
 
-  srf::Context::Options server_options;
+  srf_engine::Context::Options server_options;
   server_options.network.name = "action_server";
   server_options.network.host = "127.0.0.1";
   server_options.network.port = 0;
-  srf::Context server(server_options);
-  srf::ActionServer<int, int, int> action_server(
-      server, "test_action", [](srf::ServerGoalHandle<int, int>& handle) {
+  srf_engine::Context server(server_options);
+  srf_engine::ActionServer<int, int, int> action_server(
+      server, "test_action", [](srf_engine::ServerGoalHandle<int, int>& handle) {
         handle.publish_feedback(handle.goal() * 2);
         return handle.goal() + 1;
       });
 
-  srf::Context::Options client_options;
+  srf_engine::Context::Options client_options;
   client_options.network.name = "action_client";
   client_options.network.rpc_timeout_sec = 1.0;
   client_options.network.servers = {"127.0.0.1:" + std::to_string(server.peer_network()->port())};
-  srf::Context client(client_options);
+  srf_engine::Context client(client_options);
   std::atomic<int> feedback{0};
-  srf::ActionClient<int, int, int> action_client(client, "test_action");
+  srf_engine::ActionClient<int, int, int> action_client(client, "test_action");
 
   std::mutex mutex;
   std::condition_variable cv;
@@ -587,7 +587,7 @@ SRF_TEST(net_rpc_action_roundtrip) {
     cv.notify_all();
   });
   const auto result = handle->result(3.0);
-  CHECK(result.status == srf::GoalStatus::Succeeded);
+  CHECK(result.status == srf_engine::GoalStatus::Succeeded);
   CHECK(result.result.has_value());
   CHECK_EQ(8, std::any_cast<int>(result.result));
   CHECK_EQ(14, feedback.load());
@@ -600,26 +600,26 @@ SRF_TEST(net_rpc_action_roundtrip) {
 }
 
 SRF_TEST(net_user_topic_type_registration_and_peer_delivery) {
-  srf::net::register_topic_type<TestBattery>(
-      64, [](srf::net::RpcWriter& w, const TestBattery& m) { w.f64(m.voltage); w.f64(m.percent); },
-      [](srf::net::RpcReader& r, TestBattery& m) {
+  srf_engine::net::register_topic_type<TestBattery>(
+      64, [](srf_engine::net::RpcWriter& w, const TestBattery& m) { w.f64(m.voltage); w.f64(m.percent); },
+      [](srf_engine::net::RpcReader& r, TestBattery& m) {
         m.voltage = r.f64();
         m.percent = r.f64();
         return true;
       },
       [](std::string& out, const TestBattery& m) { out += "{\"voltage\":" + std::to_string(m.voltage) + "}"; });
-  const auto* codec = srf::net::find_topic_type("test_robot/Battery");
+  const auto* codec = srf_engine::net::find_topic_type("test_robot/Battery");
   CHECK(codec != nullptr);
-  CHECK(codec == srf::net::find_topic_type(static_cast<srf::net::Kind>(64)));
+  CHECK(codec == srf_engine::net::find_topic_type(static_cast<srf_engine::net::Kind>(64)));
   CHECK(codec->to_json != nullptr);
   // 같은 kind를 다른 타입이 쓰면 거부한다. 같은 등록을 반복하는 것은 괜찮다.
-  CHECK_THROWS_AS(srf::net::register_topic_type<srf::msgs::Pose2D>(
-                      64, [](srf::net::RpcWriter&, const srf::msgs::Pose2D&) {},
-                      [](srf::net::RpcReader&, srf::msgs::Pose2D&) { return true; }),
+  CHECK_THROWS_AS(srf_engine::net::register_topic_type<srf_engine::msgs::Pose2D>(
+                      64, [](srf_engine::net::RpcWriter&, const srf_engine::msgs::Pose2D&) {},
+                      [](srf_engine::net::RpcReader&, srf_engine::msgs::Pose2D&) { return true; }),
                   std::invalid_argument);
 
-  srf::Context server(peer_server_options("robot"));
-  srf::Context client(peer_client_options("viz", server.peer_network()->port()));
+  srf_engine::Context server(peer_server_options("robot"));
+  srf_engine::Context client(peer_client_options("viz", server.peer_network()->port()));
   std::atomic<double> voltage{0.0};
   std::atomic<bool> got_param{false};
   std::mutex mutex;
@@ -627,17 +627,17 @@ SRF_TEST(net_user_topic_type_registration_and_peer_delivery) {
   client.topics().subscribe<TestBattery>("battery", [&](const TestBattery& m) {
     voltage = m.voltage;
     cv.notify_all();
-  }, srf::QOS_KEEP_ALL);
-  client.topics().subscribe<srf::ParameterEvent>("parameter_events", [&](const srf::ParameterEvent& e) {
+  }, srf_engine::QOS_KEEP_ALL);
+  client.topics().subscribe<srf_engine::ParameterEvent>("parameter_events", [&](const srf_engine::ParameterEvent& e) {
     if (e.name == "speed") {
       got_param = true;
       cv.notify_all();
     }
-  }, srf::QOS_KEEP_ALL);
+  }, srf_engine::QOS_KEEP_ALL);
   std::unique_lock<std::mutex> lock(mutex);
   for (int i = 0; i < 40 && (voltage.load() == 0.0 || !got_param.load()); ++i) {
     server.topics().publish("battery", TestBattery{12.3, 80.0});
-    server.topics().publish("parameter_events", srf::ParameterEvent{"robot", "speed", false, 0.1, 0.2});
+    server.topics().publish("parameter_events", srf_engine::ParameterEvent{"robot", "speed", false, 0.1, 0.2});
     cv.wait_for(lock, 50ms);
   }
   CHECK_NEAR(12.3, voltage.load(), 1e-9);  // 사용자 타입이 프로세스 사이로 간다
@@ -648,9 +648,9 @@ SRF_TEST(net_user_topic_type_registration_and_peer_delivery) {
 }
 
 SRF_TEST(net_topic_type_json) {
-  const auto* codec = srf::net::find_topic_type("nav_msgs/Odometry");
+  const auto* codec = srf_engine::net::find_topic_type("nav_msgs/Odometry");
   CHECK(codec != nullptr && codec->to_json != nullptr);
-  srf::msgs::Odometry odom;
+  srf_engine::msgs::Odometry odom;
   odom.header = {1.5, "odom"};
   odom.pose.pose.position.x = 2.0;
   std::string json;
@@ -667,15 +667,15 @@ namespace {
 bool token_pair_delivers(const std::string& server_token, const std::string& client_token, double seconds) {
   auto server_options = peer_server_options("secure_robot");
   server_options.network.token = server_token;
-  srf::Context server(server_options);
+  srf_engine::Context server(server_options);
   auto client_options = peer_client_options("secure_viz", server.peer_network()->port());
   client_options.network.token = client_token;
-  srf::Context client(client_options);
+  srf_engine::Context client(client_options);
   std::atomic<bool> got{false};
-  client.topics().subscribe<srf::msgs::String>("secret", [&](const srf::msgs::String&) { got = true; }, srf::QOS_KEEP_ALL);
+  client.topics().subscribe<srf_engine::msgs::String>("secret", [&](const srf_engine::msgs::String&) { got = true; }, srf_engine::QOS_KEEP_ALL);
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
   while (!got.load() && std::chrono::steady_clock::now() < deadline) {
-    server.topics().publish("secret", srf::msgs::String{"x"});
+    server.topics().publish("secret", srf_engine::msgs::String{"x"});
     std::this_thread::sleep_for(50ms);
   }
   const bool connected = !client.peer_network()->peer_endpoints().empty();
@@ -696,17 +696,17 @@ SRF_TEST(net_peer_token_auth_is_optional_and_enforced) {
 
 SRF_TEST(net_peer_rejects_peer_without_hello) {
   // 예전 빌드처럼 hello 없이 바로 데이터를 보내면 연결을 끊는다 (조용히 잘못 해석하지 않는다).
-  srf::Context server(peer_server_options("versioned_robot"));
+  srf_engine::Context server(peer_server_options("versioned_robot"));
   const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
   sockaddr_in address{};
   address.sin_family = AF_INET;
   address.sin_port = htons(server.peer_network()->port());
   address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
   CHECK(::connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
-  auto frame = std::make_shared<srf::net::Frame>();
-  frame->type = srf::net::kFramePeerControl;
+  auto frame = std::make_shared<srf_engine::net::Frame>();
+  frame->type = srf_engine::net::kFramePeerControl;
   frame->topic = "__discover";
-  CHECK(srf::net::write_frames(fd, {frame}));
+  CHECK(srf_engine::net::write_frames(fd, {frame}));
   // 서버가 끊으면 recv가 0(EOF) 또는 오류를 돌려준다. 그 전에 서버의 hello가 먼저 올 수 있으니 끝까지 읽는다.
   timeval timeout{2, 0};
   ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
@@ -724,29 +724,29 @@ SRF_TEST(net_peer_large_frames_are_fragmented_and_reassembled) {
   // 조각을 켜면(fragment_threshold) 128 KiB를 넘는 프레임은 64 KiB 조각으로 나가고 받는 쪽에서 원래대로 합쳐진다.
   auto server_options = peer_server_options("frag_robot");
   server_options.network.fragment_threshold = 128 * 1024;
-  srf::Context server(server_options);
+  srf_engine::Context server(server_options);
   auto client_options = peer_client_options("frag_viz", server.peer_network()->port());
   client_options.network.fragment_threshold = 128 * 1024;
-  srf::Context client(client_options);
+  srf_engine::Context client(client_options);
   std::atomic<bool> intact{false};
   std::atomic<int> commands{0};
-  client.topics().subscribe<srf::msgs::Image>("camera", [&](const srf::msgs::Image& image) {
+  client.topics().subscribe<srf_engine::msgs::Image>("camera", [&](const srf_engine::msgs::Image& image) {
     bool ok = image.data.size() == 1536 * 1024;
     for (std::size_t i = 0; ok && i < image.data.size(); i += 4093) {
       ok = image.data[i] == static_cast<std::uint8_t>(i * 31);
     }
     intact = ok;
-  }, srf::QOS_KEEP_ALL);
-  client.topics().subscribe<srf::msgs::Twist>("cmd_vel", [&](const srf::msgs::Twist&) { ++commands; }, srf::QOS_KEEP_ALL);
-  srf::msgs::Image image;
+  }, srf_engine::QOS_KEEP_ALL);
+  client.topics().subscribe<srf_engine::msgs::Twist>("cmd_vel", [&](const srf_engine::msgs::Twist&) { ++commands; }, srf_engine::QOS_KEEP_ALL);
+  srf_engine::msgs::Image image;
   image.data.resize(1536 * 1024);
   for (std::size_t i = 0; i < image.data.size(); ++i) {
     image.data[i] = static_cast<std::uint8_t>(i * 31);
   }
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(6);  // 받으면 바로 끝
   while ((!intact.load() || commands.load() == 0) && std::chrono::steady_clock::now() < deadline) {
-    server.topics().publish("camera", image, srf::QOS_KEEP_ALL);
-    server.topics().publish("cmd_vel", srf::msgs::Twist{}, srf::QOS_KEEP_ALL);  // 큰 프레임 사이에 끼어든다
+    server.topics().publish("camera", image, srf_engine::QOS_KEEP_ALL);
+    server.topics().publish("cmd_vel", srf_engine::msgs::Twist{}, srf_engine::QOS_KEEP_ALL);  // 큰 프레임 사이에 끼어든다
     std::this_thread::sleep_for(50ms);
   }
   CHECK(intact.load());
@@ -758,7 +758,7 @@ SRF_TEST(net_peer_large_frames_are_fragmented_and_reassembled) {
 // 사슬(A–B–C)은 중계로 끝까지 가고, 고리(A–B–C–A)에서도 한 번 발행은 각 프로세스에 한 번씩만 (계속 돌지 않는다)
 SRF_TEST(net_peer_relay_chain_and_ring_deliver_once) {
   const auto listen = [](const std::string& name) {
-    srf::Context::Options options;
+    srf_engine::Context::Options options;
     options.network.name = name;
     options.network.host = "127.0.0.1";
     options.network.port = 0;
@@ -766,24 +766,24 @@ SRF_TEST(net_peer_relay_chain_and_ring_deliver_once) {
     return options;
   };
   for (const bool ring : {false, true}) {
-    srf::Context a(listen("a"));
+    srf_engine::Context a(listen("a"));
     auto b_options = listen("b");
     b_options.network.servers = {"127.0.0.1:" + std::to_string(a.peer_network()->port())};
-    srf::Context b(b_options);
+    srf_engine::Context b(b_options);
     auto c_options = listen("c");
     c_options.network.servers = {"127.0.0.1:" + std::to_string(b.peer_network()->port())};
     if (ring) c_options.network.servers.push_back("127.0.0.1:" + std::to_string(a.peer_network()->port()));
-    srf::Context c(c_options);
+    srf_engine::Context c(c_options);
     std::atomic<int> got_a{0}, got_b{0}, got_c{0};
-    a.topics().subscribe<srf::msgs::String>("chatter", [&](const srf::msgs::String&) { ++got_a; }, srf::QOS_KEEP_ALL);
-    b.topics().subscribe<srf::msgs::String>("chatter", [&](const srf::msgs::String&) { ++got_b; }, srf::QOS_KEEP_ALL);
-    c.topics().subscribe<srf::msgs::String>("chatter", [&](const srf::msgs::String&) { ++got_c; }, srf::QOS_KEEP_ALL);
+    a.topics().subscribe<srf_engine::msgs::String>("chatter", [&](const srf_engine::msgs::String&) { ++got_a; }, srf_engine::QOS_KEEP_ALL);
+    b.topics().subscribe<srf_engine::msgs::String>("chatter", [&](const srf_engine::msgs::String&) { ++got_b; }, srf_engine::QOS_KEEP_ALL);
+    c.topics().subscribe<srf_engine::msgs::String>("chatter", [&](const srf_engine::msgs::String&) { ++got_c; }, srf_engine::QOS_KEEP_ALL);
     std::this_thread::sleep_for(1500ms);  // 연결·구독 목록이 오가게
     const auto duplicates = [&] {
       return a.peer_network()->duplicates_dropped() + b.peer_network()->duplicates_dropped() +
              c.peer_network()->duplicates_dropped();
     };
-    for (int i = 0; i < 3; ++i) a.topics().publish("chatter", srf::msgs::String{"m" + std::to_string(i)}, srf::QOS_KEEP_ALL);
+    for (int i = 0; i < 3; ++i) a.topics().publish("chatter", srf_engine::msgs::String{"m" + std::to_string(i)}, srf_engine::QOS_KEEP_ALL);
     // 느린 기계(TSAN)에서도 중계가 끝날 때까지 기다린다 (고정 대기 → 간헐 실패)
     const auto deadline = std::chrono::steady_clock::now() + 5s;
     while ((got_a.load() < 3 || got_b.load() < 3 || got_c.load() < 3 || (ring && duplicates() == 0)) &&

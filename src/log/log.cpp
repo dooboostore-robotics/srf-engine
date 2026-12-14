@@ -1,4 +1,4 @@
-#include "srf/log/log.hpp"
+#include "srf_engine/log/log.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -13,7 +13,7 @@
 #include <thread>
 #include <utility>
 
-namespace srf {
+namespace srf_engine {
 
 std::string_view log_level_name(LogLevel level) {
   switch (level) {
@@ -204,4 +204,4 @@ void NodeLogger::write(LogLevel level, std::string message, const std::source_lo
   }
 }
 
-}  // namespace srf
+}  // namespace srf_engine

@@ -1,9 +1,9 @@
-#include "srf/nodes/twist_mux.hpp"
-#include "srf/nodes/joint_state_mux.hpp"
+#include "srf_engine/nodes/twist_mux.hpp"
+#include "srf_engine/nodes/joint_state_mux.hpp"
 
 #include <utility>
 
-namespace srf::nodes {
+namespace srf_engine::nodes {
 
 TwistMux::TwistMux(Context& context, std::string name, std::map<std::string, ParamValue> parameters)
     : Mux(context, std::move(name), std::move(parameters), "cmd_vel_out", "cmd_vel_out", {"navigation", "teleop"},
@@ -16,4 +16,4 @@ JointStateMux::JointStateMux(Context& context, std::string name, std::map<std::s
            {"mission", {"arm_joint_command_mission", 0.5, 50}},
            {"teleop", {"arm_joint_command_teleop", 0.5, 100}}}) {}
 
-}  // namespace srf::nodes
+}  // namespace srf_engine::nodes

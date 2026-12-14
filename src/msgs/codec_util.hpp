@@ -7,12 +7,12 @@
 #include <utility>
 #include <vector>
 
-#include "srf/msgs.hpp"
-#include "srf/msgs/control_msgs.hpp"
-#include "srf/msgs/rcl_interfaces.hpp"
-#include "srf/net/rpc_codec.hpp"
+#include "srf_engine/msgs.hpp"
+#include "srf_engine/msgs/control_msgs.hpp"
+#include "srf_engine/msgs/rcl_interfaces.hpp"
+#include "srf_engine/net/rpc_codec.hpp"
 
-namespace srf::msgs::codec {
+namespace srf_engine::msgs::codec {
 
 using net::RpcReader;
 using net::RpcWriter;
@@ -267,4 +267,4 @@ inline msgs::rcl_interfaces::ParameterValue decode_parameter_value(RpcReader& r)
 }
 
 
-}  // namespace srf::msgs::codec
+}  // namespace srf_engine::msgs::codec

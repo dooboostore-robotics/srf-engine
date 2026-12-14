@@ -7,12 +7,12 @@
 #include <thread>
 #include <vector>
 
-#include "srf/action.hpp"
-#include "srf/context.hpp"
-#include "srf/control/controller_manager.hpp"
-#include "srf/msgs/control_msgs.hpp"
-#include "srf/node.hpp"
-#include "srf/qos.hpp"
+#include "srf_engine/action.hpp"
+#include "srf_engine/context.hpp"
+#include "srf_engine/control/controller_manager.hpp"
+#include "srf_engine/msgs/control_msgs.hpp"
+#include "srf_engine/node.hpp"
+#include "srf_engine/qos.hpp"
 
 #include "test_framework.hpp"
 
@@ -24,27 +24,27 @@ const std::vector<std::string>& arm_joints() {
   return joints;
 }
 
-class MockArmSystem final : public srf::control::Control {
+class MockArmSystem final : public srf_engine::control::Control {
  public:
   MockArmSystem() {
     for (const auto& joint : arm_joints()) {
-      state_[joint] = std::make_shared<srf::control::StateInterface>(joint + "/position");
-      command_[joint] = std::make_shared<srf::control::CommandInterface>(joint + "/position");
+      state_[joint] = std::make_shared<srf_engine::control::StateInterface>(joint + "/position");
+      command_[joint] = std::make_shared<srf_engine::control::CommandInterface>(joint + "/position");
     }
-    wheel_left_ = std::make_shared<srf::control::StateInterface>("wheel_left_joint/position");
-    wheel_right_ = std::make_shared<srf::control::StateInterface>("wheel_right_joint/position");
+    wheel_left_ = std::make_shared<srf_engine::control::StateInterface>("wheel_left_joint/position");
+    wheel_right_ = std::make_shared<srf_engine::control::StateInterface>("wheel_right_joint/position");
     wheel_left_velocity_ =
-        std::make_shared<srf::control::StateInterface>("wheel_left_joint/velocity");
+        std::make_shared<srf_engine::control::StateInterface>("wheel_left_joint/velocity");
     wheel_right_velocity_ =
-        std::make_shared<srf::control::StateInterface>("wheel_right_joint/velocity");
+        std::make_shared<srf_engine::control::StateInterface>("wheel_right_joint/velocity");
     wheel_left_command_ =
-        std::make_shared<srf::control::CommandInterface>("wheel_left_joint/velocity");
+        std::make_shared<srf_engine::control::CommandInterface>("wheel_left_joint/velocity");
     wheel_right_command_ =
-        std::make_shared<srf::control::CommandInterface>("wheel_right_joint/velocity");
+        std::make_shared<srf_engine::control::CommandInterface>("wheel_right_joint/velocity");
   }
 
-  std::vector<std::shared_ptr<srf::control::StateInterface>> export_state_interfaces() override {
-    std::vector<std::shared_ptr<srf::control::StateInterface>> result;
+  std::vector<std::shared_ptr<srf_engine::control::StateInterface>> export_state_interfaces() override {
+    std::vector<std::shared_ptr<srf_engine::control::StateInterface>> result;
     for (const auto& [joint, state] : state_) {
       (void)joint;
       result.push_back(state);
@@ -56,8 +56,8 @@ class MockArmSystem final : public srf::control::Control {
     return result;
   }
 
-  std::vector<std::shared_ptr<srf::control::CommandInterface>> export_command_interfaces() override {
-    std::vector<std::shared_ptr<srf::control::CommandInterface>> result;
+  std::vector<std::shared_ptr<srf_engine::control::CommandInterface>> export_command_interfaces() override {
+    std::vector<std::shared_ptr<srf_engine::control::CommandInterface>> result;
     for (const auto& [joint, command] : command_) {
       (void)joint;
       result.push_back(command);
@@ -101,14 +101,14 @@ class MockArmSystem final : public srf::control::Control {
   }
 
  private:
-  std::map<std::string, std::shared_ptr<srf::control::StateInterface>> state_;
-  std::map<std::string, std::shared_ptr<srf::control::CommandInterface>> command_;
-  std::shared_ptr<srf::control::StateInterface> wheel_left_;
-  std::shared_ptr<srf::control::StateInterface> wheel_right_;
-  std::shared_ptr<srf::control::StateInterface> wheel_left_velocity_;
-  std::shared_ptr<srf::control::StateInterface> wheel_right_velocity_;
-  std::shared_ptr<srf::control::CommandInterface> wheel_left_command_;
-  std::shared_ptr<srf::control::CommandInterface> wheel_right_command_;
+  std::map<std::string, std::shared_ptr<srf_engine::control::StateInterface>> state_;
+  std::map<std::string, std::shared_ptr<srf_engine::control::CommandInterface>> command_;
+  std::shared_ptr<srf_engine::control::StateInterface> wheel_left_;
+  std::shared_ptr<srf_engine::control::StateInterface> wheel_right_;
+  std::shared_ptr<srf_engine::control::StateInterface> wheel_left_velocity_;
+  std::shared_ptr<srf_engine::control::StateInterface> wheel_right_velocity_;
+  std::shared_ptr<srf_engine::control::CommandInterface> wheel_left_command_;
+  std::shared_ptr<srf_engine::control::CommandInterface> wheel_right_command_;
   double left_angle_ = 0.0;
   double right_angle_ = 0.0;
   long reads_ = 0;
@@ -136,16 +136,16 @@ bool wait_until(Predicate predicate, double seconds = 3.0) {
 }  // namespace
 
 SRF_TEST(control_manager_jsb_jtc_and_switch) {
-  srf::Context context;
+  srf_engine::Context context;
   MockArmSystem* hardware = nullptr;
-  srf::control::ControlRegistry hardware_registry;
+  srf_engine::control::ControlRegistry hardware_registry;
   hardware_registry.add("test/MockArmSystem", [&hardware] {
     auto system = std::make_unique<MockArmSystem>();
     hardware = system.get();
     return system;
   });
 
-  srf::control::ControllerManager manager(
+  srf_engine::control::ControllerManager manager(
       context, "controller_manager",
       {{"update_rate", 50.0},
        {"hardware.plugin", std::string("test/MockArmSystem")},
@@ -173,26 +173,26 @@ SRF_TEST(control_manager_jsb_jtc_and_switch) {
       hardware_registry);
   CHECK(hardware != nullptr);
   CHECK(manager.state_of("joint_state_broadcaster") ==
-        srf::control::ControllerManager::State::Active);
+        srf_engine::control::ControllerManager::State::Active);
   CHECK(manager.state_of("joint_trajectory_controller") ==
-        srf::control::ControllerManager::State::Active);
+        srf_engine::control::ControllerManager::State::Active);
   CHECK(manager.state_of("diff_drive_controller") ==
-        srf::control::ControllerManager::State::Active);
+        srf_engine::control::ControllerManager::State::Active);
   CHECK(manager.state_of("arm_command_controller") ==
-        srf::control::ControllerManager::State::Inactive);
+        srf_engine::control::ControllerManager::State::Inactive);
 
-  srf::Node monitor(context, "monitor");
+  srf_engine::Node monitor(context, "monitor");
   std::atomic<int> joint_states{0};
-  monitor.subscribe<srf::msgs::JointState>(
+  monitor.subscribe<srf_engine::msgs::JointState>(
       "joint_states",
-      [&](const srf::msgs::JointState& message) { joint_states.store(static_cast<int>(message.name.size())); });
+      [&](const srf_engine::msgs::JointState& message) { joint_states.store(static_cast<int>(message.name.size())); });
   CHECK(wait_until([&] { return joint_states.load() >= 6; }, 2.0));
   std::atomic<double> odom_x{0.0};  // 구독 콜백(실행기 스레드)이 쓰고 이 스레드가 읽는다
-  monitor.subscribe<srf::msgs::Odometry>(
-      "odom", [&](const srf::msgs::Odometry& message) { odom_x = message.pose.pose.position.x; });
-  srf::msgs::Twist drive;
+  monitor.subscribe<srf_engine::msgs::Odometry>(
+      "odom", [&](const srf_engine::msgs::Odometry& message) { odom_x = message.pose.pose.position.x; });
+  srf_engine::msgs::Twist drive;
   drive.linear.x = 0.2;
-  monitor.publish("cmd_vel", drive, srf::QOS_COMMAND);
+  monitor.publish("cmd_vel", drive, srf_engine::QOS_COMMAND);
   CHECK(wait_until(
       [&] {
         return std::abs(hardware->wheel_command("left") - 4.0) < 1e-6 &&
@@ -204,14 +204,14 @@ SRF_TEST(control_manager_jsb_jtc_and_switch) {
   hardware->encoder_every = 3;
   std::atomic<double> v_min{1e9}, v_max{-1e9};
   std::atomic<int> v_count{0};
-  auto speed = monitor.subscribe<srf::msgs::Odometry>("odom", [&](const srf::msgs::Odometry& message) {
+  auto speed = monitor.subscribe<srf_engine::msgs::Odometry>("odom", [&](const srf_engine::msgs::Odometry& message) {
     const double v = message.twist.twist.linear.x;
     if (v_count.fetch_add(1) < 3) return;  // 바꾼 직후 몇 개는 건너뛴다
     if (v < v_min.load()) v_min = v;
     if (v > v_max.load()) v_max = v;
   });
   for (int i = 0; i < 16; ++i) {  // 명령 시간 제한에 걸려 멈추지 않게 계속 보낸다
-    monitor.publish("cmd_vel", drive, srf::QOS_COMMAND);
+    monitor.publish("cmd_vel", drive, srf_engine::QOS_COMMAND);
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
   }
   CHECK(v_count.load() > 5);
@@ -219,22 +219,22 @@ SRF_TEST(control_manager_jsb_jtc_and_switch) {
   CHECK(v_min.load() > 0.15 && v_max.load() < 0.25);
   hardware->encoder_every = 1;
 
-  const auto list = context.services().call<srf::control::ListControllersRequest,
-                                             srf::control::ListControllersResponse>(
+  const auto list = context.services().call<srf_engine::control::ListControllersRequest,
+                                             srf_engine::control::ListControllersResponse>(
       "controller_manager/list_controllers", {});
   CHECK_EQ(4u, list.name.size());
   CHECK_EQ(4u, list.type.size());
   CHECK_EQ(4u, list.state.size());
 
-  srf::ActionClient<srf::msgs::control::FollowJointTrajectoryGoal,
-                              srf::msgs::control::FollowJointTrajectoryFeedback,
-                              srf::msgs::control::FollowJointTrajectoryResult>
+  srf_engine::ActionClient<srf_engine::msgs::control::FollowJointTrajectoryGoal,
+                              srf_engine::msgs::control::FollowJointTrajectoryFeedback,
+                              srf_engine::msgs::control::FollowJointTrajectoryResult>
       client(context, "joint_trajectory_controller/follow_joint_trajectory");
-  srf::msgs::control::FollowJointTrajectoryGoal goal;
-  goal.trajectory.header = srf::msgs::Header{context.now(), "base_link"};
+  srf_engine::msgs::control::FollowJointTrajectoryGoal goal;
+  goal.trajectory.header = srf_engine::msgs::Header{context.now(), "base_link"};
   goal.trajectory.joint_names = {"joint1", "joint2", "joint3", "joint4", "gripper_left_joint"};
   for (int index = 0; index <= 4; ++index) {
-    srf::msgs::control::JointTrajectoryPoint point;
+    srf_engine::msgs::control::JointTrajectoryPoint point;
     const double t = static_cast<double>(index) / 4.0;
     point.positions = {0.4 * t, 0.2 * t, -0.2 * t, 0.1 * t, 0.0};
     point.time_from_start = 0.2 * t;
@@ -243,20 +243,20 @@ SRF_TEST(control_manager_jsb_jtc_and_switch) {
   goal.goal_time_tolerance = 0.2;
   const auto handle = client.send_goal(goal);
   const auto result = handle->result(5.0);
-  CHECK(result.status == srf::GoalStatus::Succeeded);
+  CHECK(result.status == srf_engine::GoalStatus::Succeeded);
   CHECK(result.result.has_value());
-  CHECK_EQ(srf::msgs::control::FollowJointTrajectoryResult::SUCCESSFUL,
-           std::any_cast<srf::msgs::control::FollowJointTrajectoryResult>(result.result).error_code);
+  CHECK_EQ(srf_engine::msgs::control::FollowJointTrajectoryResult::SUCCESSFUL,
+           std::any_cast<srf_engine::msgs::control::FollowJointTrajectoryResult>(result.result).error_code);
   CHECK(wait_until([&] { return std::abs(hardware->command("joint1") - 0.4) < 1e-6; }, 2.0));
 
   // JTC가 command interface를 잡고 있는 동안 forward controller를 켜면 충돌한다.
   CHECK(!manager.switch_controller({"arm_command_controller"}, {}, 1));
   CHECK(manager.state_of("arm_command_controller") ==
-        srf::control::ControllerManager::State::Inactive);
+        srf_engine::control::ControllerManager::State::Inactive);
 
   // JTC를 내리고 forward controller를 켜면 수동 토픽이 하드웨어로 간다.
   CHECK(manager.switch_controller({"arm_command_controller"}, {"joint_trajectory_controller"}, 1));
-  srf::msgs::JointState command;
+  srf_engine::msgs::JointState command;
   command.name = {"joint1", "joint2", "joint3", "joint4"};
   command.position = {0.11, 0.22, 0.33, 0.44};
   monitor.publish("arm_joint_command", command);

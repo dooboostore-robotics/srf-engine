@@ -1,11 +1,11 @@
-#include "srf/util/args.hpp"
+#include "srf_engine/util/args.hpp"
 
-#include "srf/util/strings.hpp"
+#include "srf_engine/util/strings.hpp"
 
 #include <stdexcept>
 #include <utility>
 
-namespace srf {
+namespace srf_engine {
 
 Args::Args(int argc, const char* const* argv, std::set<std::string> flags) : flags_(std::move(flags)) {
   program_ = argc > 0 && argv[0] != nullptr ? argv[0] : "";
@@ -55,26 +55,26 @@ T number(std::string_view name, const std::optional<std::string>& text, T fallba
 }  // namespace
 
 int Args::get(std::string_view name, int fallback) const {
-  return number<int>(name, value(name), fallback, srf::strings::to_int);
+  return number<int>(name, value(name), fallback, srf_engine::strings::to_int);
 }
 
 std::uint32_t Args::get(std::string_view name, std::uint32_t fallback) const {
   return number<std::uint32_t>(name, value(name), fallback, [](std::string_view t) {
-    const auto v = srf::strings::to_int(t);
+    const auto v = srf_engine::strings::to_int(t);
     return v && *v >= 0 ? v : std::nullopt;
   });
 }
 
 double Args::get(std::string_view name, double fallback) const {
-  return number<double>(name, value(name), fallback, srf::strings::to_double);
+  return number<double>(name, value(name), fallback, srf_engine::strings::to_double);
 }
 
 std::optional<std::vector<double>> Args::numbers(std::string_view name, char sep) const {
   const auto text = value(name);
   if (!text) return std::nullopt;
   std::vector<double> out;
-  for (const auto& part : srf::strings::split(*text, sep)) {
-    const auto number = srf::strings::to_double(part);
+  for (const auto& part : srf_engine::strings::split(*text, sep)) {
+    const auto number = srf_engine::strings::to_double(part);
     if (!number) throw std::invalid_argument(std::string(name) + " 값이 숫자 목록이 아니다: " + *text);
     out.push_back(*number);
   }
@@ -91,7 +91,7 @@ std::vector<std::string> Args::positional() const {
       const bool is_flag = flags_.count(arg) != 0 || flags_used_.count(i) != 0 || arg.find('=') != std::string::npos;
       // 다음 인자가 또 다른 옵션이면 값이 아니다 (음수는 값)
       const bool next_is_option = i + 1 < args_.size() && args_[i + 1].size() > 1 && args_[i + 1][0] == '-' &&
-                                  !srf::strings::to_double(args_[i + 1]).has_value();
+                                  !srf_engine::strings::to_double(args_[i + 1]).has_value();
       if (!is_flag && !next_is_option && i + 1 < args_.size()) ++i;  // 옵션의 값
       continue;
     }
@@ -107,4 +107,4 @@ std::vector<std::string> Args::unknown() const {
   return out;
 }
 
-}  // namespace srf
+}  // namespace srf_engine

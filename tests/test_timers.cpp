@@ -3,21 +3,21 @@
 #include <memory>
 #include <thread>
 
-#include "srf/context.hpp"
-#include "srf/node.hpp"
-#include "srf/time/time.hpp"
-#include "srf/time/timer.hpp"
+#include "srf_engine/context.hpp"
+#include "srf_engine/node.hpp"
+#include "srf_engine/time/time.hpp"
+#include "srf_engine/time/timer.hpp"
 
 #include "test_framework.hpp"
 
 using namespace std::chrono_literals;
 
 SRF_TEST(timer_simulated_period_and_missed) {
-  auto time_source = std::make_shared<srf::SimulatedTimeSource>();
-  srf::Context::Options options;
+  auto time_source = std::make_shared<srf_engine::SimulatedTimeSource>();
+  srf_engine::Context::Options options;
   options.time_source = time_source;
-  srf::Context context(options);
-  srf::Node node(context, "timer");
+  srf_engine::Context context(options);
+  srf_engine::Node node(context, "timer");
   int calls = 0;
   auto timer = node.create_timer(0.1, [&] { ++calls; });
   time_source->set(0.05);
@@ -36,13 +36,13 @@ SRF_TEST(timer_simulated_period_and_missed) {
 }
 
 SRF_TEST(timer_cancel_from_callback) {
-  auto time_source = std::make_shared<srf::SimulatedTimeSource>();
-  srf::Context::Options options;
+  auto time_source = std::make_shared<srf_engine::SimulatedTimeSource>();
+  srf_engine::Context::Options options;
   options.time_source = time_source;
-  srf::Context context(options);
-  srf::Node node(context, "cancel_timer");
+  srf_engine::Context context(options);
+  srf_engine::Node node(context, "cancel_timer");
   int calls = 0;
-  srf::Timer timer;
+  srf_engine::Timer timer;
   timer = node.create_timer(0.1, [&, timer_ptr = &timer] {
     ++calls;
     timer_ptr->cancel();
@@ -54,12 +54,12 @@ SRF_TEST(timer_cancel_from_callback) {
 }
 
 SRF_TEST(timer_realtime_runs) {
-  auto time_source = std::make_shared<srf::SystemTimeSource>();
-  srf::Context::Options options;
+  auto time_source = std::make_shared<srf_engine::SystemTimeSource>();
+  srf_engine::Context::Options options;
   options.time_source = time_source;
   options.executor_threads = 1;
-  srf::Context context(options);
-  srf::Node node(context, "realtime_timer");
+  srf_engine::Context context(options);
+  srf_engine::Node node(context, "realtime_timer");
   std::atomic<int> calls{0};
   auto timer = node.create_timer(0.005, [&] { calls.fetch_add(1, std::memory_order_relaxed); });
   std::this_thread::sleep_for(80ms);
@@ -70,11 +70,11 @@ SRF_TEST(timer_realtime_runs) {
 }
 
 SRF_TEST(timer_manager_stats) {
-  auto time_source = std::make_shared<srf::SimulatedTimeSource>();
-  srf::Context::Options options;
+  auto time_source = std::make_shared<srf_engine::SimulatedTimeSource>();
+  srf_engine::Context::Options options;
   options.time_source = time_source;
-  srf::Context context(options);
-  srf::Node node(context, "stats");
+  srf_engine::Context context(options);
+  srf_engine::Node node(context, "stats");
   auto timer = node.create_timer(0.1, [] {});
   time_source->set(0.1);
   const auto stats = context.timers().stats();

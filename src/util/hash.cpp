@@ -1,9 +1,9 @@
-#include "srf/util/hash.hpp"
+#include "srf_engine/util/hash.hpp"
 
 #include <random>
 #include <vector>
 
-namespace srf::hash {
+namespace srf_engine::hash {
 
 namespace {
 
@@ -138,4 +138,4 @@ std::string random_hex(std::size_t bytes) {
   return hex(reinterpret_cast<const std::uint8_t*>(raw.data()), raw.size());
 }
 
-}  // namespace srf::hash
+}  // namespace srf_engine::hash

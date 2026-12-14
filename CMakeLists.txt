@@ -27,7 +27,7 @@ option(SRF_BUILD_BENCH "Build srf engine benchmarks" ${PROJECT_IS_TOP_LEVEL})
 find_package(Threads REQUIRED)
 find_package(ZLIB REQUIRED)  # topic_codec: depth(16UC1) 이미지를 선 위에서 압축
 
-add_library(srf_core STATIC
+add_library(srf_engine STATIC
   src/context.cpp
   src/executor.cpp
   src/app.cpp
@@ -80,20 +80,20 @@ add_library(srf_core STATIC
   src/control/joint_trajectory_controller.cpp
 )
 
-add_library(srf::core ALIAS srf_core)
+add_library(srf_engine::srf_engine ALIAS srf_engine)
 
-target_include_directories(srf_core
+target_include_directories(srf_engine
   PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>
 )
 
-target_link_libraries(srf_core PUBLIC Threads::Threads PRIVATE ZLIB::ZLIB)
-target_compile_features(srf_core PUBLIC cxx_std_20)
-target_compile_options(srf_core PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(srf_engine PUBLIC Threads::Threads PRIVATE ZLIB::ZLIB)
+target_compile_features(srf_engine PUBLIC cxx_std_20)
+target_compile_options(srf_engine PRIVATE -Wall -Wextra -Wpedantic)
 
 if(SRF_BUILD_TESTS)
-  add_executable(srf_core_tests
+  add_executable(srf_engine_tests
     tests/test_main.cpp
     tests/test_topics.cpp
     tests/test_timers.cpp
@@ -112,16 +112,16 @@ if(SRF_BUILD_TESTS)
     tests/test_action.cpp
     tests/test_concurrency.cpp
   )
-  target_link_libraries(srf_core_tests PRIVATE srf::core)
-  target_compile_options(srf_core_tests PRIVATE -Wall -Wextra -Wpedantic)
-  add_test(NAME srf_core_tests COMMAND srf_core_tests)
+  target_link_libraries(srf_engine_tests PRIVATE srf_engine::srf_engine)
+  target_compile_options(srf_engine_tests PRIVATE -Wall -Wextra -Wpedantic)
+  add_test(NAME srf_engine_tests COMMAND srf_engine_tests)
 endif()
 
 if(SRF_BUILD_BENCH)
   # 성능 스위트 (benchmarks/ros2/ros2_perf.cpp와 같은 시나리오 이름)
   add_executable(srf_perf benchmarks/perf.cpp)
-  target_link_libraries(srf_perf PRIVATE srf::core Threads::Threads)
+  target_link_libraries(srf_perf PRIVATE srf_engine::srf_engine Threads::Threads)
 endif()
 
-install(TARGETS srf_core ARCHIVE DESTINATION lib)
+install(TARGETS srf_engine ARCHIVE DESTINATION lib)
 install(DIRECTORY include/ DESTINATION include)

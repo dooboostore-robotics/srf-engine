@@ -1,6 +1,6 @@
-#include "srf/tf/tf.hpp"
+#include "srf_engine/tf/tf.hpp"
 
-#include "srf/log/log.hpp"
+#include "srf_engine/log/log.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -11,7 +11,7 @@
 #include <unordered_set>
 #include <utility>
 
-namespace srf {
+namespace srf_engine {
 
 namespace {
 constexpr double kEpsilon = 1e-9;
@@ -360,4 +360,4 @@ void Buffer::forget_locked(const std::string& child) {
   clear_history_locked(child);
 }
 
-}  // namespace srf
+}  // namespace srf_engine

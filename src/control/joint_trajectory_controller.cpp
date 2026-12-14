@@ -1,4 +1,4 @@
-#include "srf/control/joint_trajectory_controller.hpp"
+#include "srf_engine/control/joint_trajectory_controller.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -6,10 +6,10 @@
 #include <thread>
 #include <utility>
 
-#include "srf/tf/math.hpp"
-#include "srf/qos.hpp"
+#include "srf_engine/tf/math.hpp"
+#include "srf_engine/qos.hpp"
 
-namespace srf::control {
+namespace srf_engine::control {
 
 JointTrajectoryController::~JointTrajectoryController() {
   if (action_) {
@@ -314,4 +314,4 @@ msgs::control::FollowJointTrajectoryResult JointTrajectoryController::execute(Ha
   return result;
 }
 
-}  // namespace srf::control
+}  // namespace srf_engine::control

@@ -1,4 +1,4 @@
-#include "srf/hardware/serial.hpp"
+#include "srf_engine/hardware/serial.hpp"
 
 #include <fcntl.h>
 #include <termios.h>
@@ -13,7 +13,7 @@
 #include <sys/ioctl.h>
 #endif
 
-namespace srf::hardware {
+namespace srf_engine::hardware {
 
 namespace {
 speed_t baud_constant(int baud) {
@@ -107,4 +107,4 @@ void set_dtr_low(int fd) {
 
 bool port_exists(const std::string& path) { return ::access(path.c_str(), R_OK | W_OK) == 0; }
 
-}  // namespace srf::hardware
+}  // namespace srf_engine::hardware

@@ -1,4 +1,4 @@
-#include "srf/nodes/map/map_marker.hpp"
+#include "srf_engine/nodes/map/map_marker.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -11,13 +11,13 @@
 #include <stdexcept>
 #include <utility>
 
-#include "srf/qos.hpp"
-#include "srf/tf/math.hpp"
-#include "srf/util/json.hpp"
-#include "srf/util/strings.hpp"
-#include "srf/util/yaml.hpp"
+#include "srf_engine/qos.hpp"
+#include "srf_engine/tf/math.hpp"
+#include "srf_engine/util/json.hpp"
+#include "srf_engine/util/strings.hpp"
+#include "srf_engine/util/yaml.hpp"
 
-namespace srf::nodes {
+namespace srf_engine::nodes {
 
 namespace {
 
@@ -120,7 +120,7 @@ msgs::Vector3 to_local(const msgs::Pose& center, double x, double y, double z) {
   msgs::Transform t;
   t.translation = {center.position.x, center.position.y, center.position.z};
   t.rotation = center.orientation;
-  return srf::tfmath::apply(srf::tfmath::inverse(t), msgs::Vector3{x, y, z});
+  return srf_engine::tfmath::apply(srf_engine::tfmath::inverse(t), msgs::Vector3{x, y, z});
 }
 
 }  // namespace
@@ -155,7 +155,7 @@ std::vector<msgs::Point> zone_footprint(const msgs::MapZone& zone) {
     for (const int sx : {-1, 1})
       for (const int sy : {-1, 1})
         for (const int sz : {-1, 1}) {
-          const auto w = srf::tfmath::apply(t, msgs::Vector3{sx * zone.size.x / 2, sy * zone.size.y / 2, sz * zone.size.z / 2});
+          const auto w = srf_engine::tfmath::apply(t, msgs::Vector3{sx * zone.size.x / 2, sy * zone.size.y / 2, sz * zone.size.z / 2});
           corners.push_back({w.x, w.y, 0.0});
         }
     std::sort(corners.begin(), corners.end(), [](const auto& a, const auto& b) { return a.x < b.x || (a.x == b.x && a.y < b.y); });
@@ -265,7 +265,7 @@ std::string markers_to_yaml(const msgs::MapMarkers& markers) {
 }
 
 msgs::MapMarkers markers_from_yaml(const std::string& text) {
-  const Json doc = srf::yaml::parse(text);  // 문법 오류는 srf::yaml::Error (줄 번호)
+  const Json doc = srf_engine::yaml::parse(text);  // 문법 오류는 srf_engine::yaml::Error (줄 번호)
   msgs::MapMarkers result;
   if (doc.is_null()) return result;
   if (!doc.is_object()) throw std::runtime_error("markers.yaml: 최상위는 markers / zones 맵이다");
@@ -297,7 +297,7 @@ msgs::MapMarkers markers_from_yaml(const std::string& text) {
           marker.pose.orientation = {v[0], v[1], v[2], v[3]};
         } else if (key == "yaw") {
           if (!value.is_number()) throw std::runtime_error("yaw 는 숫자다");
-          marker.pose.orientation = srf::tfmath::from_yaw(value.as_double());
+          marker.pose.orientation = srf_engine::tfmath::from_yaw(value.as_double());
         } else if (key == "scale") {
           const auto v = numbers(value, 2);
           marker.scale = {v[0], v[1], v.size() > 2 ? v[2] : 0.0};
@@ -344,7 +344,7 @@ msgs::MapMarkers markers_from_yaml(const std::string& text) {
           zone.pose.orientation = {v[0], v[1], v[2], v[3]};
         } else if (key == "yaw") {
           if (!value.is_number()) throw std::runtime_error("yaw 는 숫자다");
-          zone.pose.orientation = srf::tfmath::from_yaw(value.as_double());
+          zone.pose.orientation = srf_engine::tfmath::from_yaw(value.as_double());
         } else if (key == "size") {
           const auto v = numbers(value, 1);
           zone.size = {v[0], v.size() > 1 ? v[1] : 0.0, v.size() > 2 ? v[2] : 0.0};
@@ -406,7 +406,7 @@ MapMarker::MapMarker(Context& context, std::string name, std::map<std::string, P
     while (std::getline(stream, name, ',')) {
       std::istringstream inner(name);
       for (std::string part; std::getline(inner, part);) {
-        if (!srf::strings::trim(part).empty()) names.push_back(srf::strings::trim(part));
+        if (!srf_engine::strings::trim(part).empty()) names.push_back(srf_engine::strings::trim(part));
       }
     }
     return msgs::Bool{remove(names)};
@@ -578,4 +578,4 @@ void MapMarker::publish() {
   Node::publish(topic_name_.value(), std::move(copy), QOS_LATCHED);
 }
 
-}  // namespace srf::nodes
+}  // namespace srf_engine::nodes

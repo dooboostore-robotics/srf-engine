@@ -1,4 +1,4 @@
-#include "srf/util/yaml.hpp"
+#include "srf_engine/util/yaml.hpp"
 
 #include <filesystem>
 
@@ -14,9 +14,9 @@
 #include <sstream>
 #include <vector>
 
-#include "srf/util/strings.hpp"
+#include "srf_engine/util/strings.hpp"
 
-namespace srf::yaml {
+namespace srf_engine::yaml {
 
 namespace {
 
@@ -43,7 +43,7 @@ std::string strip_comment(const std::string& line) {
 }
 
 Json scalar(const std::string& raw, int line) {
-  const std::string text = srf::strings::trim(raw);
+  const std::string text = srf_engine::strings::trim(raw);
   if (text.empty() || text == "~" || text == "null" || text == "Null" || text == "NULL") return Json();
   if (text == "true" || text == "True" || text == "TRUE") return Json(true);
   if (text == "false" || text == "False" || text == "FALSE") return Json(false);
@@ -169,7 +169,7 @@ class Flow {
 };
 
 Json inline_value(const std::string& text, int line) {
-  const std::string t = srf::strings::trim(text);
+  const std::string t = srf_engine::strings::trim(text);
   if (!t.empty() && (t[0] == '[' || t[0] == '{')) {
     Flow flow(t, line);
     Json out = flow.value();
@@ -236,7 +236,7 @@ class Parser {
       if (colon == std::string::npos) throw Error(line.number, "key: value 형식이 아니다: " + line.content);
       const std::string key = scalar(line.content.substr(0, colon), line.number).as_string();
       if (out.contains(key)) throw Error(line.number, "같은 키가 두 번: " + key);
-      const std::string rest = srf::strings::trim(line.content.substr(colon + 1));
+      const std::string rest = srf_engine::strings::trim(line.content.substr(colon + 1));
       ++i_;
       out[key] = rest.empty() ? block_after(indent) : inline_value(rest, line.number);
     }
@@ -249,7 +249,7 @@ class Parser {
     while (i_ < lines_.size() && lines_[i_].indent == indent && is_item(lines_[i_].content)) {
       Line& line = lines_[i_];
       const std::string rest = line.content == "-" ? std::string() : line.content.substr(2);
-      const std::string body = srf::strings::trim(rest);
+      const std::string body = srf_engine::strings::trim(rest);
       if (body.empty()) {
         ++i_;
         out.push(block_after(indent));
@@ -420,4 +420,4 @@ void save(const Json& value, const std::string& path, const std::string& header)
   if (ec) throw std::runtime_error("yaml: 이름 바꾸기 실패: " + path + " (" + ec.message() + ")");
 }
 
-}  // namespace srf::yaml
+}  // namespace srf_engine::yaml

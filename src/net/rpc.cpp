@@ -1,4 +1,4 @@
-#include "srf/net/rpc.hpp"
+#include "srf_engine/net/rpc.hpp"
 
 #include <cstring>
 #include <map>
@@ -7,7 +7,7 @@
 #include <typeinfo>
 #include <utility>
 
-namespace srf::net {
+namespace srf_engine::net {
 
 // 도메인 코덱 등록 파일 (engine/core/msgs/rpc_builtin.cpp).
 void register_builtin_rpc_codecs();
@@ -330,4 +330,4 @@ std::optional<ActionEvent> decode_action_event(const std::string& topic,
   return event;
 }
 
-}  // namespace srf::net
+}  // namespace srf_engine::net

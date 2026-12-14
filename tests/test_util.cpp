@@ -5,60 +5,60 @@
 #include <string>
 #include <vector>
 
-#include "srf/util/args.hpp"
-#include "srf/util/base64.hpp"
-#include "srf/util/hash.hpp"
-#include "srf/util/json.hpp"
-#include "srf/util/strings.hpp"
-#include "srf/util/yaml.hpp"
+#include "srf_engine/util/args.hpp"
+#include "srf_engine/util/base64.hpp"
+#include "srf_engine/util/hash.hpp"
+#include "srf_engine/util/json.hpp"
+#include "srf_engine/util/strings.hpp"
+#include "srf_engine/util/yaml.hpp"
 #include "test_framework.hpp"
 
 SRF_TEST(util_base64_round_trip) {
-  CHECK_EQ(std::string("TWFu"), srf::base64::encode(std::vector<std::uint8_t>{'M', 'a', 'n'}));
-  CHECK_EQ(std::string("TWE="), srf::base64::encode(std::vector<std::uint8_t>{'M', 'a'}));
+  CHECK_EQ(std::string("TWFu"), srf_engine::base64::encode(std::vector<std::uint8_t>{'M', 'a', 'n'}));
+  CHECK_EQ(std::string("TWE="), srf_engine::base64::encode(std::vector<std::uint8_t>{'M', 'a'}));
   for (std::size_t n = 0; n < 40; ++n) {
     std::vector<std::uint8_t> data(n);
     for (std::size_t i = 0; i < n; ++i) data[i] = static_cast<std::uint8_t>(i * 37 + 11);
-    const auto back = srf::base64::decode(srf::base64::encode(data));
+    const auto back = srf_engine::base64::decode(srf_engine::base64::encode(data));
     CHECK((back.has_value() && *back == data));
   }
-  CHECK((!srf::base64::decode("ab$c").has_value()));
+  CHECK((!srf_engine::base64::decode("ab$c").has_value()));
 }
 
 SRF_TEST(util_hash_known_vectors) {
   // FIPS 180-4 "abc", RFC 4231 시험 2
-  CHECK_EQ(std::string("a9993e364706816aba3e25717850c26c9cd0d89d"), srf::hash::hex(srf::hash::sha1("abc")));
+  CHECK_EQ(std::string("a9993e364706816aba3e25717850c26c9cd0d89d"), srf_engine::hash::hex(srf_engine::hash::sha1("abc")));
   CHECK_EQ(std::string("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"),
-           srf::hash::hex(srf::hash::sha256("abc")));
+           srf_engine::hash::hex(srf_engine::hash::sha256("abc")));
   CHECK_EQ(std::string("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
-           srf::hash::hex(srf::hash::sha256("")));
+           srf_engine::hash::hex(srf_engine::hash::sha256("")));
   CHECK_EQ(std::string("5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"),
-           srf::hash::hex(srf::hash::hmac_sha256("Jefe", "what do ya want for nothing?")));
+           srf_engine::hash::hex(srf_engine::hash::hmac_sha256("Jefe", "what do ya want for nothing?")));
   // 블록보다 긴 키 (RFC 4231 시험 6)
   CHECK_EQ(std::string("60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"),
-           srf::hash::hex(srf::hash::hmac_sha256(std::string(131, '\xaa'),
+           srf_engine::hash::hex(srf_engine::hash::hmac_sha256(std::string(131, '\xaa'),
                                                  "Test Using Larger Than Block-Size Key - Hash Key First")));
-  CHECK(srf::hash::equal("abc", "abc"));
-  CHECK(!srf::hash::equal("abc", "abd"));
-  CHECK(!srf::hash::equal("abc", "ab"));
-  const std::string a = srf::hash::random_hex(16), b = srf::hash::random_hex(16);
+  CHECK(srf_engine::hash::equal("abc", "abc"));
+  CHECK(!srf_engine::hash::equal("abc", "abd"));
+  CHECK(!srf_engine::hash::equal("abc", "ab"));
+  const std::string a = srf_engine::hash::random_hex(16), b = srf_engine::hash::random_hex(16);
   CHECK_EQ(std::size_t{32}, a.size());
   CHECK(a != b);
 }
 
 SRF_TEST(util_strings) {
-  CHECK_EQ(std::string("a b"), srf::strings::trim("  a b \n"));
-  CHECK_EQ(std::string("stop 정지"), srf::strings::lower("STOP 정지"));
-  CHECK_EQ(std::size_t{3}, srf::strings::split("a,,b", ',').size());
-  CHECK_EQ(std::string("x"), srf::strings::unquote("'x'"));
-  CHECK_EQ(std::string("1.250"), srf::strings::fixed(1.25));
-  CHECK_EQ(std::string("-0.5"), srf::strings::fixed(-0.5, 1));
-  CHECK((srf::strings::to_int(" 42 ") == 42LL && !srf::strings::to_int("4x").has_value()));
+  CHECK_EQ(std::string("a b"), srf_engine::strings::trim("  a b \n"));
+  CHECK_EQ(std::string("stop 정지"), srf_engine::strings::lower("STOP 정지"));
+  CHECK_EQ(std::size_t{3}, srf_engine::strings::split("a,,b", ',').size());
+  CHECK_EQ(std::string("x"), srf_engine::strings::unquote("'x'"));
+  CHECK_EQ(std::string("1.250"), srf_engine::strings::fixed(1.25));
+  CHECK_EQ(std::string("-0.5"), srf_engine::strings::fixed(-0.5, 1));
+  CHECK((srf_engine::strings::to_int(" 42 ") == 42LL && !srf_engine::strings::to_int("4x").has_value()));
 }
 
 SRF_TEST(util_args) {
   const char* argv[] = {"prog", "--port", "9100", "--scale=0.5", "--headless", "--name", "robot", "--extra"};
-  srf::Args args(8, argv);
+  srf_engine::Args args(8, argv);
   CHECK_EQ(9100, args.get("--port", 9000));
   CHECK_NEAR(0.5, args.get("--scale", 1.0), 1e-12);
   CHECK(args.flag("--headless"));
@@ -66,20 +66,20 @@ SRF_TEST(util_args) {
   CHECK_EQ(std::string("robot"), args.get("--name", "x"));
   CHECK_EQ(std::string("fallback"), args.get("--missing", "fallback"));
   CHECK((args.unknown() == std::vector<std::string>{"--extra"}));
-  const srf::Args sub(std::vector<std::string>{"/scan", "-o", "out", "--loop", "/odom"}, {"--loop"});
+  const srf_engine::Args sub(std::vector<std::string>{"/scan", "-o", "out", "--loop", "/odom"}, {"--loop"});
   CHECK((sub.positional() == std::vector<std::string>{"/scan", "/odom"}));
   CHECK(sub.flag("--loop"));
   CHECK_EQ(std::string("out"), sub.get("-o", ""));
   const char* sim[] = {"prog", "--headless", "--duration", "5", "--offset", "-1.5", "file"};
-  const srf::Args mixed(7, sim);
+  const srf_engine::Args mixed(7, sim);
   CHECK((mixed.positional() == std::vector<std::string>{"file"}));
   CHECK_NEAR(-1.5, mixed.get("--offset", 0.0), 1e-12);
-  const srf::Args list(std::vector<std::string>{"--size", "640,480", "--camera", "424x240"});
+  const srf_engine::Args list(std::vector<std::string>{"--size", "640,480", "--camera", "424x240"});
   CHECK((list.numbers("--size") == std::vector<double>{640, 480}));
   CHECK((list.numbers("--camera", 'x') == std::vector<double>{424, 240}));
   CHECK((!list.numbers("--robot").has_value()));
   const char* bad[] = {"prog", "--port", "abc"};
-  srf::Args wrong(3, bad);
+  srf_engine::Args wrong(3, bad);
   bool threw = false;
   try {
     (void)wrong.get("--port", 1);
@@ -91,13 +91,13 @@ SRF_TEST(util_args) {
 
 SRF_TEST(util_yaml_map_and_markers_format) {
   // map.yaml (평평한 맵 + 흐름 목록)
-  const auto map = srf::yaml::parse("image: map.pgm  # 그림\nresolution: 0.05\norigin: [-10.5, -3, 0]\nnegate: 0\nmode: trinary\n");
+  const auto map = srf_engine::yaml::parse("image: map.pgm  # 그림\nresolution: 0.05\norigin: [-10.5, -3, 0]\nnegate: 0\nmode: trinary\n");
   CHECK_EQ(std::string("map.pgm"), map["image"].as_string());
   CHECK_NEAR(0.05, map["resolution"].as_double(), 1e-12);
   CHECK_NEAR(-10.5, map["origin"].as_array()[0].as_double(), 1e-12);
   CHECK_EQ(std::string("trinary"), map["mode"].as_string());
   // markers.yaml 형식 (목록 안 맵, 흐름 맵, 중첩 흐름 목록)
-  const auto markers = srf::yaml::parse(R"(# 주석
+  const auto markers = srf_engine::yaml::parse(R"(# 주석
 markers:
   - name: bin_can
     kind: drop
@@ -127,43 +127,43 @@ zones:
 }
 
 SRF_TEST(util_json_non_finite_is_null) {
-  srf::Json j = srf::Json::object();
+  srf_engine::Json j = srf_engine::Json::object();
   j["a"] = std::numeric_limits<double>::quiet_NaN();
   CHECK_EQ(std::string(R"({"a":null})"), j.dump());
 }
 
 SRF_TEST(util_json_keeps_key_order) {
   // LLM 구조화 출력은 스키마 키 순서대로 생성한다 → 넣은 순서·읽은 순서를 지켜야 한다
-  srf::Json j = srf::Json::object();
+  srf_engine::Json j = srf_engine::Json::object();
   j["intent"] = "drive";
   j["direction"] = "forward";
   j["intent"] = "turn";  // 이미 있는 키는 자리 그대로
   j["meters"] = 1;
   CHECK_EQ(std::string(R"({"intent":"turn","direction":"forward","meters":1})"), j.dump());
-  CHECK_EQ(std::string(R"({"z":1,"a":2})"), srf::Json::parse(R"({"z":1,"a":2})").value().dump());
+  CHECK_EQ(std::string(R"({"z":1,"a":2})"), srf_engine::Json::parse(R"({"z":1,"a":2})").value().dump());
   CHECK(j.contains("direction") && !j.contains("x"));
 }
 
 SRF_TEST(util_yaml_dump_round_trip) {
   // 스케줄 파일처럼: 객체 목록, crontab 별표, 한글, 따옴표·콜론·줄바꿈, 숫자·불, 빈 것, 값 목록
-  const auto source = srf::Json::parse(R"({"jobs":[{"name":"daily_sort","cron":"0 9 * * *","goal":"전부 분리수거해: \"캔\"\n다음","enabled":true,"timeout":3600,"ratio":0.25},{"name":"b","cron":"@daily","tags":["a","b c"],"extra":{},"none":null}],"empty":[],"nested":{"inner":{"x":-1.5}}})");
+  const auto source = srf_engine::Json::parse(R"({"jobs":[{"name":"daily_sort","cron":"0 9 * * *","goal":"전부 분리수거해: \"캔\"\n다음","enabled":true,"timeout":3600,"ratio":0.25},{"name":"b","cron":"@daily","tags":["a","b c"],"extra":{},"none":null}],"empty":[],"nested":{"inner":{"x":-1.5}}})");
   CHECK(source.has_value());
-  const std::string text = srf::yaml::dump(*source);
-  const auto back = srf::yaml::parse(text);
+  const std::string text = srf_engine::yaml::dump(*source);
+  const auto back = srf_engine::yaml::parse(text);
   if (back.dump() != source->dump()) std::fprintf(stderr, "%s\n%s\n", text.c_str(), back.dump().c_str());
   CHECK_EQ(source->dump(), back.dump());
   // 파일 (임시 파일 → 이름 바꾸기) + 머리 주석
   const auto path = (std::filesystem::temp_directory_path() / "srf_test_dump.yaml").string();
-  srf::yaml::save(*source, path, "시험 파일\n두 번째 줄");
-  CHECK_EQ(source->dump(), srf::yaml::load(path).dump());
+  srf_engine::yaml::save(*source, path, "시험 파일\n두 번째 줄");
+  CHECK_EQ(source->dump(), srf_engine::yaml::load(path).dump());
   std::filesystem::remove(path);
 }
 
 SRF_TEST(util_yaml_errors_have_line) {
   const auto line_of = [](const std::string& text) {
     try {
-      (void)srf::yaml::parse(text);
-    } catch (const srf::yaml::Error& error) {
+      (void)srf_engine::yaml::parse(text);
+    } catch (const srf_engine::yaml::Error& error) {
       return error.line();
     }
     return 0;

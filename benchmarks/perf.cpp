@@ -25,17 +25,17 @@
 #include <thread>
 #include <vector>
 
-#include "srf/context.hpp"
-#include "srf/node.hpp"
-#include "srf/net/topic_codec.hpp"
-#include "srf/tf/tf.hpp"
+#include "srf_engine/context.hpp"
+#include "srf_engine/node.hpp"
+#include "srf_engine/net/topic_codec.hpp"
+#include "srf_engine/tf/tf.hpp"
 #ifdef SRF_PERF_WITH_SIMULATOR
-#include "srf/simulator/worlds/maze_world.hpp"
+#include "srf_simulator/worlds/maze_world.hpp"
 #endif
 #ifdef SRF_PERF_WITH_BAG
 #include <filesystem>
 
-#include "srf/app.hpp"
+#include "srf_engine/app.hpp"
 #include "srf/bag/recorder.hpp"
 #endif
 
@@ -51,7 +51,7 @@ struct Options {
   long send_buffer = -1;
 };
 
-void apply_network(const Options& options, srf::net::PeerNetworkOptions& network) {
+void apply_network(const Options& options, srf_engine::net::PeerNetworkOptions& network) {
   if (options.fragment_threshold >= 0) {
     network.fragment_threshold = static_cast<std::size_t>(options.fragment_threshold);
   }
@@ -101,8 +101,8 @@ Result latency(std::string name, std::vector<double> samples, std::string note =
   return result;
 }
 
-srf::msgs::Image payload(std::size_t bytes) {
-  srf::msgs::Image image;
+srf_engine::msgs::Image payload(std::size_t bytes) {
+  srf_engine::msgs::Image image;
   image.encoding = "mono8";
   image.width = static_cast<std::uint32_t>(bytes);
   image.height = 1;
@@ -139,12 +139,12 @@ bool wait_for(const std::function<bool()>& done, double seconds) {
 void intra_publish(const Options& options) {
   const int count = options.quick ? 200'000 : 2'000'000;
   {
-    srf::Context context;  // inline 실행기
-    srf::Node node(context, "perf_pub");
+    srf_engine::Context context;  // inline 실행기
+    srf_engine::Node node(context, "perf_pub");
     std::uint64_t received = 0;
-    node.subscribe<srf::msgs::Twist>("cmd", [&](const srf::msgs::Twist&) { ++received; }, srf::QOS_KEEP_ALL);
-    auto publisher = node.create_publisher<srf::msgs::Twist>("cmd");
-    const auto message = std::make_shared<const srf::msgs::Twist>();
+    node.subscribe<srf_engine::msgs::Twist>("cmd", [&](const srf_engine::msgs::Twist&) { ++received; }, srf_engine::QOS_KEEP_ALL);
+    auto publisher = node.create_publisher<srf_engine::msgs::Twist>("cmd");
+    const auto message = std::make_shared<const srf_engine::msgs::Twist>();
     const auto start = Clock::now();
     for (int i = 0; i < count; ++i) {
       publisher.publish(message);
@@ -154,15 +154,15 @@ void intra_publish(const Options& options) {
          "inline, Publisher handle, callback included (" + std::to_string(received) + ")"});
   }
   {
-    srf::Context::Options context_options;
+    srf_engine::Context::Options context_options;
     context_options.executor_threads = 4;
-    srf::Context context(context_options);
-    srf::Node node(context, "perf_pool");
+    srf_engine::Context context(context_options);
+    srf_engine::Node node(context, "perf_pool");
     std::atomic<std::uint64_t> received{0};
-    node.subscribe<srf::msgs::Twist>(
-        "cmd", [&](const srf::msgs::Twist&) { received.fetch_add(1, std::memory_order_relaxed); }, srf::QOS_KEEP_ALL);
-    auto publisher = node.create_publisher<srf::msgs::Twist>("cmd");
-    const auto message = std::make_shared<const srf::msgs::Twist>();
+    node.subscribe<srf_engine::msgs::Twist>(
+        "cmd", [&](const srf_engine::msgs::Twist&) { received.fetch_add(1, std::memory_order_relaxed); }, srf_engine::QOS_KEEP_ALL);
+    auto publisher = node.create_publisher<srf_engine::msgs::Twist>("cmd");
+    const auto message = std::make_shared<const srf_engine::msgs::Twist>();
     const int pool_count = count / 4;
     const auto start = Clock::now();
     for (int i = 0; i < pool_count; ++i) {
@@ -190,11 +190,11 @@ void intra_publish_recording(const Options& options) {
   double elapsed = 0.0;
   srf::bag::Recorder::Stats stats;
   {
-    srf::App app(nullptr, {}, srf::extensions(std::move(recorder)));
-    srf::Node node(app.context(), "perf_rec");
-    node.subscribe<srf::msgs::Twist>("cmd", [&](const srf::msgs::Twist&) { ++received; }, srf::QOS_KEEP_ALL);
-    auto publisher = node.create_publisher<srf::msgs::Twist>("cmd");
-    const auto message = std::make_shared<const srf::msgs::Twist>();
+    srf_engine::App app(nullptr, {}, srf_engine::extensions(std::move(recorder)));
+    srf_engine::Node node(app.context(), "perf_rec");
+    node.subscribe<srf_engine::msgs::Twist>("cmd", [&](const srf_engine::msgs::Twist&) { ++received; }, srf_engine::QOS_KEEP_ALL);
+    auto publisher = node.create_publisher<srf_engine::msgs::Twist>("cmd");
+    const auto message = std::make_shared<const srf_engine::msgs::Twist>();
     const auto start = Clock::now();
     for (int i = 0; i < count; ++i) {
       publisher.publish(message);
@@ -215,24 +215,24 @@ void intra_publish_recording(const Options& options) {
 void intra_publish_parallel(const Options& options) {
   const int per_thread = options.quick ? 200'000 : 1'000'000;
   constexpr int kThreads = 4;
-  srf::Context context;
-  srf::Node node(context, "perf_parallel");
-  std::vector<srf::Publisher<srf::msgs::Twist>> publishers;
+  srf_engine::Context context;
+  srf_engine::Node node(context, "perf_parallel");
+  std::vector<srf_engine::Publisher<srf_engine::msgs::Twist>> publishers;
   std::vector<std::unique_ptr<std::atomic<std::uint64_t>>> received;
   for (int t = 0; t < kThreads; ++t) {
     const std::string topic = "par" + std::to_string(t);
     received.push_back(std::make_unique<std::atomic<std::uint64_t>>(0));
     auto* counter = received.back().get();
-    node.subscribe<srf::msgs::Twist>(topic, [counter](const srf::msgs::Twist&) { counter->fetch_add(1, std::memory_order_relaxed); },
-                                     srf::QOS_KEEP_ALL, srf::CallbackGroup::Reentrant);
-    publishers.push_back(node.create_publisher<srf::msgs::Twist>(topic));
+    node.subscribe<srf_engine::msgs::Twist>(topic, [counter](const srf_engine::msgs::Twist&) { counter->fetch_add(1, std::memory_order_relaxed); },
+                                     srf_engine::QOS_KEEP_ALL, srf_engine::CallbackGroup::Reentrant);
+    publishers.push_back(node.create_publisher<srf_engine::msgs::Twist>(topic));
   }
   const auto start = Clock::now();
   std::vector<std::thread> threads;
   for (int t = 0; t < kThreads; ++t) {
     threads.emplace_back([&, t] {
       // 스레드마다 자기 메시지 (같은 객체를 여러 스레드가 발행하면 참조 카운트 경합만 재게 된다)
-      const auto message = std::make_shared<const srf::msgs::Twist>();
+      const auto message = std::make_shared<const srf_engine::msgs::Twist>();
       for (int i = 0; i < per_thread; ++i) {
         publishers[static_cast<std::size_t>(t)].publish(message);
       }
@@ -248,13 +248,13 @@ void intra_publish_parallel(const Options& options) {
 
 void codec_costs(const Options& options) {
   const int count = options.quick ? 50'000 : 300'000;
-  const auto* scan_codec = srf::net::find_topic_type("sensor_msgs/LaserScan");
-  const auto* odom_codec = srf::net::find_topic_type("nav_msgs/Odometry");
-  srf::msgs::LaserScan scan;
+  const auto* scan_codec = srf_engine::net::find_topic_type("sensor_msgs/LaserScan");
+  const auto* odom_codec = srf_engine::net::find_topic_type("nav_msgs/Odometry");
+  srf_engine::msgs::LaserScan scan;
   scan.ranges.assign(360, 1.5F);
   scan.intensities.assign(360, 100.0F);
-  srf::msgs::Odometry odom;
-  srf::net::RpcWriter writer;
+  srf_engine::msgs::Odometry odom;
+  srf_engine::net::RpcWriter writer;
   auto start = Clock::now();
   for (int i = 0; i < count; ++i) {
     writer.data.clear();
@@ -278,18 +278,18 @@ void codec_costs(const Options& options) {
 // 두 노드 ping-pong (워커 4개). 한 노드의 콜백은 직렬(Strand)이고 노드끼리는 병렬.
 void intra_latency(const Options& options) {
   const int rounds = options.quick ? 2'000 : 20'000;
-  srf::Context::Options context_options;
+  srf_engine::Context::Options context_options;
   context_options.executor_threads = 4;
-  srf::Context context(context_options);
-  srf::Node ping(context, "perf_ping");
-  srf::Node pong(context, "perf_pong");
-  auto to_pong = ping.create_publisher<srf::msgs::Twist>("ping");
-  auto to_ping = pong.create_publisher<srf::msgs::Twist>("pong");
-  pong.subscribe<srf::msgs::Twist>("ping", [&](const srf::msgs::Twist& m) { to_ping.publish(m); });
+  srf_engine::Context context(context_options);
+  srf_engine::Node ping(context, "perf_ping");
+  srf_engine::Node pong(context, "perf_pong");
+  auto to_pong = ping.create_publisher<srf_engine::msgs::Twist>("ping");
+  auto to_ping = pong.create_publisher<srf_engine::msgs::Twist>("pong");
+  pong.subscribe<srf_engine::msgs::Twist>("ping", [&](const srf_engine::msgs::Twist& m) { to_ping.publish(m); });
   std::mutex mutex;
   std::condition_variable cv;
   bool back = false;
-  ping.subscribe<srf::msgs::Twist>("pong", [&](const srf::msgs::Twist&) {
+  ping.subscribe<srf_engine::msgs::Twist>("pong", [&](const srf_engine::msgs::Twist&) {
     {
       std::lock_guard<std::mutex> lock(mutex);
       back = true;
@@ -300,7 +300,7 @@ void intra_latency(const Options& options) {
   samples.reserve(static_cast<std::size_t>(rounds));
   for (int i = 0; i < rounds; ++i) {
     const auto start = Clock::now();
-    to_pong.publish(srf::msgs::Twist{});
+    to_pong.publish(srf_engine::msgs::Twist{});
     std::unique_lock<std::mutex> lock(mutex);
     cv.wait(lock, [&] { return back; });
     back = false;
@@ -312,26 +312,26 @@ void intra_latency(const Options& options) {
 // 1 MiB 이미지를 구독자 10개에게. 복사가 없으면 크기와 무관하게 빠르다.
 void intra_fanout(const Options& options) {
   const int count = options.quick ? 2'000 : 20'000;
-  srf::Context context;
-  srf::Node node(context, "perf_fanout");
+  srf_engine::Context context;
+  srf_engine::Node node(context, "perf_fanout");
   std::uint64_t received = 0;
   std::uint64_t bytes = 0;
   for (int i = 0; i < 10; ++i) {
-    node.subscribe<srf::msgs::Image>(
+    node.subscribe<srf_engine::msgs::Image>(
         "image",
-        [&](const srf::msgs::Image& image) {
+        [&](const srf_engine::msgs::Image& image) {
           ++received;
           bytes += image.data[image.data.size() / 2];  // 실제로 읽는다
         },
-        srf::QOS_KEEP_ALL);
+        srf_engine::QOS_KEEP_ALL);
   }
-  auto publisher = node.create_publisher<srf::msgs::Image>("image");
+  auto publisher = node.create_publisher<srf_engine::msgs::Image>("image");
   // ROS 2와 같은 조건: 발행마다 새 1 MiB 메시지. 만드는 시간은 빼고, 발행부터 구독자 10개 전달까지만 잰다.
   Clock::duration total{};
   for (int i = 0; i < count; ++i) {
-    auto fresh = std::make_shared<srf::msgs::Image>();
+    auto fresh = std::make_shared<srf_engine::msgs::Image>();
     fresh->data.resize(1024 * 1024);
-    std::shared_ptr<const srf::msgs::Image> message = std::move(fresh);
+    std::shared_ptr<const srf_engine::msgs::Image> message = std::move(fresh);
     const auto start = Clock::now();
     publisher.publish(message);
     total += Clock::now() - start;
@@ -339,7 +339,7 @@ void intra_fanout(const Options& options) {
   add({"intra.fanout_1MiB_x10", "us/msg", micros(total) / count, -1, -1,
        "inline, 10 subscribers, new message each publish, delivery only (" + std::to_string(received) + ")"});
   // 같은 메시지를 다시 발행 (SRF만 가능: shared_ptr<const T>를 그대로 넘긴다).
-  const auto image = std::make_shared<const srf::msgs::Image>(payload(1024 * 1024));
+  const auto image = std::make_shared<const srf_engine::msgs::Image>(payload(1024 * 1024));
   const auto start = Clock::now();
   for (int i = 0; i < count; ++i) {
     publisher.publish(image);
@@ -354,10 +354,10 @@ void intra_fanout(const Options& options) {
 void timer_jitter(const Options& options, double hz, std::size_t threads) {
   const double period = 1.0 / hz;
   const double duration = options.quick ? 1.0 : 3.0;
-  srf::Context::Options context_options;
+  srf_engine::Context::Options context_options;
   context_options.executor_threads = threads;
-  srf::Context context(context_options);
-  srf::Node node(context, "perf_timer");
+  srf_engine::Context context(context_options);
+  srf_engine::Node node(context, "perf_timer");
   std::mutex mutex;
   std::vector<Clock::time_point> ticks;
   ticks.reserve(static_cast<std::size_t>(hz * duration * 1.2) + 16);
@@ -384,9 +384,9 @@ void timer_jitter(const Options& options, double hz, std::size_t threads) {
 }
 
 void tf_lookup(const Options& options) {
-  srf::Buffer buffer;
+  srf_engine::Buffer buffer;
   for (int i = 0; i < 300; ++i) {
-    srf::msgs::Transform transform;
+    srf_engine::msgs::Transform transform;
     transform.translation = {static_cast<double>(i) * 0.01, 0.0, 0.0};
     buffer.set_transform("odom", "base", static_cast<double>(i) * 0.01, transform);
   }
@@ -402,7 +402,7 @@ void tf_lookup(const Options& options) {
 
 #ifdef SRF_PERF_WITH_SIMULATOR
 void lidar_rays(const Options& options) {
-  srf::simulator::MazeWorld world(0);
+  srf_simulator::MazeWorld world(0);
   std::vector<double> angles(360);
   for (int i = 0; i < 360; ++i) {
     angles[static_cast<std::size_t>(i)] = static_cast<double>(i) * 0.017453292519943295;
@@ -423,24 +423,24 @@ void lidar_rays(const Options& options) {
 
 // 자식: ping → pong (받은 메시지를 그대로 다시 발행), bulk 개수 세기, rpc.
 [[noreturn]] void echo_peer(int port_pipe, const Options& perf_options) {
-  srf::Context::Options options;
+  srf_engine::Context::Options options;
   apply_network(perf_options, options.network);
   options.network.name = "perf_echo";
   options.network.host = "127.0.0.1";
   options.network.port = 0;
-  srf::Context context(options);
-  srf::Node node(context, "perf_echo");
-  auto pong = node.create_publisher<srf::msgs::Image>("pong");
-  node.subscribe<srf::msgs::Image>(
-      "ping", [&](const srf::msgs::Image& message) { pong.publish(message); }, srf::QOS_KEEP_ALL);
+  srf_engine::Context context(options);
+  srf_engine::Node node(context, "perf_echo");
+  auto pong = node.create_publisher<srf_engine::msgs::Image>("pong");
+  node.subscribe<srf_engine::msgs::Image>(
+      "ping", [&](const srf_engine::msgs::Image& message) { pong.publish(message); }, srf_engine::QOS_KEEP_ALL);
   std::uint64_t bulk = 0;
-  node.subscribe<srf::msgs::Image>("bulk", [&](const srf::msgs::Image&) { ++bulk; }, srf::QOS_KEEP_ALL);
-  node.subscribe<srf::msgs::String>("bulk_done", [&](const srf::msgs::String&) {
-    node.publish("bulk_ack", srf::msgs::String{std::to_string(bulk)}, srf::QOS_KEEP_ALL);
+  node.subscribe<srf_engine::msgs::Image>("bulk", [&](const srf_engine::msgs::Image&) { ++bulk; }, srf_engine::QOS_KEEP_ALL);
+  node.subscribe<srf_engine::msgs::String>("bulk_done", [&](const srf_engine::msgs::String&) {
+    node.publish("bulk_ack", srf_engine::msgs::String{std::to_string(bulk)}, srf_engine::QOS_KEEP_ALL);
     bulk = 0;
-  }, srf::QOS_KEEP_ALL);
-  node.create_service<srf::msgs::SetBoolRequest, srf::msgs::SetBoolResponse>(
-      "perf/rpc", [](const srf::msgs::SetBoolRequest& request) { return srf::msgs::SetBoolResponse{request.data, ""}; });
+  }, srf_engine::QOS_KEEP_ALL);
+  node.create_service<srf_engine::msgs::SetBoolRequest, srf_engine::msgs::SetBoolResponse>(
+      "perf/rpc", [](const srf_engine::msgs::SetBoolRequest& request) { return srf_engine::msgs::SetBoolResponse{request.data, ""}; });
   const std::uint16_t port = context.peer_network()->port();
   if (::write(port_pipe, &port, sizeof(port)) != sizeof(port)) {
     std::_Exit(1);
@@ -476,37 +476,37 @@ void network(const Options& options) {
     return;
   }
 
-  srf::Context::Options context_options;
+  srf_engine::Context::Options context_options;
   context_options.network.name = "perf_client";
   context_options.network.servers = {"127.0.0.1:" + std::to_string(port)};
   context_options.network.rpc_timeout_sec = 3.0;
   apply_network(options, context_options.network);
-  srf::Context context(context_options);
-  srf::Node node(context, "perf_client");
+  srf_engine::Context context(context_options);
+  srf_engine::Node node(context, "perf_client");
 
   std::mutex mutex;
   std::condition_variable cv;
   std::uint64_t pongs = 0;
   std::string ack;
-  node.subscribe<srf::msgs::Image>("pong", [&](const srf::msgs::Image&) {
+  node.subscribe<srf_engine::msgs::Image>("pong", [&](const srf_engine::msgs::Image&) {
     {
       std::lock_guard<std::mutex> lock(mutex);
       ++pongs;
     }
     cv.notify_one();
-  }, srf::QOS_KEEP_ALL);
-  node.subscribe<srf::msgs::String>("bulk_ack", [&](const srf::msgs::String& message) {
+  }, srf_engine::QOS_KEEP_ALL);
+  node.subscribe<srf_engine::msgs::String>("bulk_ack", [&](const srf_engine::msgs::String& message) {
     {
       std::lock_guard<std::mutex> lock(mutex);
       ack = message.data;
     }
     cv.notify_one();
-  }, srf::QOS_KEEP_ALL);
-  auto ping = node.create_publisher<srf::msgs::Image>("ping", srf::QOS_KEEP_ALL);
-  auto bulk = node.create_publisher<srf::msgs::Image>("bulk", srf::QOS_KEEP_ALL);
+  }, srf_engine::QOS_KEEP_ALL);
+  auto ping = node.create_publisher<srf_engine::msgs::Image>("ping", srf_engine::QOS_KEEP_ALL);
+  auto bulk = node.create_publisher<srf_engine::msgs::Image>("bulk", srf_engine::QOS_KEEP_ALL);
 
   // 연결 + 구독 교환이 끝날 때까지 ping을 보낸다.
-  const auto small = std::make_shared<const srf::msgs::Image>(payload(64));
+  const auto small = std::make_shared<const srf_engine::msgs::Image>(payload(64));
   const bool ready = wait_for([&] {
     ping.publish(small);
     std::unique_lock<std::mutex> lock(mutex);
@@ -518,7 +518,7 @@ void network(const Options& options) {
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
     for (const std::size_t bytes : {std::size_t{64}, std::size_t{1024}, std::size_t{64 * 1024}, std::size_t{1024 * 1024}}) {
       const int rounds = bytes >= 1024 * 1024 ? (options.quick ? 50 : 300) : (options.quick ? 500 : 5000);
-      const auto message = std::make_shared<const srf::msgs::Image>(payload(bytes));
+      const auto message = std::make_shared<const srf_engine::msgs::Image>(payload(bytes));
       std::vector<double> samples;
       for (int i = 0; i < rounds + 20; ++i) {
         std::uint64_t target = 0;
@@ -541,8 +541,8 @@ void network(const Options& options) {
     {
       // 카메라 10 fps(1 MiB × 10/s)를 보내는 동안 작은 메시지(명령) 왕복 — 큰 메시지가 명령을 막는지.
       std::atomic<bool> streaming{true};
-      const auto big = std::make_shared<const srf::msgs::Image>(payload(1024 * 1024));
-      auto stream_pub = node.create_publisher<srf::msgs::Image>("bulk", srf::QOS_SENSOR_DATA);
+      const auto big = std::make_shared<const srf_engine::msgs::Image>(payload(1024 * 1024));
+      auto stream_pub = node.create_publisher<srf_engine::msgs::Image>("bulk", srf_engine::QOS_SENSOR_DATA);
       std::thread streamer([&] {
         while (streaming.load()) {
           stream_pub.publish(big);
@@ -550,7 +550,7 @@ void network(const Options& options) {
         }
       });
       std::this_thread::sleep_for(std::chrono::milliseconds(200));
-      const auto small_message = std::make_shared<const srf::msgs::Image>(payload(64));
+      const auto small_message = std::make_shared<const srf_engine::msgs::Image>(payload(64));
       std::vector<double> samples;
       const int rounds = options.quick ? 150 : 500;
       for (int i = 0; i < rounds; ++i) {
@@ -571,7 +571,7 @@ void network(const Options& options) {
       }
       streaming = false;
       streamer.join();
-      node.publish("bulk_done", srf::msgs::String{"done"}, srf::QOS_KEEP_ALL);  // 에코 쪽 카운터를 비운다
+      node.publish("bulk_done", srf_engine::msgs::String{"done"}, srf_engine::QOS_KEEP_ALL);  // 에코 쪽 카운터를 비운다
       {
         std::unique_lock<std::mutex> lock(mutex);
         cv.wait_for(lock, std::chrono::seconds(5), [&] { return !ack.empty(); });
@@ -581,7 +581,7 @@ void network(const Options& options) {
     }
     for (const std::size_t bytes : {std::size_t{1024}, std::size_t{64 * 1024}}) {
       const int count = bytes >= 64 * 1024 ? (options.quick ? 1'000 : 10'000) : (options.quick ? 20'000 : 200'000);
-      const auto message = std::make_shared<const srf::msgs::Image>(payload(bytes));
+      const auto message = std::make_shared<const srf_engine::msgs::Image>(payload(bytes));
       {
         std::lock_guard<std::mutex> lock(mutex);
         ack.clear();
@@ -590,7 +590,7 @@ void network(const Options& options) {
       for (int i = 0; i < count; ++i) {
         bulk.publish(message);
       }
-      node.publish("bulk_done", srf::msgs::String{"done"}, srf::QOS_KEEP_ALL);
+      node.publish("bulk_done", srf_engine::msgs::String{"done"}, srf_engine::QOS_KEEP_ALL);
       std::unique_lock<std::mutex> lock(mutex);
       const bool done = cv.wait_for(lock, std::chrono::seconds(30), [&] { return !ack.empty(); });
       const double elapsed = seconds_since(start);
@@ -606,7 +606,7 @@ void network(const Options& options) {
       for (int i = 0; i < rounds + 20; ++i) {
         const auto start = Clock::now();
         try {
-          (void)node.call_service<srf::msgs::SetBoolRequest, srf::msgs::SetBoolResponse>("perf/rpc", {true});
+          (void)node.call_service<srf_engine::msgs::SetBoolRequest, srf_engine::msgs::SetBoolResponse>("perf/rpc", {true});
         } catch (const std::exception& error) {
           std::fprintf(stderr, "  rpc failed: %s\n", error.what());
           break;

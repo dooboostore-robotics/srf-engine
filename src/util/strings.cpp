@@ -1,4 +1,4 @@
-#include "srf/util/strings.hpp"
+#include "srf_engine/util/strings.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -7,7 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 
-namespace srf::strings {
+namespace srf_engine::strings {
 
 std::string trim(std::string_view text) {
   const auto space = [](unsigned char c) { return std::isspace(c) != 0; };
@@ -68,4 +68,4 @@ std::optional<double> to_double(std::string_view text) {
   return value;
 }
 
-}  // namespace srf::strings
+}  // namespace srf_engine::strings

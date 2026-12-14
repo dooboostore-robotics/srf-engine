@@ -4,9 +4,9 @@
 #include <thread>
 #include <vector>
 
-#include "srf/context.hpp"
-#include "srf/node.hpp"
-#include "srf/qos.hpp"
+#include "srf_engine/context.hpp"
+#include "srf_engine/node.hpp"
+#include "srf_engine/qos.hpp"
 
 #include "test_framework.hpp"
 
@@ -31,11 +31,11 @@ struct Overlap {
 }  // namespace
 
 SRF_TEST(strand_node_callbacks_never_overlap_but_nodes_run_in_parallel) {
-  srf::Context::Options options;
+  srf_engine::Context::Options options;
   options.executor_threads = 4;
-  srf::Context context(options);
-  srf::Node node_a(context, "strand_a");
-  srf::Node node_b(context, "strand_b");
+  srf_engine::Context context(options);
+  srf_engine::Node node_a(context, "strand_a");
+  srf_engine::Node node_b(context, "strand_b");
   Overlap a;
   Overlap b;
   Overlap both;  // 두 노드를 합쳐 동시에 몇 개가 돌았는지
@@ -48,17 +48,17 @@ SRF_TEST(strand_node_callbacks_never_overlap_but_nodes_run_in_parallel) {
     both.inside.fetch_sub(1);
   };
   // 노드마다 서로 다른 토픽 구독 2개 + 타이머 1개: 기본(MutuallyExclusive)이면 한 줄로 돈다.
-  node_a.subscribe<int>("a1", [&](const int&) { track(a); }, srf::QOS_KEEP_ALL);
-  node_a.subscribe<int>("a2", [&](const int&) { track(a); }, srf::QOS_KEEP_ALL);
+  node_a.subscribe<int>("a1", [&](const int&) { track(a); }, srf_engine::QOS_KEEP_ALL);
+  node_a.subscribe<int>("a2", [&](const int&) { track(a); }, srf_engine::QOS_KEEP_ALL);
   node_a.create_timer(0.001, [&] { track(a); });
-  node_b.subscribe<int>("b1", [&](const int&) { track(b); }, srf::QOS_KEEP_ALL);
-  node_b.subscribe<int>("b2", [&](const int&) { track(b); }, srf::QOS_KEEP_ALL);
-  srf::Node publisher(context, "strand_pub");
+  node_b.subscribe<int>("b1", [&](const int&) { track(b); }, srf_engine::QOS_KEEP_ALL);
+  node_b.subscribe<int>("b2", [&](const int&) { track(b); }, srf_engine::QOS_KEEP_ALL);
+  srf_engine::Node publisher(context, "strand_pub");
   for (int i = 0; i < 100; ++i) {
-    publisher.publish<int>("a1", i, srf::QOS_KEEP_ALL);
-    publisher.publish<int>("a2", i, srf::QOS_KEEP_ALL);
-    publisher.publish<int>("b1", i, srf::QOS_KEEP_ALL);
-    publisher.publish<int>("b2", i, srf::QOS_KEEP_ALL);
+    publisher.publish<int>("a1", i, srf_engine::QOS_KEEP_ALL);
+    publisher.publish<int>("a2", i, srf_engine::QOS_KEEP_ALL);
+    publisher.publish<int>("b1", i, srf_engine::QOS_KEEP_ALL);
+    publisher.publish<int>("b2", i, srf_engine::QOS_KEEP_ALL);
   }
   context.executor().join();
   CHECK_EQ(1, a.peak.load());
@@ -70,13 +70,13 @@ SRF_TEST(strand_node_callbacks_never_overlap_but_nodes_run_in_parallel) {
 }
 
 SRF_TEST(strand_reentrant_group_can_overlap) {
-  srf::Context::Options options;
+  srf_engine::Context::Options options;
   options.executor_threads = 4;
-  srf::Context context(options);
-  srf::Node node(context, "reentrant");
+  srf_engine::Context context(options);
+  srf_engine::Node node(context, "reentrant");
   Overlap overlap;
-  node.subscribe<int>("r1", [&](const int&) { overlap.enter(); }, srf::QOS_KEEP_ALL, srf::CallbackGroup::Reentrant);
-  node.subscribe<int>("r2", [&](const int&) { overlap.enter(); }, srf::QOS_KEEP_ALL, srf::CallbackGroup::Reentrant);
+  node.subscribe<int>("r1", [&](const int&) { overlap.enter(); }, srf_engine::QOS_KEEP_ALL, srf_engine::CallbackGroup::Reentrant);
+  node.subscribe<int>("r2", [&](const int&) { overlap.enter(); }, srf_engine::QOS_KEEP_ALL, srf_engine::CallbackGroup::Reentrant);
   for (int i = 0; i < 100; ++i) {
     node.publish<int>("r1", i);
     node.publish<int>("r2", i);
@@ -89,8 +89,8 @@ SRF_TEST(strand_reentrant_group_can_overlap) {
 
 SRF_TEST(strand_inline_publish_to_self_runs_after_current_callback) {
   // inline 실행기: 콜백 안에서 자기 노드로 발행해도 재진입하지 않고, 지금 콜백이 끝난 뒤 이어서 돈다.
-  srf::Context context;
-  srf::Node node(context, "inline_strand");
+  srf_engine::Context context;
+  srf_engine::Node node(context, "inline_strand");
   std::vector<std::string> order;
   node.subscribe<int>("first", [&](const int&) {
     order.push_back("first:begin");

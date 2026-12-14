@@ -1,4 +1,4 @@
-#include "srf/nodes/resource_monitor.hpp"
+#include "srf_engine/nodes/resource_monitor.hpp"
 
 #include <fcntl.h>
 #include <poll.h>
@@ -28,13 +28,13 @@
 #include <sstream>
 #include <vector>
 
-#include "srf/msgs.hpp"
-#include "srf/qos.hpp"
-#include "srf/util/json.hpp"
+#include "srf_engine/msgs.hpp"
+#include "srf_engine/qos.hpp"
+#include "srf_engine/util/json.hpp"
 
 extern char** environ;
 
-namespace srf::nodes {
+namespace srf_engine::nodes {
 
 namespace {
 
@@ -344,8 +344,8 @@ CommandResult run_command(const std::string& command, double timeout_s, std::siz
   return result;
 }
 
-ResourceMonitor::ResourceMonitor(srf::Context& context, std::string topic, double period, double terminal_idle_s)
-    : srf::Node(context, "resource_monitor"), topic_(std::move(topic)) {
+ResourceMonitor::ResourceMonitor(srf_engine::Context& context, std::string topic, double period, double terminal_idle_s)
+    : srf_engine::Node(context, "resource_monitor"), topic_(std::move(topic)) {
   terminal_idle_s_ = declare_parameter<double>("terminal_idle_s", terminal_idle_s, [](const double& v) { return v > 0.0; });
   char host[256] = {0};
   if (gethostname(host, sizeof(host) - 1) == 0) hostname_ = host;
@@ -379,7 +379,7 @@ ResourceMonitor::ResourceMonitor(srf::Context& context, std::string topic, doubl
                                                [this, method](const msgs::String& request) { return terminal_call(method, request); });
   }
   // 입력은 토픽으로도 받는다 (viz): 서비스는 로봇의 RPC 스레드 하나를 같이 써서 다른 느린 서비스 뒤에 줄을 서고 5 s 에 끊긴다. 토픽은 순서대로, 버리지 않게
-  subscribe<msgs::String>("system/terminal/in", [this](const msgs::String& message) { (void)terminal_call("in", message); }, srf::QOS_KEEP_ALL);
+  subscribe<msgs::String>("system/terminal/in", [this](const msgs::String& message) { (void)terminal_call("in", message); }, srf_engine::QOS_KEEP_ALL);
   terminal_timer_ = create_timer(0.04, [this] { pump_terminals(); });
 }
 
@@ -512,7 +512,7 @@ void ResourceMonitor::pump_terminals() {
     }
   }
   // 깊게: 선이 잠깐 막혀도 (Wi-Fi · 카메라 영상) 출력 조각을 버리지 않게 (KEEP_LAST 10 이면 오래된 것부터 버린다)
-  for (auto& message : out) publish<msgs::String>("system/terminal/out", std::move(message), srf::QoS{200});
+  for (auto& message : out) publish<msgs::String>("system/terminal/out", std::move(message), srf_engine::QoS{200});
 }
 
 void ResourceMonitor::sample() {
@@ -522,7 +522,7 @@ void ResourceMonitor::sample() {
   const bool have_previous = !last_cpu_.empty() && last_cpu_.size() == cpu.size();
   const double wall = std::chrono::duration<double>(now_time - last_time_).count();
 
-  srf::msgs::DiagnosticStatus status;
+  srf_engine::msgs::DiagnosticStatus status;
   status.name = "Resources";
   status.hardware_id = hostname_;
   double total_cpu = 0, mem_percent = 0;
@@ -589,10 +589,10 @@ void ResourceMonitor::sample() {
   const bool hot = temperature >= 80.0;
   status.level = total_cpu >= 90.0 || mem_percent >= 90.0 || hot ? 1 : 0;  // WARN
   status.message = "cpu " + fixed(total_cpu, 0) + "% mem " + fixed(mem_percent, 0) + "%" + (temperature >= 0 ? " " + fixed(temperature, 0) + "C" : "");
-  srf::msgs::DiagnosticArray array;
-  array.header = srf::msgs::Header{now(), "resources"};
+  srf_engine::msgs::DiagnosticArray array;
+  array.header = srf_engine::msgs::Header{now(), "resources"};
   array.status.push_back(std::move(status));
-  publish<srf::msgs::DiagnosticArray>(topic_, std::move(array), srf::QOS_DEFAULT);
+  publish<srf_engine::msgs::DiagnosticArray>(topic_, std::move(array), srf_engine::QOS_DEFAULT);
 }
 
-}  // namespace srf::nodes
+}  // namespace srf_engine::nodes

@@ -1,4 +1,4 @@
-#include "srf/urdf.hpp"
+#include "srf_engine/urdf.hpp"
 
 #include <cctype>
 #include <cstdlib>
@@ -7,7 +7,7 @@
 #include <sstream>
 #include <utility>
 
-namespace srf {
+namespace srf_engine {
 
 namespace {
 
@@ -464,4 +464,4 @@ UrdfRobot parse_urdf(std::string_view text, const std::map<std::string, std::str
   return robot;
 }
 
-}  // namespace srf
+}  // namespace srf_engine

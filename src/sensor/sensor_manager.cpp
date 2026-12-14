@@ -1,4 +1,4 @@
-#include "srf/sensor/sensor_manager.hpp"
+#include "srf_engine/sensor/sensor_manager.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -6,9 +6,9 @@
 #include <limits>
 #include <utility>
 
-#include "srf/time/time.hpp"
+#include "srf_engine/time/time.hpp"
 
-namespace srf::sensor {
+namespace srf_engine::sensor {
 
 namespace {
 
@@ -183,4 +183,4 @@ double SensorManager::next_due() const {
   return due;
 }
 
-}  // namespace srf::sensor
+}  // namespace srf_engine::sensor

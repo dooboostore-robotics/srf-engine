@@ -1,17 +1,17 @@
-#include "srf/node.hpp"
+#include "srf_engine/node.hpp"
 
 #include <algorithm>
 #include <exception>
 #include <optional>
 
-#include "srf/msgs/rcl_interfaces.hpp"
-#include "srf/parameter_rpc.hpp"
+#include "srf_engine/msgs/rcl_interfaces.hpp"
+#include "srf_engine/parameter_rpc.hpp"
 
 #include <atomic>
 #include <stdexcept>
 #include <utility>
 
-namespace srf {
+namespace srf_engine {
 
 namespace {
 std::atomic<std::uint64_t> next_node_id{1};
@@ -190,4 +190,4 @@ void Node::shutdown() {
   services_.clear();
 }
 
-}  // namespace srf
+}  // namespace srf_engine

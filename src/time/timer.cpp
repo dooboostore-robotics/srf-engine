@@ -1,6 +1,6 @@
-#include "srf/time/timer.hpp"
+#include "srf_engine/time/timer.hpp"
 
-#include "srf/log/log.hpp"
+#include "srf_engine/log/log.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -13,7 +13,7 @@
 #include <unordered_map>
 #include <utility>
 
-namespace srf {
+namespace srf_engine {
 namespace detail {
 
 struct TimerState {
@@ -301,4 +301,4 @@ std::vector<TimerManager::TimerStats> TimerManager::stats() const {
   return result;
 }
 
-}  // namespace srf
+}  // namespace srf_engine

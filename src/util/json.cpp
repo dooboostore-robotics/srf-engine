@@ -1,4 +1,4 @@
-#include "srf/util/json.hpp"
+#include "srf_engine/util/json.hpp"
 
 #include <algorithm>
 
@@ -8,7 +8,7 @@
 #include <iomanip>
 #include <sstream>
 
-namespace srf {
+namespace srf_engine {
 
 namespace {
 
@@ -450,4 +450,4 @@ std::string Json::dump() const {
   return out.str();
 }
 
-}  // namespace srf
+}  // namespace srf_engine

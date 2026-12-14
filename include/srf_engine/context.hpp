@@ -1,0 +1,84 @@
+#pragma once
+
+#include <memory>
+#include <mutex>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "srf_engine/executor.hpp"
+#include "srf_engine/net/net_peer.hpp"
+#include "srf_engine/parameter.hpp"
+#include "srf_engine/service.hpp"
+#include "srf_engine/time/time.hpp"
+#include "srf_engine/time/timer.hpp"
+#include "srf_engine/topic.hpp"
+
+namespace srf_engine {
+namespace sensor {
+class SensorManager;
+}
+namespace control {
+class ControlManager;
+}
+
+// 노드들이 공유하는 묶음: 실행기, 토픽/서비스, 타이머, 파라미터, 시간 원천.
+class Context {
+ public:
+  struct Options {
+    // 0이면 inline 실행기 (시뮬레이션/테스트에 결정적이고 빠르다), >0이면 워커 스레드 풀.
+    std::size_t executor_threads = 0;
+    std::shared_ptr<TimeSource> time_source;  // 없으면 SystemTimeSource
+    ParameterManager::Overrides parameters;
+    bool publish_parameter_events = true;
+    std::string name = "srf";
+    // 다른 SRF 프로세스와 토픽을 주고받는 peer mesh. 기본은 비활성.
+    net::PeerNetworkOptions network;
+  };
+
+  Context();
+  explicit Context(Options options);
+  ~Context();
+
+  Context(const Context&) = delete;
+  Context& operator=(const Context&) = delete;
+
+  [[nodiscard]] Executor& executor() { return *executor_; }
+  [[nodiscard]] TopicRegistry& topics() { return *topics_; }
+  [[nodiscard]] ServiceRegistry& services() { return *services_; }
+  [[nodiscard]] TimerManager& timers() { return *timers_; }
+  [[nodiscard]] ParameterManager& parameters() { return *parameters_; }
+  // 하드웨어 노드가 자기 Sensor · Control 을 붙이는 곳 (시간 원천은 이 Context 의 것).
+  // 노드는 만들 때 add, 소멸할 때 remove 하고, 앱은 노드를 다 만든 뒤 start 한다.
+  [[nodiscard]] sensor::SensorManager& sensors() { return *sensors_; }
+  [[nodiscard]] control::ControlManager& controls() { return *controls_; }
+  [[nodiscard]] TimeSource& time_source() { return *time_source_; }
+  [[nodiscard]] net::PeerNetwork* peer_network() { return peer_network_.get(); }
+  [[nodiscard]] const net::PeerNetwork* peer_network() const { return peer_network_.get(); }
+  [[nodiscard]] double now() const { return time_source_->now(); }
+  [[nodiscard]] const std::string& name() const { return name_; }
+
+  void register_node(const std::string& name);
+  [[nodiscard]] std::vector<std::string> node_names() const;
+
+  void shutdown();
+
+ private:
+  std::string name_;
+  // 네트워크가 마지막에 소멸하도록 먼저 선언한다 (executor/topics가 먼저 정리된다).
+  std::unique_ptr<net::PeerNetwork> peer_network_;
+  // 선언 역순으로 소멸한다: parameters -> timers -> services -> topics -> executor -> time_source.
+  std::shared_ptr<TimeSource> time_source_;
+  std::unique_ptr<Executor> executor_;
+  std::unique_ptr<TopicRegistry> topics_;
+  std::unique_ptr<ServiceRegistry> services_;
+  std::unique_ptr<TimerManager> timers_;
+  std::unique_ptr<ParameterManager> parameters_;
+  std::unique_ptr<sensor::SensorManager> sensors_;
+  std::unique_ptr<control::ControlManager> controls_;
+  mutable std::mutex node_mutex_;
+  std::set<std::string> node_names_;
+  bool shutdown_ = false;
+};
+
+}  // namespace srf_engine

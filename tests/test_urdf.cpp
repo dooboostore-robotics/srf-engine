@@ -1,7 +1,7 @@
 #include <cmath>
 #include <string>
 
-#include "srf/urdf.hpp"
+#include "srf_engine/urdf.hpp"
 
 #include "test_framework.hpp"
 
@@ -44,7 +44,7 @@ const char* kUrdf = R"(
 }
 
 SRF_TEST(urdf_parses_tree_and_geometry) {
-  const srf::UrdfRobot robot = srf::parse_urdf(kUrdf);
+  const srf_engine::UrdfRobot robot = srf_engine::parse_urdf(kUrdf);
   CHECK_EQ(std::string("test_bot"), robot.name);
   CHECK_EQ(std::string("base_footprint"), robot.root);
   CHECK_EQ(4u, robot.links.size());
@@ -54,14 +54,14 @@ SRF_TEST(urdf_parses_tree_and_geometry) {
   CHECK(base != nullptr);
   if (base != nullptr) {
     CHECK_EQ(1u, base->collisions.size());
-    CHECK(base->collisions[0].geometry.type == srf::UrdfGeometryType::Box);
+    CHECK(base->collisions[0].geometry.type == srf_engine::UrdfGeometryType::Box);
     CHECK_NEAR(0.2, base->collisions[0].geometry.size[0], 1e-12);
   }
   const auto* wheel = robot.find_link("wheel_link");
   CHECK(wheel != nullptr);
   if (wheel != nullptr) {
     CHECK_EQ(1u, wheel->visuals.size());
-    CHECK(wheel->visuals[0].geometry.type == srf::UrdfGeometryType::Cylinder);
+    CHECK(wheel->visuals[0].geometry.type == srf_engine::UrdfGeometryType::Cylinder);
     CHECK_NEAR(0.03, wheel->visuals[0].geometry.radius, 1e-12);
   }
   bool found_movable = false;
@@ -75,7 +75,7 @@ SRF_TEST(urdf_parses_tree_and_geometry) {
 
 SRF_TEST(urdf_inline_visual_material_color) {
   // visual 안에 색을 직접 적은 재질도 읽고, 같은 이름의 최상위 재질이 우선한다.
-  const auto robot = srf::parse_urdf(R"(
+  const auto robot = srf_engine::parse_urdf(R"(
 <robot name="m">
   <material name="grey"><color rgba="0.5 0.5 0.5 1"/></material>
   <link name="a">
@@ -91,32 +91,32 @@ SRF_TEST(urdf_inline_visual_material_color) {
 
 SRF_TEST(urdf_xacro_namespace_substitution) {
   const std::string text = R"(<robot name="x"><link name="${robot_name}base"/></robot>)";
-  const auto robot = srf::parse_urdf(text, {{"robot_name", "tb3_"}});
+  const auto robot = srf_engine::parse_urdf(text, {{"robot_name", "tb3_"}});
   CHECK_EQ(std::string("tb3_base"), robot.links[0].name);
-  CHECK_THROWS_AS(srf::parse_urdf(text), srf::UrdfError);
+  CHECK_THROWS_AS(srf_engine::parse_urdf(text), srf_engine::UrdfError);
 }
 
 SRF_TEST(urdf_validation_errors) {
-  CHECK_THROWS_AS(srf::parse_urdf("<not_robot/>"), srf::UrdfError);
-  CHECK_THROWS_AS(srf::parse_urdf("<robot name='x'></robot>"), srf::UrdfError);
-  CHECK_THROWS_AS(srf::parse_urdf(R"(
+  CHECK_THROWS_AS(srf_engine::parse_urdf("<not_robot/>"), srf_engine::UrdfError);
+  CHECK_THROWS_AS(srf_engine::parse_urdf("<robot name='x'></robot>"), srf_engine::UrdfError);
+  CHECK_THROWS_AS(srf_engine::parse_urdf(R"(
 <robot name="x">
   <link name="a"/>
   <link name="a"/>
 </robot>)"),
-                  srf::UrdfError);
-  CHECK_THROWS_AS(srf::parse_urdf(R"(
+                  srf_engine::UrdfError);
+  CHECK_THROWS_AS(srf_engine::parse_urdf(R"(
 <robot name="x">
   <link name="a"/>
   <link name="b"/>
   <joint name="j" type="fixed"><parent link="a"/><child link="b"/></joint>
   <joint name="j" type="fixed"><parent link="a"/><child link="b"/></joint>
 </robot>)"),
-                  srf::UrdfError);
-  CHECK_THROWS_AS(srf::parse_urdf(R"(
+                  srf_engine::UrdfError);
+  CHECK_THROWS_AS(srf_engine::parse_urdf(R"(
 <robot name="x">
   <link name="a"/>
   <joint name="j" type="fixed"><parent link="a"/><child link="missing"/></joint>
 </robot>)"),
-                  srf::UrdfError);
+                  srf_engine::UrdfError);
 }

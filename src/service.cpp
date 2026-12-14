@@ -1,9 +1,9 @@
-#include "srf/service.hpp"
+#include "srf_engine/service.hpp"
 
 #include <algorithm>
 #include <vector>
 
-namespace srf {
+namespace srf_engine {
 
 void ServiceServer::destroy() {
   auto service = service_.lock();
@@ -121,4 +121,4 @@ void ServiceRegistry::shutdown() {
   notify_change(state_);
 }
 
-}  // namespace srf
+}  // namespace srf_engine

@@ -1,4 +1,4 @@
-#include "srf/control/control_manager.hpp"
+#include "srf_engine/control/control_manager.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -6,9 +6,9 @@
 #include <limits>
 #include <utility>
 
-#include "srf/time/time.hpp"
+#include "srf_engine/time/time.hpp"
 
-namespace srf::control {
+namespace srf_engine::control {
 
 namespace {
 
@@ -241,4 +241,4 @@ double ControlManager::next_due() const {
   return due;
 }
 
-}  // namespace srf::control
+}  // namespace srf_engine::control

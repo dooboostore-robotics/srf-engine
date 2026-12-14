@@ -1,12 +1,12 @@
-#include "srf/context.hpp"
+#include "srf_engine/context.hpp"
 
-#include "srf/control/control_manager.hpp"
-#include "srf/sensor/sensor_manager.hpp"
+#include "srf_engine/control/control_manager.hpp"
+#include "srf_engine/sensor/sensor_manager.hpp"
 
 #include <memory>
 #include <utility>
 
-namespace srf {
+namespace srf_engine {
 
 Context::Context() : Context(Options{}) {}
 
@@ -65,4 +65,4 @@ void Context::shutdown() {
   executor_->shutdown();
 }
 
-}  // namespace srf
+}  // namespace srf_engine

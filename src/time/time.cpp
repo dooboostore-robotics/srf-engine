@@ -1,10 +1,10 @@
-#include "srf/time/time.hpp"
+#include "srf_engine/time/time.hpp"
 
 #include <chrono>
 #include <stdexcept>
 #include <utility>
 
-namespace srf {
+namespace srf_engine {
 
 double SystemTimeSource::now() const {
   const auto since_epoch = std::chrono::system_clock::now().time_since_epoch();
@@ -49,4 +49,4 @@ void SimulatedTimeSource::set(double time) {
 
 void SimulatedTimeSource::advance(double dt) { set(now() + dt); }
 
-}  // namespace srf
+}  // namespace srf_engine
