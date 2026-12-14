@@ -98,6 +98,7 @@ Add the engine before any other srf library: they all use the `srf::core` that i
 - **`No CMAKE_CXX_COMPILER could be found`** — the compiler is missing: `build-essential` (Ubuntu) or the Command Line Tools (macOS).
 - **Strange errors after switching compilers or CMake versions** — the build directory caches them; configure into a new directory (`cmake -S . -B build2 …`) or delete `build/`.
 - **Race detection** — see [Tests](#tests) for the ThreadSanitizer / AddressSanitizer builds.
+- **The machine slows to a crawl or the compiler gets killed during the build** — with the default Makefile generator, `-j` without a number starts every compile job at once. Use `cmake --build build -j 4`, or configure with `-G Ninja`, which picks a sensible number by itself.
 
 ## First node
 
