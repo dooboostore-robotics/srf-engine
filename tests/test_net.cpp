@@ -193,7 +193,7 @@ SRF_TEST(net_peer_roundtrip_topics_and_teleop) {
 }
 
 SRF_TEST(net_peer_teleop_receive_remap) {
-  // 로봇은 원격 cmd_vel을 cmd_vel_teleop으로 받는다 (srf-default-ws/engine/main.cpp와 같은 설정).
+  // 로봇은 원격 cmd_vel을 cmd_vel_teleop으로 받는다 (default-ws/engine/main.cpp와 같은 설정).
   auto server_options = peer_server_options("robot");
   server_options.network.receive_remap["cmd_vel"] = "cmd_vel_teleop";
   srf::Context server_context(server_options);

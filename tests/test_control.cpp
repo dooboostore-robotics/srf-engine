@@ -611,7 +611,7 @@ SRF_TEST(arm_servo_follows_and_releases) {
   CHECK_NEAR(tip.z, reached.z, 1e-4);
 }
 
-// joint1 원점을 z축 180° 돌린 팔 (q1 = 0 이 몸 뒤를 본다 — srf-recycling-ws 2026-12-09): 폐형해가 그대로 쓰이고 FK 와 맞는다
+// joint1 원점을 z축 180° 돌린 팔 (q1 = 0 이 몸 뒤를 본다 — recycling-ws 2026-12-09): 폐형해가 그대로 쓰이고 FK 와 맞는다
 SRF_TEST(arm_chain_ik_rotated_joint1_origin) {
   std::string urdf = kOpenManipulatorUrdf;
   const std::string from = R"(<origin xyz="0.012 0 0.017" rpy="0 0 0"/><axis xyz="0 0 1"/>)";
