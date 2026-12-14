@@ -5,12 +5,12 @@ Thank you for helping out! srf-engine is the core library of the srf framework (
 [dooboostore-robotics](https://github.com/dooboostore-robotics) organization.
 
 The srf repositories are developed together in
-[srf-examples](https://github.com/dooboostore-robotics/srf-examples), where each one is a git submodule under `srf-libs/`.
+[srf-examples](https://github.com/dooboostore-robotics/srf-examples), where each one is a git submodule under `libs/`.
 You can work in this repository on its own, or inside that workspace:
 
 ```bash
 git clone --recurse-submodules https://github.com/dooboostore-robotics/srf-examples.git
-cd srf-examples/srf-libs/srf-engine
+cd srf-examples/libs/srf-engine
 ```
 
 Please read and follow our [Code of Conduct](CODE_OF_CONDUCT.md).
