@@ -27,9 +27,11 @@
 
 #include "srf/context.hpp"
 #include "srf/node.hpp"
-#include "srf/simulator/worlds/maze_world.hpp"
 #include "srf/net/topic_codec.hpp"
 #include "srf/tf/tf.hpp"
+#ifdef SRF_PERF_WITH_SIMULATOR
+#include "srf/simulator/worlds/maze_world.hpp"
+#endif
 #ifdef SRF_PERF_WITH_BAG
 #include <filesystem>
 
@@ -398,6 +400,7 @@ void tf_lookup(const Options& options) {
   (void)sum;
 }
 
+#ifdef SRF_PERF_WITH_SIMULATOR
 void lidar_rays(const Options& options) {
   srf::simulator::MazeWorld world(0);
   std::vector<double> angles(360);
@@ -412,6 +415,7 @@ void lidar_rays(const Options& options) {
   }
   add({"sim.lidar_360", "us/scan", seconds_since(start) / count * 1e6, -1, -1, "maze world"});
 }
+#endif
 
 // ---------------------------------------------------------------------------
 // 프로세스 사이 (fork한 에코 피어 + TCP loopback)
@@ -681,7 +685,9 @@ int main(int argc, char** argv) {
     timer_jitter(options, 1000.0, 4);
   });
   run("tf.", [&] { tf_lookup(options); });
-  run("sim.", [&] { lidar_rays(options); });
+#ifdef SRF_PERF_WITH_SIMULATOR
+  run("sim.", [&] { lidar_rays(options); });  // needs srf-simulator
+#endif
   if (!options.json.empty()) {
     write_json(options.json);
   }
