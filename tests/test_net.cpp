@@ -790,7 +790,14 @@ SRF_TEST(net_peer_relay_chain_and_ring_deliver_once) {
            std::chrono::steady_clock::now() < deadline) {
       std::this_thread::sleep_for(50ms);
     }
-    const auto settled = duplicates();
+    // The first copies dropped are not all of them: under load, copies taking the long way round the ring
+    // are still in flight. Wait until the count stops changing, then check that it stays there.
+    auto settled = duplicates();
+    for (std::uint64_t last = ~std::uint64_t{0}; settled != last && std::chrono::steady_clock::now() < deadline;) {
+      last = settled;
+      std::this_thread::sleep_for(300ms);
+      settled = duplicates();
+    }
     std::this_thread::sleep_for(500ms);
     std::fprintf(stderr, "%s: a=%d b=%d c=%d duplicates=%llu\n", ring ? "ring" : "chain", got_a.load(), got_b.load(),
                  got_c.load(), static_cast<unsigned long long>(duplicates()));
