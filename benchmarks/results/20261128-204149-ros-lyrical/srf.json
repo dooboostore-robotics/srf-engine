@@ -1,0 +1,28 @@
+{
+  "framework": "srf",
+  "results": [
+    {"name": "net.rtt_64B", "unit": "us", "value": 55, "p99": 142.417, "max": 407.541, "note": "two processes, TCP loopback"},
+    {"name": "net.rtt_1KiB", "unit": "us", "value": 56.25, "p99": 99.125, "max": 419.083, "note": "two processes, TCP loopback"},
+    {"name": "net.rtt_64KiB", "unit": "us", "value": 202.917, "p99": 308.708, "max": 623.5, "note": "two processes, TCP loopback"},
+    {"name": "net.rtt_1MiB", "unit": "us", "value": 1850.96, "p99": 2708.42, "max": 3471.12, "note": "two processes, TCP loopback"},
+    {"name": "net.rtt_64B_under_camera", "unit": "us", "value": 310.167, "p99": 6285.83, "max": 8456, "note": "command ping while streaming 1 MiB images at 10 fps"},
+    {"name": "net.throughput_1KiB", "unit": "Mmsg/s", "value": 0.90387, "note": "200000/200000 delivered, 882 MiB/s"},
+    {"name": "net.throughput_64KiB", "unit": "Mmsg/s", "value": 0.0309665, "note": "10000/10000 delivered, 1935 MiB/s"},
+    {"name": "net.rpc_rtt", "unit": "us", "value": 70.167, "p99": 119.375, "max": 456.875, "note": "service call, two processes"},
+    {"name": "intra.publish_deliver", "unit": "ns/msg", "value": 130.208, "note": "inline, Publisher handle, callback included (2000000)"},
+    {"name": "intra.throughput_pool4", "unit": "Mmsg/s", "value": 4.16062, "note": "4 workers, all delivered (500000)"},
+    {"name": "intra.publish_deliver_recording", "unit": "ns/msg", "value": 326.223, "note": "+ bag Recorder: 1000001 recorded, 0 dropped (1000000 delivered)"},
+    {"name": "intra.publish_parallel4", "unit": "Mmsg/s", "value": 20.6489, "note": "4 threads, each its own topic, inline delivery"},
+    {"name": "intra.rtt_pool4", "unit": "us", "value": 32.208, "p99": 59.917, "max": 218.917, "note": "ping-pong between two nodes, 4 workers"},
+    {"name": "codec.encode_scan_360", "unit": "ns/msg", "value": 644.74, "note": "LaserScan 360 ranges + intensities"},
+    {"name": "codec.decode_scan_360", "unit": "ns/msg", "value": 715.272, "note": "LaserScan 360 ranges + intensities"},
+    {"name": "codec.encode_odom", "unit": "ns/msg", "value": 154.259, "note": "Odometry (2 x 36 covariance)"},
+    {"name": "intra.fanout_1MiB_x10", "unit": "us/msg", "value": 1.19218, "note": "inline, 10 subscribers, new message each publish, delivery only (200000)"},
+    {"name": "intra.fanout_1MiB_x10_reuse", "unit": "us/msg", "value": 1.13112, "note": "same shared message, zero-copy"},
+    {"name": "timer.jitter_100Hz", "unit": "us", "value": 134.542, "p99": 7026.38, "max": 9022.88, "note": "|period error|, single thread, 3s"},
+    {"name": "timer.jitter_1kHz", "unit": "us", "value": 31.917, "p99": 2965.29, "max": 8901.25, "note": "|period error|, single thread, 3s"},
+    {"name": "timer.jitter_1kHz_pool4", "unit": "us", "value": 81.375, "p99": 3477.04, "max": 8201.62, "note": "|period error|, worker pool, 3s"},
+    {"name": "tf.lookup", "unit": "ns/op", "value": 444.536, "note": "300 samples, latest"},
+    {"name": "sim.lidar_360", "unit": "us/scan", "value": 45.8536, "note": "maze world"}
+  ]
+}

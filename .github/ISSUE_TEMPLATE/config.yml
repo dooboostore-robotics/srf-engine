@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/dooboostore-robotics/srf-engine/security/advisories/new
+    about: Please report vulnerabilities privately, not in a public issue.
+  - name: Documentation
+    url: https://github.com/dooboostore-robotics/srf-engine/tree/main/docs
+    about: Read the documentation before opening an issue.

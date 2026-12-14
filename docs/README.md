@@ -1,0 +1,787 @@
+# SRF Engine Guide — Core Concepts
+
+The SRF engine (this repo, library `srf_core`, CMake target `srf::core`) is a robot framework core that uses **only the C++ standard library + pthread**. This document walks through the concepts you need to write nodes, in order. If you have used ROS 2, the names and semantics are nearly identical, so it will read quickly; if you are new, just read from the top.
+
+> Everything described here is based on the [`include/srf/**`](../include/srf/) headers and the [`src/**`](../src/) implementation. Ready-made nodes (SLAM, maps, navigation …) are in the [built-in node list](nodes/README.md).
+
+## Contents
+
+- [Overview](#overview)
+- [Context · App · Node](#context--app--node)
+- [Topics and QoS](#topics-and-qos)
+- [Executor and Strand (execution model)](#executor-and-strand-execution-model)
+- [Timers and time](#timers-and-time)
+- [Parameters](#parameters)
+- [Services](#services)
+- [Actions](#actions)
+- [TF (coordinate transforms)](#tf-coordinate-transforms)
+- [URDF](#urdf)
+- [Messages (srf::msgs)](#messages-srfmsgs)
+- [Logging and rosout](#logging-and-rosout)
+- [Extensions](#extensions)
+- [srf/util helpers](#srfutil-helpers)
+- [Multiple processes · multiple machines](#multiple-processes--multiple-machines)
+
+---
+
+## Overview
+
+```mermaid
+flowchart TB
+    APP["srf::App<br/>(bootstrap)"] --> CTX["srf::Context<br/>(shared by all nodes)"]
+    APP --> EXT["Extensions<br/>(ROS 2 bridge, bag recording …)"]
+    APP --> NODES["Nodes<br/>(derive from srf::Node)"]
+    CTX --> EXE["Executor<br/>worker thread pool (0 = inline)"]
+    CTX --> TOP["TopicRegistry<br/>topic name → channel"]
+    CTX --> SRV["ServiceRegistry<br/>service name → handler"]
+    CTX --> TIM["TimerManager<br/>timer schedule"]
+    CTX --> PAR["ParameterManager<br/>per-node parameters"]
+    CTX --> TS["TimeSource<br/>real / simulated time"]
+    CTX -.-> NET["PeerNetwork (optional)<br/>TCP to other SRF processes"]
+    NODES -- "subscribe / publish" --> TOP
+    NODES -- "create_service / call_service" --> SRV
+    NODES -- "create_timer" --> TIM
+    NODES -- "declare_parameter" --> PAR
+```
+
+| Concept | In one line | Header |
+|---|---|---|
+| Context | Bundles the executor, topics, services, timers, parameters and time. Every node belongs to exactly one Context | [`context.hpp`](../include/srf/context.hpp) |
+| App | Creates the Context, creates and owns the nodes, cleans up on destruction | [`app.hpp`](../include/srf/app.hpp) |
+| Node | Base class you derive from. Creates subscriptions, publishers, timers, services and parameters | [`node.hpp`](../include/srf/node.hpp) |
+| Topic / QoS | Named message channel. Shares a `shared_ptr<const T>` with no copies | [`topic.hpp`](../include/srf/topic.hpp), [`qos.hpp`](../include/srf/qos.hpp) |
+| Executor / Strand | Shared worker pool + one serial queue per node | [`executor.hpp`](../include/srf/executor.hpp) |
+| Timer / TimeSource | Periodic callbacks, real and simulated time | [`time/timer.hpp`](../include/srf/time/timer.hpp), [`time/time.hpp`](../include/srf/time/time.hpp) |
+| Parameter | Declared settings, validators, change callbacks, remote services | [`parameter.hpp`](../include/srf/parameter.hpp) |
+| Service | Synchronous request-response | [`service.hpp`](../include/srf/service.hpp) |
+| Action | Long-running task with Goal / Feedback / Result | [`action.hpp`](../include/srf/action.hpp) |
+| TF | Coordinate frame tree and transform history | [`tf/tf.hpp`](../include/srf/tf/tf.hpp), [`tf/tf_ros.hpp`](../include/srf/tf/tf_ros.hpp) |
+
+---
+
+## Context · App · Node
+
+### The smallest program
+
+```cpp
+#include <atomic>
+#include <chrono>
+#include <csignal>
+#include <thread>
+
+#include "srf/app.hpp"
+
+class Talker : public srf::Node {
+ public:
+  explicit Talker(srf::Context& context) : Node(context, "talker") {
+    rate_ = declare_parameter<double>("rate", 10.0, [](double hz) { return hz > 0.0; });
+    chatter_ = create_publisher<srf::msgs::String>("chatter");
+    timer_ = create_timer(1.0 / rate_.value(), [this] {
+      chatter_.publish(srf::msgs::String{"hello " + std::to_string(count_++)});  // no lock needed for count_
+    });
+  }
+
+ private:
+  srf::Parameter<double> rate_;
+  srf::Publisher<srf::msgs::String> chatter_;
+  srf::Timer timer_;
+  int count_ = 0;
+};
+
+std::atomic<bool> running{true};
+
+int main() {
+  std::signal(SIGINT, [](int) { running = false; });
+  srf::App app([](srf::Context& context) {
+    std::vector<std::unique_ptr<srf::Node>> nodes;
+    nodes.push_back(std::make_unique<Talker>(context));
+    return nodes;
+  });
+  while (running) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+}  // destroying app cleans up timers, subscriptions and the network
+```
+
+### Context
+
+`srf::Context` holds everything the nodes share. Create it with `Context::Options`.
+
+| `Options` field | Default | Meaning |
+|---|---|---|
+| `executor_threads` | `0` | Number of worker threads. **0 means the inline executor** (deterministic; for simulation and tests) |
+| `time_source` | none → `SystemTimeSource` | Time source. Pass a `SimulatedTimeSource` for simulated time |
+| `parameters` | `{}` | Initial parameters `{node_name: {parameter: value}}` |
+| `publish_parameter_events` | `true` | Publish parameter declarations and changes on the `parameter_events` topic |
+| `name` | `"srf"` | Name of this Context |
+| `network` | off | [PeerNetwork](peer-network.md) settings |
+
+`context.now()` is the current time (seconds, `double`); `context.node_names()` returns the registered node names. **Node names must be unique within a Context** (a duplicate throws: "if you create several instances of the same class, give each its own name").
+
+### App
+
+`srf::App` creates the Context and uses the function you pass to create and own the nodes.
+
+```cpp
+srf::App app(create_nodes);                                   // no network
+srf::App app(create_nodes, options);                          // Context::Options
+srf::App app(create_nodes, options, srf::extensions(...));    // + extensions
+srf::App app(create_nodes, {"192.168.0.12:9100"}, 9100);      // peer list + listen on this side too
+srf::App app(create_nodes, network);                          // net::PeerNetworkOptions
+```
+
+Lifecycle:
+
+```mermaid
+sequenceDiagram
+    participant M as main
+    participant A as App
+    participant C as Context
+    participant E as Extensions
+    participant N as Nodes
+    M->>A: App(create_nodes, options, extensions)
+    A->>C: create Context (executor, topics, …, network)
+    A->>E: start(context) — before the nodes
+    A->>N: create_nodes(context)
+    A->>E: ready() — after all nodes exist
+    Note over M,N: running (the executor runs the callbacks)
+    M->>A: ~App() or shutdown()
+    A->>E: shutdown() — before the nodes
+    A->>N: destroy nodes (clean up timers, subscriptions, services)
+    A->>C: shut down Context (network → timers → services → topics → executor join)
+```
+
+### Node
+
+```cpp
+Node(Context& context, std::string name = {}, std::map<std::string, ParamValue> parameters = {});
+```
+
+- If `name` is empty, `node_1`, `node_2` … is assigned.
+- `parameters` are this node's initial parameters ([Parameters](#parameters)).
+- On construction the node gets a `log_level` parameter and the 5 [parameter services](#parameter-services).
+- Subscriptions, timers and services the node creates are cleaned up when the node is destroyed (or on `shutdown()`).
+
+| Method | What it does |
+|---|---|
+| `subscribe<T>(topic, callback, qos = QOS_DEFAULT, group = MutuallyExclusive)` | Subscribe |
+| `create_publisher<T>(topic, qos = QOS_DEFAULT)` | Publisher handle (for frequently published topics) |
+| `publish<T>(topic, message, qos = QOS_DEFAULT)` | One-off publish (value or `shared_ptr<const T>`) |
+| `create_timer(period, callback, group = MutuallyExclusive)` | Periodic callback |
+| `create_service<Req, Res>(name, handler)` | Service server |
+| `call_service<Req, Res>(name, request)` | Service call (synchronous) |
+| `declare_parameter<T>(name, default, validator = {}, on_change = {})` | Declare a parameter |
+| `get_parameter(name)` / `get_parameter_as<T>(name)` / `set_parameter(name, value)` | Read / write parameters |
+| `logger()` | Node logger ([Logging](#logging-and-rosout)) |
+| `now()` / `name()` / `context()` | Time, name, Context |
+
+---
+
+## Topics and QoS
+
+### Publishing and subscribing
+
+```cpp
+// Subscribe: callbacks run one at a time on the node's queue
+subscribe<srf::msgs::LaserScan>("scan", [this](const srf::msgs::LaserScan& scan) { on_scan(scan); },
+                                srf::QOS_SENSOR_DATA);
+
+// One-off publish (looks up the name every time)
+publish("cmd_vel", twist, srf::QOS_COMMAND);
+
+// Frequent publishing: create a handle once and skip the name lookup
+auto pub = create_publisher<srf::msgs::Twist>("cmd_vel", srf::QOS_COMMAND);
+pub.publish(twist);
+```
+
+```mermaid
+flowchart LR
+    P["publish(shared_ptr&lt;const T&gt;)"] --> CH["Channel (one topic)<br/>fixed type · latched history"]
+    CH --> Q1["Subscription A queue<br/>(up to depth)"]
+    CH --> Q2["Subscription B queue"]
+    CH --> H["Publish hooks<br/>(PeerNetwork · bag)"]
+    Q1 -- "drain (node A queue)" --> CA[Callback A]
+    Q2 -- "drain (node B queue)" --> CB[Callback B]
+```
+
+- **No copies.** All subscribers share a single `shared_ptr<const T>`. There are no copies regardless of subscriber count.
+- **A topic's type is fixed by the first type used.** Publishing or subscribing with a different type throws `"topic 'x' is A, got B"`.
+- Messages for one subscription are processed **in order** (no thread per subscription; only a single drain task is queued).
+- If a callback throws, the exception is printed to stderr and the next message is processed.
+- `Subscription<T>` handle: `cancel()`, `dropped()` (messages discarded on overflow), `delivered()`, `valid()`.
+
+### QoS
+
+```cpp
+struct QoS {
+  std::optional<std::size_t> depth;           // queue depth (empty = KEEP_ALL)
+  Durability durability = Durability::Volatile; // TransientLocal = latch
+};
+```
+
+| Profile | depth | Latch | Use |
+|---|---:|:---:|---|
+| `QOS_DEFAULT` | 10 | | Ordinary topics (rmw default) |
+| `QOS_SENSOR_DATA` | 5 | | Sensors. Slow subscribers drop old values |
+| `QOS_COMMAND` | 1 | | Values where **only the latest** matters, like velocity commands (SRF-specific) |
+| `QOS_LATCHED` | 1 | ✓ | Values late subscribers must still get, like maps and robot models |
+| `QOS_TF` | 100 | | `tf` |
+| `QOS_TF_STATIC` | 100 | ✓ | `tf_static` (100 because several publishers share one history) |
+| `QOS_PARAMETER_EVENTS` | 1000 | | `parameter_events` |
+| `QOS_KEEP_ALL` | none | | Events that must not be lost (action status and results). Watch memory |
+
+- **Subscriber depth**: when more messages than depth are waiting, **the oldest is dropped** (`dropped()` increments).
+- **Publisher latch**: publishing with `TransientLocal` makes the channel remember the last depth messages.
+- **For a late subscriber to receive the remembered values, the subscription must also use a latched QoS.** The code hands over the history at subscribe time only if the subscriber's QoS is latched.
+
+```mermaid
+sequenceDiagram
+    participant MS as map_server
+    participant CH as map channel
+    participant C as cartographer (starts later)
+    MS->>CH: publish(map, QOS_LATCHED) — kept in history
+    Note over CH: no subscribers yet
+    C->>CH: subscribe("map", …, QOS_LATCHED)
+    CH-->>C: remembered map delivered immediately
+    C->>CH: what if it were subscribe("map", …, QOS_DEFAULT)?
+    Note over C,CH: history not delivered — only from the next publish
+```
+
+- There is no Reliability setting (BEST_EFFORT/RELIABLE). Within a process delivery goes through queues, and between processes it goes over TCP, so there is nowhere to make the distinction.
+
+---
+
+## Executor and Strand (execution model)
+
+```
+node A queue: [a1, a2, a3] ─┐
+node B queue: [b1]         ─┼─▶ Executor shared queue ─▶ N worker threads
+node C queue: [c1, c2]     ─┘
+```
+
+- The only threads are the single `Executor` worker pool (`Context::Options::executor_threads`).
+- Each node has one **serial queue (`Strand`)**. It is not a thread, just a queue and a "running" flag. A node's work is placed on the shared queue **one item at a time**. Therefore:
+  - Subscription and timer callbacks within one node **never run concurrently** → node members need no locks.
+  - Different nodes run **in parallel** on the same pool.
+  - Waiting work stays in the queue and does not occupy a worker thread.
+
+```mermaid
+sequenceDiagram
+    participant T as Publishing thread
+    participant S as Node A's Strand
+    participant X as Executor queue
+    participant W as Worker
+    T->>S: post(a1)
+    S->>X: was empty → enqueue one drain task
+    T->>S: post(a2) — already running → only appended to the queue
+    X->>W: drain
+    W->>W: run a1
+    W->>W: run a2 (continues in the same drain)
+    W-->>S: clear the running flag when the queue is empty
+```
+
+### CallbackGroup
+
+```cpp
+enum class CallbackGroup { MutuallyExclusive, Reentrant };
+```
+
+- Default `MutuallyExclusive`: goes through the node's queue (as described above).
+- `Reentrant`: skips the queue and goes straight to the Executor. Use it **only for callbacks that need parallelism**. The typical example is `TransformListener`: while a node callback waits in `lookup_transform(..., timeout)`, TF updates queued behind it on the same queue would be blocked and the lookup would always time out.
+
+### Inline mode (`executor_threads = 0`)
+
+- `post()` runs the work immediately on the calling thread. No threads and no lock waits, so it is **deterministic** (simulation, tests).
+- Publishing to your own node from inside a callback does not re-enter; the work runs after the current callback finishes.
+
+### What runs outside the queue (may need locks)
+
+| What | Which thread |
+|---|---|
+| Service handlers | **The caller's thread** (not queued, to avoid deadlocks on synchronous calls) |
+| Action `execute` | The action server's dedicated worker thread |
+| Parameter `on_change` | The thread that called `set` (e.g. the caller of the parameter service) |
+| `Reentrant` callbacks | Any worker |
+
+If these and queued callbacks touch **the same members**, protect them with a `std::mutex`. The built-in nodes do this too.
+
+---
+
+## Timers and time
+
+```cpp
+timer_ = create_timer(0.1, [this] { tick(); });   // every 0.1 s, on the node's queue
+timer_.cancel();                                   // safe to call more than once
+timer_.calls(); timer_.missed(); timer_.period();
+```
+
+- The period (`period`, seconds) must be greater than 0 and cannot be changed after creation (create a new timer).
+- The first call happens at creation time + `period`.
+- **A timer never overlaps with itself.** If a long callback misses the next tick, that tick is skipped and counted in `missed()`. If time jumps ahead, the callback is called once and the rest are counted as `missed` — **the phase is preserved**.
+- Real time: a **single** scheduler thread sleeps until the nearest deadline and wakes up (no thread per timer). Short callbacks run directly on the scheduler thread when the node's queue is empty, to reduce latency.
+- Simulated time: the thread that calls `set`/`advance` evaluates deadlines on the spot (no scheduler thread; deterministic).
+
+### Time sources
+
+| Class | `now()` | Advances |
+|---|---|---|
+| `SystemTimeSource` (default) | Wall-clock seconds | On its own |
+| `SimulatedTimeSource(start = 0)` | Time set by the simulator | Only via `set(t)` / `advance(dt)` |
+
+```cpp
+auto clock = std::make_shared<srf::SimulatedTimeSource>();
+srf::Context::Options options;
+options.time_source = clock;          // same role as ROS use_sim_time
+srf::Context context(options);        // executor_threads = 0 → fully deterministic
+// ...
+clock->advance(0.01);                 // timers that came due run right here
+```
+
+---
+
+## Parameters
+
+### Declaring
+
+```cpp
+auto speed = declare_parameter<double>("max_speed", 0.5,
+    [](double v) { return v > 0.0; },                 // validator (false = reject)
+    [this](double v) { logger().info("max_speed=%.2f", v); });  // change callback
+speed.value();   // always the current value
+double s = speed; // implicit conversion also works
+speed.set(0.7);
+```
+
+- Value types (`ParamValue`): `bool`, `int64`, `double`, `string`, and a `vector` of each.
+- An `int` literal as in `declare_parameter("n", 3)` is declared as `int64`; `"text"` is declared as `string`.
+- Declaring the same name twice throws `ParameterAlreadyDeclaredError`.
+
+### Initial values and precedence
+
+```mermaid
+flowchart LR
+    D["Default in code"] --> N{"In the node constructor's parameters<br/>{name: value}?"}
+    N -- yes --> V1[that value]
+    N -- no --> V0[default]
+    V1 & V0 --> O{"In Context::Options::parameters<br/>{node: {name: value}}?"}
+    O -- yes --> V2["that value (highest priority)"]
+    O -- no --> KEEP[previous value]
+    V2 & KEEP --> CHK{"Same type as the default<br/>and passes the validator?"}
+    CHK -- no --> ERR["Exception: ParameterTypeError /<br/>ParameterRejectedError"]
+    CHK -- yes --> OK[declared · parameter_events published]
+```
+
+- When an override exists, **the default itself must also pass the validator** (to catch broken declarations).
+- `context.parameters().unused_overrides()` finds initial values that no node declared (typos).
+
+### Changing
+
+`set` order: declared? → same type? (`ParameterTypeError`) → validator (`ParameterRejectedError`) → store value → call `on_change` → publish `parameter_events`.
+
+- **`on_change` is called even if the value is unchanged** (no event is published).
+- `on_change` runs on the thread that called `set` ([outside the queue](#what-runs-outside-the-queue-may-need-locks)).
+
+### Parameter services
+
+Every node automatically gets 5 services with the same names as ROS 2 (`srf::msgs::rcl_interfaces`).
+
+| Service | Request → response |
+|---|---|
+| `<node>/get_parameters` | `GetParametersRequest{names}` → `GetParametersResponse{values}` (unknown names get `type=NotSet`) |
+| `<node>/set_parameters` | `SetParametersRequest{parameters}` → `SetParametersResponse{results}` (one by one, failure `reason`) |
+| `<node>/set_parameters_atomically` | Same. If any fails, earlier changes are rolled back (`on_change` may be called again then) |
+| `<node>/list_parameters` | `ListParametersRequest{prefixes, depth}` → `ListParametersResponse{result}` |
+| `<node>/describe_parameters` | `DescribeParametersRequest{names}` → `DescribeParametersResponse{descriptors}` (name, type) |
+
+```cpp
+#include "srf/parameter_rpc.hpp"
+using namespace srf::msgs::rcl_interfaces;
+
+SetParametersRequest request;
+request.parameters.push_back({"enabled", srf::parameter_value_message(srf::ParamValue{false})});
+auto response = call_service<SetParametersRequest, SetParametersResponse>("collision_monitor/set_parameters", request);
+```
+
+`parameter_value_message` / `param_value_from_message` convert between `ParamValue` and the wire message. When connected over the network, parameters of nodes in other processes are changed the same way.
+
+### parameter_events and log_level
+
+- Every declaration and change publishes `ParameterEvent{node, name, declared, old_value, new_value}` on the `parameter_events` topic (`QOS_PARAMETER_EVENTS`) (disabled with `publish_parameter_events=false`).
+- Every node has a `log_level` parameter (string, default `"INFO"`; `DEBUG`, `INFO`, `WARN`, `ERROR`, `FATAL`), so the log level can be changed at runtime.
+
+---
+
+## Services
+
+```cpp
+// Server
+create_service<srf::msgs::SetBoolRequest, srf::msgs::SetBoolResponse>(
+    "enable", [this](const srf::msgs::SetBoolRequest& request) {
+      enabled_ = request.data;              // note: runs on the caller's thread
+      return srf::msgs::SetBoolResponse{true, "ok"};
+    });
+
+// Client (synchronous)
+auto response = call_service<srf::msgs::SetBoolRequest, srf::msgs::SetBoolResponse>("enable", {true});
+```
+
+```mermaid
+sequenceDiagram
+    participant C as Caller
+    participant R as ServiceRegistry
+    participant H as Local handler
+    participant P as PeerNetwork
+    C->>R: call<Req, Res>("enable", req)
+    alt local server exists
+        R->>H: runs immediately on the calling thread
+        H-->>C: Res (handler exceptions propagate as-is)
+    else no local server, network available
+        R->>P: to a remote peer (response matched by request_id, default 5 s timeout)
+        P-->>C: Res
+    else nowhere
+        R-->>C: ServiceNotFoundError
+    end
+```
+
+- One service name has **one** server only (a second registration throws).
+- If the request/response types differ from the server's, `ServiceTypeError`.
+- Calls are synchronous and the handler runs on **the calling thread**, so use an [action](#actions) for long-running work.
+- A service handler may call other services (it is not queued, so there is no deadlock — [map_catalog](nodes/map_catalog.md) does this).
+
+---
+
+## Actions
+
+Like ROS 2 actions, these are long-running tasks with **Goal (what) → Feedback (progress) → Result (outcome)**. They can be canceled.
+
+```cpp
+#include "srf/action.hpp"
+using Goal = srf::msgs::String; using Feedback = srf::msgs::String; using Result = srf::msgs::String;
+
+// Server
+srf::ActionServer<Goal, Feedback, Result> server(
+    context, "count",
+    [](srf::ServerGoalHandle<Goal, Feedback>& handle) {
+      for (int i = 0; i < 10; ++i) {
+        if (handle.is_cancel_requested()) return Result{"stopped"};   // check for cancellation yourself
+        handle.publish_feedback(Feedback{std::to_string(i)});
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      }
+      return Result{"done"};
+    },
+    [](const Goal& goal) { return !goal.data.empty(); });              // GoalCallback: false = reject
+
+// Client
+srf::ActionClient<Goal, Feedback, Result> client(context, "count");
+auto handle = client.send_goal(Goal{"go"}, [](const Feedback& f) { /* progress */ });
+srf::ActionResult outcome = handle->result(5.0);      // wait up to 5 s
+if (outcome.status == srf::GoalStatus::Succeeded) {
+  auto value = std::any_cast<Result>(outcome.result);
+}
+handle->cancel();
+```
+
+### Structure
+
+| What | Name | Notes |
+|---|---|---|
+| Send goal | service `<action>/send_goal` | `SendGoalRequest{goal_id, goal}` → `{accepted}` |
+| Cancel | service `<action>/cancel_goal` | `{goal_id}` → `{canceled}` |
+| Feedback and result | topic `<action>/_action/event` | `QOS_KEEP_ALL` (so results are not lost) |
+
+Goal ids are `goal_<random per process>_<sequence>`, so several processes (viewer, CLI, other robots) can send to the same server without collisions. Remotely, PeerNetwork forwards the same services and topics, so the API is identical.
+
+### Execution flow
+
+```mermaid
+sequenceDiagram
+    participant C as ActionClient
+    participant S as ActionServer
+    participant W as Server worker thread
+    C->>S: send_goal (service)
+    alt GoalCallback is false / type mismatch
+        S-->>C: accepted=false → status Rejected (done immediately)
+    else accepted
+        S-->>C: accepted=true (queued)
+        S->>W: take one from the queue, execute(handle)
+        loop progress
+            W-->>C: feedback event → feedback callback
+        end
+        C->>S: cancel_goal (optional) → only sets the cancel flag
+        W-->>C: result event (Succeeded / Canceled / Aborted)
+    end
+```
+
+### States
+
+```mermaid
+stateDiagram-v2
+    [*] --> Accepted: send_goal accepted
+    [*] --> Rejected: GoalCallback false · type mismatch
+    Accepted --> Succeeded: execute returned a value (no cancel request)
+    Accepted --> Canceled: cancel was requested (returned or threw, including cancel before start)
+    Accepted --> Aborted: execute threw · client shutdown
+```
+
+### Behavior you must know
+
+- **A server runs one goal at a time**, in order, on a dedicated worker thread. A new goal does not stop the current one; it waits at the back of the queue (no preemption).
+- **Cancellation is cooperative.** `cancel_goal` only sets a flag; `execute` must check `is_cancel_requested()` and finish on its own. Canceling a goal that has not started yet ends it as `Canceled` without running it. Canceling a goal that does not exist (already finished) returns `false`.
+- If a cancel was requested, the status is `Canceled` even if `execute` returns a normal value; the returned value is included in the result.
+- If `execute` throws, the status is `Aborted` (no result value; the reason goes to stderr).
+- **If `result(timeout)` does not finish within the timeout, it returns `status = Accepted` with no result** (not an exception). It means "still running", so always check `status`. Without a `timeout` it waits until completion. Repeated calls return the same result.
+- If there is no server, `send_goal` throws `ServiceNotFoundError`.
+- Calling `shutdown()` on (or destroying) the client ends any unfinished goals as `Aborted`.
+- If the result type does not match (`any_cast` fails), the status becomes `Aborted`.
+- `ClientGoalHandle::status()` is `Accepted` until finished; `accepted()` is `true` unless `Rejected`.
+
+---
+
+## TF (coordinate transforms)
+
+Each part of a robot (map, odom, body, lidar, camera …) has its own coordinate frame. TF manages the transforms between them as a **tree** and interpolates from per-timestamp history. The conventions match tf2: a `Transform` maps "**points in the child frame into the parent frame**", and quaternions are `(x, y, z, w)`.
+
+```mermaid
+flowchart TD
+    map -- "cartographer" --> odom
+    odom -- "ekf / diff_drive_odometry" --> base_footprint
+    base_footprint -- "robot_state_publisher (tf_static)" --> base_link
+    base_link -- "tf_static" --> base_scan
+    base_link -- "tf (joint_states)" --> wheel_left_link
+```
+
+### Broadcasting
+
+```cpp
+srf::TransformBroadcaster tf(*this);              // tf (moving transforms, QOS_TF)
+srf::StaticTransformBroadcaster static_tf(*this); // tf_static (fixed transforms, latched)
+
+srf::msgs::TransformStamped t;
+t.header = {now(), "odom"};        // parent
+t.child_frame_id = "base_footprint";
+t.transform.translation = {x, y, 0.0};
+t.transform.rotation = srf::tfmath::from_yaw(yaw);
+tf.send_transform(t);              // also accepts a vector. sendTransform alias available
+```
+
+### Receiving and looking up
+
+```cpp
+srf::Buffer buffer;                              // cache_time = 10 s
+srf::TransformListener listener(buffer, *this);  // subscribes to tf · tf_static (Reentrant)
+
+auto t = buffer.lookup_transform("map", "base_scan");             // latest common time
+auto t2 = buffer.lookup_transform("map", "base_scan", stamp);     // at that time (interpolated)
+auto t3 = buffer.lookup_transform("map", "base_scan", {}, 0.5);   // if missing, wait up to 0.5 s
+bool ok = buffer.can_transform("map", "base_scan");
+auto p = buffer.transform(point_stamped, "map");                  // transform PointStamped / PoseStamped
+```
+
+`lookup_transform(target, source)` = **the transform that maps points in source into target** (= the pose of source as seen from target).
+
+| Behavior | Description |
+|---|---|
+| Moving transforms | Per-child, per-timestamp history kept for `cache_time` seconds. Times in between are interpolated (linear position, slerp rotation) |
+| Static transforms | Only one is kept, independent of time |
+| Time omitted | The **latest common time** across the moving transforms on the path |
+| `timeout > 0` | Waits up to that long for the transform to appear, then retries |
+| Parent changes | Logs a warning and discards that child's previous history |
+| Cycle | `ConnectivityException` |
+
+Exceptions (all derive from `TransformException`):
+
+| Exception | When |
+|---|---|
+| `LookupException` | Nobody has broadcast that frame yet |
+| `ConnectivityException` | The two frames are not connected in the tree / no value yet / cycle |
+| `ExtrapolationException` | Requested time is outside the history ("history is a–b s but c s was requested") |
+
+### tfmath
+
+`srf::tfmath` in [`tf/math.hpp`](../include/srf/tf/math.hpp): `from_yaw`, `yaw_of`, `from_rpy`, `to_rpy`, `from_axis_angle`, `multiply`, `rotate`, `normalize`, `conjugate`, `compose(outer, inner)`, `inverse`, `apply(t, point)`, `slerp`, `interpolate`, `kIdentity`.
+
+Topic name constants: `TF_TOPIC_NAME` (`tf`), `TF_STATIC_TOPIC_NAME` (`tf_static`), `JOINT_STATES_TOPIC_NAME` (`joint_states`), `ROBOT_DESCRIPTION_TOPIC_NAME` (`robot_description`).
+
+---
+
+## URDF
+
+```cpp
+#include "srf/urdf.hpp"
+srf::UrdfRobot robot = srf::parse_urdf(text);                       // throws srf::UrdfError on failure
+srf::UrdfRobot robot2 = srf::parse_urdf(text, {{"namespace", "r1_"}}); // xacro ${name} substitution
+```
+
+- Reads URDF XML with only the standard library and builds `UrdfRobot{name, root, links, joints, materials}`.
+- Links: `visuals` and `collisions` (`box`, `cylinder`, `sphere`, `mesh`, `xyz`/`rpy`, material).
+- Joints: `type` (`fixed`/`continuous`/`revolute`/`prismatic`/`floating`/`planar`), `parent`, `child`, `xyz`, `rpy`, `axis`, limits (`lower`/`upper`/`velocity`). `movable()` = continuous, revolute, prismatic.
+- **The structure is validated**: duplicate names, references to missing links, links with two parents, root, connectivity.
+- xacro support is limited to `${name}` argument substitution (no macros, conditionals or includes).
+
+Publishing TF from a URDF is done by [robot_state_publisher](nodes/robot_state_publisher.md).
+
+---
+
+## Messages (srf::msgs)
+
+SRF messages are plain C++ value types (`struct`s with defaults) that use **the same names and fields** as ROS messages. Time (`Time`) is `double` seconds.
+
+| Package | Types |
+|---|---|
+| std_msgs | `Header`, `String`, `Bool`, `Empty` |
+| geometry_msgs | `Vector3`, `Point`, `PointStamped`, `Quaternion`, `Pose`, `Pose2D`, `PoseStamped`, `PoseWithCovariance(Stamped)`, `Twist`, `TwistStamped`, `TwistWithCovariance`, `Transform`, `TransformStamped` |
+| nav_msgs | `Odometry`, `Path`, `OccupancyGrid`, `MapMetaData` |
+| sensor_msgs | `LaserScan`, `JointState`, `Imu`, `Image` (`jpeg`, `rgb8`, `bgr8`, `16UC1`) |
+| tf2_msgs | `TFMessage` |
+| diagnostic_msgs | `DiagnosticArray`, `DiagnosticStatus`, `KeyValue` |
+| rcl_interfaces | `Log`, parameter service messages ([`msgs/rcl_interfaces.hpp`](../include/srf/msgs/rcl_interfaces.hpp)) |
+| std_srvs | `SetBoolRequest/Response`, `TriggerRequest/Response` |
+| SRF-specific | `MapMarker`, `MapZone`, `MapMarkers` ([map_marker](nodes/map_marker.md)) |
+| nav2 / control / moveit | [`msgs/nav2_msgs.hpp`](../include/srf/msgs/nav2_msgs.hpp), [`nav2_srv.hpp`](../include/srf/msgs/nav2_srv.hpp), [`control_msgs.hpp`](../include/srf/msgs/control_msgs.hpp), [`moveit_msgs.hpp`](../include/srf/msgs/moveit_msgs.hpp) |
+
+### Type names (`message_type_name`)
+
+`srf::msgs::message_type_name<T>()` returns the same name as ROS, e.g. `"nav_msgs/Odometry"`. It is used in viewer panels, logs and error messages, and **by the network and bag to tell types apart**. Types without a registered name fall back to `typeid(T).name()` (compiler-specific).
+
+Name your own message types at global scope:
+
+```cpp
+namespace my_robot {
+struct BatteryState { double voltage = 0.0; double percent = 0.0; };
+}
+SRF_MESSAGE_NAME(my_robot::BatteryState, "my_robot/BatteryState")
+```
+
+Within one process, any C++ type can be used as a topic as-is. To send it to another process or record it, you must also register serialization functions ([PeerNetwork docs](peer-network.md), [bag docs](https://github.com/dooboostore-robotics/srf/blob/main/docs/bag.md#recording-your-own-message-types)).
+
+---
+
+## Logging and rosout
+
+```cpp
+logger().info("goal reached x=%.2f", x);              // printf format (use .c_str() for std::string)
+logger().warn_throttle(1.0, "battery low: %.1fV", v);  // at most once per second from the same site (file:line)
+logger().info_once("controller ready");                // only the first time from the same site
+logger().debug(...); logger().error(...); logger().fatal(...);
+```
+
+```mermaid
+flowchart LR
+    L["logger().warn(...)"] --> LV{"at or above log_level?"}
+    LV -- no --> X[goes nowhere]
+    LV -- yes --> C["Console<br/>(printed by a separate thread — never blocks the control loop)"]
+    LV -- yes --> R["rosout topic<br/>rcl_interfaces/Log: time · level · node · message · file · function · line"]
+    R --> V["srf topic echo rosout · viewer log tab · bag recording"]
+```
+
+- Levels: `DEBUG=10`, `INFO=20`, `WARN=30`, `ERROR=40`, `FATAL=50` (same numbers as Python logging). Each node filters by its `log_level` parameter.
+- The caller's **file:line** is recorded automatically (`std::source_location`).
+- Throttle intervals use node time (`now()`), so they are correct under simulated time too.
+- If the console queue overflows, messages are dropped and the drop count is reported on the next line. `FATAL` is written immediately.
+- `rosout` is published with `QOS_DEFAULT`.
+- Code outside nodes (engine internals such as the executor, timers, network and TF) writes to the console only, in the same format: `srf::system_log(srf::LogLevel::Warn, "srf.net", "invalid address: %s", text.c_str());`
+
+---
+
+## Extensions
+
+Extensions attach to `srf::App` (ROS 2 bridge, bag recording and playback …). The engine only knows the interface; implementations and their external library dependencies live in their own libraries.
+
+```cpp
+class Extension {
+ public:
+  virtual void start(Context& context) = 0;  // before nodes are created: also receives latched topics nodes publish during construction (map, tf_static)
+  virtual void ready() {}                    // after all nodes exist: work that must start once subscribers exist, like playback
+  virtual void shutdown() = 0;               // on shutdown, before the nodes (must be safe to call more than once)
+};
+
+srf::App app(create_nodes, options,
+             srf::extensions(std::make_unique<srf::ros2::Ros2Bridge>(),     // connect to ROS 2
+                             std::make_unique<srf::bag::Recorder>(bag)));   // record
+```
+
+Extensions typically work through `context.topics().add_publish_hook(...)` (observes every publish; called synchronously on the publishing thread, so keep it short) plus ordinary subscribing and publishing. SRF-to-SRF connections (PeerNetwork) are not an extension; enable them with `Context::Options::network`.
+
+- ROS 2 bridge: [ros2-bridge-srf](https://github.com/dooboostore-robotics/ros2-bridge-srf#readme)
+- Recording and playback: [srf bag](https://github.com/dooboostore-robotics/srf/blob/main/docs/bag.md)
+
+---
+
+## srf/util helpers
+
+Small, dependency-free tools for common tasks. Headers are in [`include/srf/util/`](../include/srf/util/).
+
+### `srf::Json` — minimal JSON ([`json.hpp`](../include/srf/util/json.hpp))
+
+Shared by web RPC, sidecar HTTP bodies, node status messages (e.g. [scheduler](nodes/scheduler.md)) and YAML trees. Topic data uses binary; JSON is only for low-frequency, human-readable places.
+
+```cpp
+srf::Json j = srf::Json::object();
+j["name"] = "recycle";
+j["tags"].push("a");                                   // creates the array if missing
+auto parsed = srf::Json::parse(R"({"x": 1.5})");       // std::optional<Json>, nullopt on failure
+double x = (*parsed)["x"].as_double(0.0);              // fallback for missing keys or other types
+std::string text = j.dump();
+```
+
+- Object keys **keep insertion order** (output uses that order too).
+- Key lookup is linear (meant for small objects).
+- Caution: a reference returned by non-const `operator[]` can be invalidated by inserting a new key into the same object.
+- Numbers are stored as a single `double`.
+
+### `srf::yaml` — YAML subset ↔ Json ([`yaml.hpp`](../include/srf/util/yaml.hpp))
+
+```cpp
+srf::Json config = srf::yaml::load("maps/office/map.yaml");    // file (runtime_error if unreadable)
+srf::Json tree = srf::yaml::parse(text);                         // syntax error: srf::yaml::Error (line())
+std::string out = srf::yaml::dump(tree);                         // Json → YAML
+srf::yaml::save(tree, "schedule.yaml", "top comment\nsecond line");    // atomic save
+```
+
+- Supported: block maps and block lists, flow style `[a, b]` and `{k: v}` (nestable), `"…"` and `'…'` strings, numbers, `true`/`false`, `null`/`~`, `#` comments.
+- Not supported (error): multi-line strings (`|` `>`), anchors and aliases (`&` `*`), tags (`!!`), multiple documents (`---`).
+- `dump`: objects = `key: value` (key order preserved), lists containing objects or lists = `- ` blocks, lists of scalars = `[a, b]`, **strings are always quoted** (safe for `"0 9 * * *"`, colons and non-ASCII text such as Korean), empty object `{}`, empty list `[]`. `parse(dump(x))` equals the original `x`.
+- `save`: writes to a temporary file and renames it — if power is lost mid-write, the previous file survives. `header` goes at the top as `#` comments.
+
+### Others
+
+| Header | Functions | Description |
+|---|---|---|
+| [`base64.hpp`](../include/srf/util/base64.hpp) | `srf::base64::encode(data)`, `decode(text)` | RFC 4648 standard alphabet, `=` padding. Decode returns `nullopt` on invalid characters and skips whitespace and newlines |
+| [`strings.hpp`](../include/srf/util/strings.hpp) | `trim`, `lower` (ASCII only), `split(text, sep)` (keeps empty pieces), `unquote`, `fixed(v, digits=3)`, `to_int`, `to_double` | `to_*` returns a value only if the whole string is a number |
+| [`http.hpp`](../include/srf/util/http.hpp) | `srf::http::get(url, timeout_s)`, `post_json(url, body, timeout_s)` | Dependency-free HTTP/1.1 client (POSIX sockets, **`http://` only**). `Response{ok, status, body, error}` |
+| [`args.hpp`](../include/srf/util/args.hpp) | `srf::Args args(argc, argv, {"--headless"})` | `--name value`, `--name=value`, flags, positional arguments. `get("--port", 9000)`, `flag`, `numbers("--size")`, `help()`, `positional()`, `unknown()` (arguments nobody read). Non-numeric values throw `std::invalid_argument` |
+| [`env.hpp`](../include/srf/util/env.hpp) | `srf::env::get(name, fallback)`, `flag(name, fallback)` | Fallback if missing, empty or malformed. `flag`: `0`/`false`/`off`/`no` mean false |
+| [`hash.hpp`](../include/srf/util/hash.hpp) | `sha1`, `sha256`, `hmac_sha256(key, msg)`, `hex`, `equal(a, b)`, `random_hex(bytes)` | Use `hmac_sha256` to authenticate messages with a secret, constant-time `equal` for comparisons, `random_hex` for nonces. SHA-1 only where a protocol mandates it, like WebSocket |
+
+```cpp
+srf::Args args(argc, argv, {"--headless"});
+const int port = args.get("--port", 9000);
+const bool headless = args.flag("--headless");
+if (args.help()) { print_usage(); return 0; }
+for (const auto& bad : args.unknown()) std::fprintf(stderr, "unknown argument: %s\n", bad.c_str());
+```
+
+---
+
+## Multiple processes · multiple machines
+
+`Context::Options::network` (or the `App` constructor taking `net::PeerNetworkOptions`) exchanges topics, services, actions and parameters with other SRF processes over TCP. Node code does not change — services not available locally go to a remote peer, and topics a remote peer subscribed to are sent to it.
+
+```cpp
+srf::net::PeerNetworkOptions network;
+network.name = "robot";
+network.host = "0.0.0.0";       // listen on 9100
+network.port = 9100;
+network.add_server("192.168.0.12", 9100);
+srf::App app(create_nodes, network);
+```
+
+For details (sending only subscribed topics, QoS propagation, auth tokens, auto-discovery, fragmenting large messages, etc.), see the **[PeerNetwork docs](peer-network.md)**.
+
+---
+
+## See also
+
+- [Built-in node list](nodes/README.md) — SLAM, maps, navigation, safety, scheduler
+- [nav2](nodes/nav2/README.md) · [moveit](nodes/moveit/README.md) · [control](control/README.md)
+- [PeerNetwork](peer-network.md) · [bag recording and playback](https://github.com/dooboostore-robotics/srf/blob/main/docs/bag.md) · [ROS 2 bridge](https://github.com/dooboostore-robotics/ros2-bridge-srf/blob/main/README.md)
+- The tests double as usage examples: [`tests/`](../tests/) (`test_topics.cpp`, `test_timers.cpp`, `test_parameters.cpp`, `test_tf.cpp`, `test_urdf.cpp`, `test_util.cpp`, `test_concurrency.cpp` …)

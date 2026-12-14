@@ -1,0 +1,91 @@
+# Built-in Nodes
+
+These are the nodes shipped with the SRF engine (`srf_core`). Each is a C++ class derived from `srf::Node`; create it with `std::make_unique<…>(context, "name", {{param, value}, …})` and hand it to `srf::App`. For basics such as nodes, topics, and parameters, read the [engine guide](../README.md) first.
+
+## Overview — typical wiring
+
+```mermaid
+flowchart LR
+    subgraph localization["Localization"]
+      JS[joint_states] --> DDO[diff_drive_odometry]
+      DDO -- odom --> EKF[ekf]
+      IMU[imu] --> EKF
+      SCAN[scan] --> CARTO[cartographer]
+      EKF -- "tf odom→base" --> CARTO
+    end
+    subgraph maps["Maps"]
+      MC[map_catalog] --> MS[map_server]
+      MC --> SV[map_saver]
+      MC --> MM[map_marker]
+      MC -- mode --> CARTO
+      MS -- map --> CARTO
+    end
+    subgraph drive["Drive commands"]
+      NAV["navigator / nav2"] -- cmd_vel_nav --> MUX[twist_mux]
+      TELEOP[teleop] -- cmd_vel_teleop --> MUX
+      MUX --> VS[velocity_smoother] --> CM[collision_monitor] -- cmd_vel --> HW[hardware]
+    end
+    FE[frontier_explorer] -- navigate_to_pose --> NAV
+    SCH[scheduler] -- "goal (action)" --> TASK[task action]
+    RSP[robot_state_publisher] -- "tf / tf_static" --> CARTO
+```
+
+## Node table
+
+### Localization and frames
+
+| Node | Default name | Summary |
+|---|---|---|
+| [diff_drive_odometry](diff_drive_odometry.md) | `diff_drive_odometry` | Integrates wheel angles from `joint_states` and publishes `odom` and the `odom → base_footprint` TF |
+| [ekf](ekf.md) | `ekf_filter_node` | Fuses odometry and IMU with a 2D extended Kalman filter and publishes `odometry/filtered` (robot_localization) |
+| [cartographer](cartographer.md) | `cartographer_node` | 2D SLAM: `map → odom` from scan matching, mapping/localization modes, initialpose covariance → search window |
+| [robot_state_publisher](robot_state_publisher.md) | `robot_state_publisher` | Publishes `robot_description`, `tf_static`, and joint `tf` from a URDF |
+| [tf_echo](tf_echo.md) | `tf_echo` | Periodically logs the transform between two frames (tf2_echo) |
+
+### Maps
+
+| Node / module | Default name | Summary |
+|---|---|---|
+| [map_server](map_server.md) | `map_server` | Serves a yaml+PGM map on the `map` topic (latched); `load_map` and `unload_map` services |
+| [map_saver](map_saver.md) | `map_saver` | Saves the `map` topic as yaml+PGM via the `save_map` service |
+| [map_catalog](map_catalog.md) | `map_catalog` | Loads, saves, and deletes maps by name; switches SLAM mode; start marker; persists and restores the last map and pose |
+| [map_marker](map_marker.md) | `map_marker` | Map markers and zones (keepout, speed, …) in a single message; add/update/delete services; `markers.yaml` |
+| [map_io](map_io.md) | (functions) | `load_map` / `save_map` — read and write the nav2 map file format |
+
+### Driving and safety
+
+| Node | Default name | Summary |
+|---|---|---|
+| [navigator](navigator.md) | `navigator` | Lightweight navigation: plans to `goal_pose` with A*, follows the path, and publishes `cmd_vel_nav` |
+| [twist_mux](twist_mux.md) | `twist_mux` | Passes only the highest-priority live velocity command; locks can block |
+| [velocity_smoother](velocity_smoother.md) | `velocity_smoother` | Smooths commands within velocity and acceleration limits; outputs zero when input stops |
+| [resource_monitor](resource_monitor.md) | `resource_monitor` | Publishes machine CPU, RAM, swap, temperature, GPU, and this process's CPU and RSS on `diagnostics` (`Resources`) |
+| [collision_monitor](collision_monitor.md) | `collision_monitor` | Last-stage stop, slowdown, or limit based on lidar and zones around the robot |
+| [frontier_explorer](frontier_explorer.md) | `explore` | `explore` action: sends `navigate_to_pose` goals to frontiers to fill in the map automatically |
+
+### Tasks
+
+| Node | Default name | Summary |
+|---|---|---|
+| [scheduler](scheduler.md) | `scheduler` | Sends goals to String actions at cron times; persists the job list and run log to files |
+
+### Larger packages (separate docs)
+
+| Package | Contents |
+|---|---|
+| [nav2](nav2/README.md) | Costmap, global planners (Navfn, Theta*, Smac), local controllers (Pure Pursuit, DWB, MPPI, Rotation Shim), behavior server, behavior tree navigator |
+| [moveit](moveit/README.md) | Arm motion planning: kinematics, Cartesian and joint-space planners, execution |
+| [control](../control/README.md) | Hardware control: controller manager, joint state broadcaster, trajectory, forward, and diff drive controllers |
+
+## Common rules
+
+- **Name**: the second constructor argument. Service names are usually `<node_name>/…`, so renaming a node renames its services too.
+- **Parameters**: pass them as the third argument (`std::map<std::string, srf::ParamValue>`) or via `Context::Options::parameters` (`Options` wins). Parameters marked "construction only" in the tables are not picked up if changed at runtime.
+- **Common to all nodes**: the `log_level` parameter (default `"INFO"`) and five parameter services (`<node_name>/get_parameters`, etc.). [Engine guide: parameters](../README.md#parameters)
+- **Threads**: subscription and timer callbacks run one at a time on the node's strand; service handlers run on the caller's thread. [Engine guide: execution model](../README.md#executor-and-strand-execution-model)
+
+## Source locations
+
+- Headers: [`include/srf/nodes/`](../../include/srf/nodes/)
+- Implementation: [`src/nodes/`](../../src/nodes/)
+- Tests: [`tests/`](../../tests/) (`test_nodes.cpp`, `test_map_nodes.cpp`, `test_map_marker.cpp`, `test_cartographer.cpp`, `test_explore.cpp`, `test_scheduler.cpp` …)

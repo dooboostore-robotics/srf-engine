@@ -1,0 +1,19 @@
+{
+  "framework": "ros2",
+  "results": [
+    {"name": "net.rtt_64B", "unit": "us", "value": 225.958, "p99": 392.416, "max": 1046.29, "note": "two processes, default RMW, reliable"},
+    {"name": "net.rtt_1KiB", "unit": "us", "value": 334.167, "p99": 587.333, "max": 2070.67, "note": "two processes, default RMW, reliable"},
+    {"name": "net.rtt_64KiB", "unit": "us", "value": 285.5, "p99": 401.916, "max": 1130.71, "note": "two processes, default RMW, reliable"},
+    {"name": "net.rtt_1MiB", "unit": "us", "value": 2055.17, "p99": 12208.1, "max": 14941.6, "note": "two processes, default RMW, reliable"},
+    {"name": "net.throughput_1KiB", "unit": "Mmsg/s", "value": 0.00172323, "note": "200000/200000 delivered, 1 MiB/s"},
+    {"name": "net.throughput_64KiB", "unit": "Mmsg/s", "value": 0.00259546, "note": "10000/10000 delivered, 162 MiB/s"},
+    {"name": "net.rpc_rtt", "unit": "us", "value": 153, "p99": 228.792, "max": 768.958, "note": "service call, two processes"},
+    {"name": "intra.publish_deliver", "unit": "ns/msg", "value": 1664.27, "note": "intra-process, SingleThreadedExecutor (2000000)"},
+    {"name": "intra.throughput_pool4", "unit": "Mmsg/s", "value": 0.235294, "note": "MultiThreadedExecutor(4), all delivered (500000)"},
+    {"name": "intra.rtt_pool4", "unit": "us", "value": 46.041, "p99": 101.75, "max": 458.959, "note": "ping-pong between two nodes, MultiThreadedExecutor(4), intra-process"},
+    {"name": "intra.fanout_1MiB_x10", "unit": "us/msg", "value": 8.36616, "note": "intra-process, 10 subscribers (ConstSharedPtr), new message each publish, delivery only (200000)"},
+    {"name": "timer.jitter_100Hz", "unit": "us", "value": 839.083, "p99": 7866.79, "max": 13455.2, "note": "|period error|, wall timer, SingleThreadedExecutor"},
+    {"name": "timer.jitter_1kHz", "unit": "us", "value": 52.917, "p99": 3662.79, "max": 10823.7, "note": "|period error|, wall timer, SingleThreadedExecutor"},
+    {"name": "timer.jitter_1kHz_pool4", "unit": "us", "value": 57.416, "p99": 4527.25, "max": 14183.8, "note": "|period error|, wall timer, MultiThreadedExecutor(4)"}
+  ]
+}
