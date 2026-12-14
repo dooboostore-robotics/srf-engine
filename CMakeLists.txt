@@ -61,16 +61,11 @@ add_library(srf_core STATIC
   src/util/json.cpp
   src/util/strings.cpp
   src/util/yaml.cpp
-  src/manipulation/arm_chain.cpp
   src/sensor/sensor_manager.cpp
   src/hardware/serial.cpp
   src/control/control_manager.cpp
   src/nodes/cartographer.cpp
-  src/nodes/collision_monitor.cpp
-  src/nodes/velocity_smoother.cpp
-  src/nodes/arm_servo.cpp
   src/nodes/resource_monitor.cpp
-  src/nodes/navigator.cpp
   src/nodes/map/map_catalog.cpp
   src/nodes/scheduler/cron.cpp
   src/nodes/scheduler/scheduler.cpp
@@ -83,38 +78,11 @@ add_library(srf_core STATIC
   src/nodes/robot_state_publisher.cpp
   src/nodes/tf_echo.cpp
   src/nodes/twist_mux.cpp
-  src/nodes/nav2/behavior_server.cpp
-  src/nodes/nav2/bt_navigator.cpp
-  src/nodes/nav2/controllers/controller_plugins.cpp
-  src/nodes/nav2/controller_server.cpp
-  src/nodes/nav2/controllers/dwb_local_planner.cpp
-  src/nodes/nav2/controllers/mppi_controller.cpp
-  src/nodes/nav2/controllers/regulated_pure_pursuit_controller.cpp
-  src/nodes/nav2/controllers/rotation_shim_controller.cpp
-  src/nodes/nav2/costmap/costmap.cpp
-  src/nodes/nav2/costmap/costmap_2d_ros.cpp
-  src/nodes/nav2/planners/navfn_planner.cpp
-  src/nodes/nav2/planners/planner_plugins.cpp
-  src/nodes/nav2/planner_server.cpp
-  src/nodes/nav2/planners/smac_planner_2d.cpp
-  src/nodes/nav2/planners/smac_planner_hybrid.cpp
-  src/nodes/nav2/planners/theta_star_planner.cpp
   src/control/controller_manager.cpp
   src/control/diff_drive_controller.cpp
   src/control/forward_command_controller.cpp
   src/control/joint_state_broadcaster.cpp
   src/control/joint_trajectory_controller.cpp
-  src/nodes/moveit/kinematics/arm_chain_kinematics.cpp
-  src/nodes/moveit/planners/cartesian_planner.cpp
-  src/nodes/moveit/controllers/controller_manager_plugins.cpp
-  src/nodes/moveit/planners/joint_space_planner.cpp
-  src/nodes/moveit/kinematics/kinematics_plugins.cpp
-  src/nodes/moveit/move_group.cpp
-  src/nodes/moveit/moveit_planner.cpp
-  src/nodes/moveit/moveit_executor.cpp
-  src/nodes/moveit/planners/planner_manager.cpp
-  src/nodes/moveit/planners/planner_plugins.cpp
-  src/nodes/moveit/controllers/simple_controller_manager.cpp
 )
 
 add_library(srf::core ALIAS srf_core)
@@ -146,7 +114,6 @@ if(SRF_BUILD_TESTS)
     tests/test_explore.cpp
     tests/test_scheduler.cpp
     tests/test_net.cpp
-    tests/test_nav2.cpp
     tests/test_control.cpp
     tests/test_managers.cpp
     tests/test_action.cpp
@@ -161,8 +128,6 @@ if(SRF_BUILD_BENCH)
   # 성능 스위트 (benchmarks/ros2/ros2_perf.cpp와 같은 시나리오 이름)
   add_executable(srf_perf benchmarks/perf.cpp)
   target_link_libraries(srf_perf PRIVATE srf::core Threads::Threads)
-  add_executable(srf_nav2_bench benchmarks/nav2_bench.cpp)
-  target_link_libraries(srf_nav2_bench PRIVATE srf::core)
 endif()
 
 install(TARGETS srf_core ARCHIVE DESTINATION lib)

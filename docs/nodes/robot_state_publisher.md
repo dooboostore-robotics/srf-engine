@@ -6,7 +6,7 @@
 
 - When you want to define the frame relationships between the robot's links (wheels, lidar, camera, arm segments, …) **in a single URDF file** and publish them as TF.
 - When you want viewers (Qt, web) to draw the robot model (meshes) — viewers subscribe to the `robot_description` topic.
-- When using nodes that need sensor positions such as `base_footprint → base_scan` ([cartographer](cartographer.md), [collision_monitor](collision_monitor.md), nav2 costmap, etc.).
+- When using nodes that need sensor positions such as `base_footprint → base_scan` ([cartographer](cartographer.md), [collision_monitor](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/collision_monitor.md), nav2 costmap, etc.).
 
 ## Flow diagram
 

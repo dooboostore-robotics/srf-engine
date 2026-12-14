@@ -267,8 +267,8 @@ Derive from `Controller` and implement `update()` · `type()` (and, if needed, `
 ## Related docs
 
 - [Node list](../nodes/README.md)
-- [moveit](../nodes/moveit/README.md) — sends trajectories to JTC
-- [nav2](../nodes/nav2/README.md) — produces `cmd_vel`
+- [moveit](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/README.md) — sends trajectories to JTC
+- [nav2](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/README.md) — produces `cmd_vel`
 - [diff_drive_odometry](../nodes/diff_drive_odometry.md) — standalone node that computes odometry from `joint_states` alone
 
 ## Source

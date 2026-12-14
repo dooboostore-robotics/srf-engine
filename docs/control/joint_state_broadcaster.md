@@ -64,7 +64,7 @@ flowchart LR
 
 ## Related docs
 
-- [control overview](README.md) · [node list](../nodes/README.md) · [move_group](../nodes/moveit/move_group.md)
+- [control overview](README.md) · [node list](../nodes/README.md) · [move_group](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/move_group.md)
 
 ## Source
 

@@ -56,11 +56,11 @@ flowchart LR
 
 | Node | Default name | Summary |
 |---|---|---|
-| [navigator](navigator.md) | `navigator` | Lightweight navigation: plans to `goal_pose` with A*, follows the path, and publishes `cmd_vel_nav` |
+| [navigator](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/navigator.md) (srf-nav) | `navigator` | Lightweight navigation: plans to `goal_pose` with A*, follows the path, and publishes `cmd_vel_nav` |
 | [twist_mux](twist_mux.md) | `twist_mux` | Passes only the highest-priority live velocity command; locks can block |
-| [velocity_smoother](velocity_smoother.md) | `velocity_smoother` | Smooths commands within velocity and acceleration limits; outputs zero when input stops |
+| [velocity_smoother](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/velocity_smoother.md) (srf-nav) | `velocity_smoother` | Smooths commands within velocity and acceleration limits; outputs zero when input stops |
 | [resource_monitor](resource_monitor.md) | `resource_monitor` | Publishes machine CPU, RAM, swap, temperature, GPU, and this process's CPU and RSS on `diagnostics` (`Resources`) |
-| [collision_monitor](collision_monitor.md) | `collision_monitor` | Last-stage stop, slowdown, or limit based on lidar and zones around the robot |
+| [collision_monitor](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/collision_monitor.md) (srf-nav) | `collision_monitor` | Last-stage stop, slowdown, or limit based on lidar and zones around the robot |
 | [frontier_explorer](frontier_explorer.md) | `explore` | `explore` action: sends `navigate_to_pose` goals to frontiers to fill in the map automatically |
 
 ### Tasks
@@ -71,10 +71,12 @@ flowchart LR
 
 ### Larger packages (separate docs)
 
+Nodes marked (srf-nav) or (srf-manipulation) live in those repos and link as `srf::nav` / `srf::manipulation`; the rest are in `srf::core`.
+
 | Package | Contents |
 |---|---|
-| [nav2](nav2/README.md) | Costmap, global planners (Navfn, Theta*, Smac), local controllers (Pure Pursuit, DWB, MPPI, Rotation Shim), behavior server, behavior tree navigator |
-| [moveit](moveit/README.md) | Arm motion planning: kinematics, Cartesian and joint-space planners, execution |
+| [nav2](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/README.md) (srf-nav) | Costmap, global planners (Navfn, Theta*, Smac), local controllers (Pure Pursuit, DWB, MPPI, Rotation Shim), behavior server, behavior tree navigator |
+| [moveit](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/README.md) (srf-manipulation) | Arm motion planning: kinematics, Cartesian and joint-space planners, execution |
 | [control](../control/README.md) | Hardware control: controller manager, joint state broadcaster, trajectory, forward, and diff drive controllers |
 
 ## Common rules

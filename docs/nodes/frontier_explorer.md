@@ -111,7 +111,7 @@ If no map has been received yet or the `map → base_footprint` TF can't be read
 
 | Name | Type |
 |---|---|
-| `navigate_to_pose` | `nav2::NavigateToPoseGoal` / `Feedback` / `Result` ([nav2](nav2/README.md)) |
+| `navigate_to_pose` | `nav2::NavigateToPoseGoal` / `Feedback` / `Result` ([nav2](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/README.md)) |
 
 ### Parameters
 
@@ -162,7 +162,7 @@ auto result = srf::Json::parse(text ? text->data : "").value_or(srf::Json());
 
 - [cartographer](cartographer.md) — `mapping` mode
 - [map_catalog](map_catalog.md) — save the map after exploring
-- [nav2](nav2/README.md) — `navigate_to_pose`
+- [nav2](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/README.md) — `navigate_to_pose`
 - [Engine guide: actions](../README.md#actions)
 
 ## Source locations

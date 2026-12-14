@@ -6,7 +6,7 @@
 
 - When you need the **most basic pose estimate** on a two-wheel differential-drive robot (one that turns by driving the left and right wheels separately).
 - When you need odometry input for [ekf](ekf.md) (the EKF fuses it with the IMU for a better estimate).
-- When using nodes that require the `odom → base_footprint` TF, such as [cartographer](cartographer.md), [navigator](navigator.md), and nav2 nodes.
+- When using nodes that require the `odom → base_footprint` TF, such as [cartographer](cartographer.md), [navigator](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/navigator.md), and nav2 nodes.
 
 ## Flow diagram
 

@@ -35,12 +35,12 @@ ctest --test-dir build --output-on-failure
 ```
 
 The unit tests are `srf_core_tests` (`tests/`). To check for data races or memory errors, configure a separate build
-directory with `-DSRF_SANITIZE=thread` (or `address`, `undefined`). Benchmarks (`srf_perf`, `srf_nav2_bench`) are
+directory with `-DSRF_SANITIZE=thread` (or `address`, `undefined`). Benchmarks (`srf_perf`) are
 built by default when srf-engine is the top-level project; turn them off with `-DSRF_BUILD_BENCH=OFF`. If you change
 something on a hot path (topics, executor, peer network), include `srf_perf` numbers before and after in the PR — see
 [`benchmarks/README.md`](benchmarks/README.md).
 
-Other srf repositories (srf, srf-viz, srf-simulator, the drivers) build against this one, so a change to a public
+Other srf repositories (srf, srf-nav, srf-manipulation, srf-viz, srf-simulator, the drivers) build against this one, so a change to a public
 header can break them: build the repos that use what you changed before opening the PR.
 
 Tests use srf-engine's small test framework (`tests/test_framework.hpp` in srf-engine): write a test with

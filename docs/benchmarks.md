@@ -139,4 +139,4 @@ Measured in a Linux container with loopback throttled to 100 Mbps (`ip link set 
 
 ## Other benchmarks
 
-- `srf_nav2_bench`: standalone performance of the navigation algorithms (planners, controllers).
+- `srf_nav2_bench` (in [srf-nav](https://github.com/dooboostore-robotics/srf-nav)): standalone performance of the navigation algorithms (planners, controllers).

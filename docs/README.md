@@ -782,6 +782,6 @@ For details (sending only subscribed topics, QoS propagation, auth tokens, auto-
 ## See also
 
 - [Built-in node list](nodes/README.md) — SLAM, maps, navigation, safety, scheduler
-- [nav2](nodes/nav2/README.md) · [moveit](nodes/moveit/README.md) · [control](control/README.md)
+- [nav2](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/README.md) · [moveit](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/README.md) · [control](control/README.md)
 - [PeerNetwork](peer-network.md) · [bag recording and playback](https://github.com/dooboostore-robotics/srf/blob/main/docs/bag.md) · [ROS 2 bridge](https://github.com/dooboostore-robotics/ros2-bridge-srf/blob/main/README.md)
 - The tests double as usage examples: [`tests/`](../tests/) (`test_topics.cpp`, `test_timers.cpp`, `test_parameters.cpp`, `test_tf.cpp`, `test_urdf.cpp`, `test_util.cpp`, `test_concurrency.cpp` …)

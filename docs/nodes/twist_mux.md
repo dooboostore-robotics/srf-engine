@@ -87,7 +87,7 @@ The currently winning input name is available via `mux.active()`, and the highes
 
 ## Differences from ROS 2
 
-- Like ROS `twist_mux`, it publishes nothing once all inputs go stale. In SRF, the next stage, [velocity_smoother](velocity_smoother.md), ramps velocity to zero after `input_timeout`.
+- Like ROS `twist_mux`, it publishes nothing once all inputs go stale. In SRF, the next stage, [velocity_smoother](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/velocity_smoother.md), ramps velocity to zero after `input_timeout`.
 - There is no `diagnostics` topic and no `TwistStamped` input.
 - Configuration is given as node parameters (`<name>.topic`, etc.), not YAML.
 
@@ -98,8 +98,8 @@ The currently winning input name is available via `mux.active()`, and the highes
 
 ## Related docs
 
-- [velocity_smoother](velocity_smoother.md) → [collision_monitor](collision_monitor.md) — usually chained in this order
-- [navigator](navigator.md) · [nav2](nav2/README.md)
+- [velocity_smoother](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/velocity_smoother.md) → [collision_monitor](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/collision_monitor.md) — usually chained in this order
+- [navigator](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/navigator.md) · [nav2](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/README.md)
 
 ## Source locations
 

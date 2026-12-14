@@ -206,8 +206,8 @@ Directly on the node object in the same process: `marker_node.upsert(update)`, `
 ## Related docs
 
 - [map_catalog](map_catalog.md) — ties maps to marker files; `role=start` start marker
-- [nav2](nav2/README.md) — costmap `keepout_filter` / `speed_filter`
-- [collision_monitor](collision_monitor.md) — real-time safety zones around the robot (separate from map zones)
+- [nav2](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/README.md) — costmap `keepout_filter` / `speed_filter`
+- [collision_monitor](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/collision_monitor.md) — real-time safety zones around the robot (separate from map zones)
 
 ## Source locations
 

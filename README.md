@@ -1,6 +1,6 @@
 # srf-engine — the SRF core library
 
-The core of [SRF (Simple Robot Framework)](https://github.com/dooboostore-robotics/srf#readme): nodes, topics with QoS, the executor and per-node strands, timers, parameters, services, actions, TF, URDF, messages, logging, the PeerNetwork that links processes and machines, and the built-in nodes (odometry, EKF, SLAM, maps, navigation, hardware control, arm planning, scheduling). It is one static library, `srf_core` (CMake target `srf::core`), written in C++20 against **only the standard library + pthread** (zlib for depth-image compression on the wire). The viewers, simulator, `srf` command, ROS 2 bridge and hardware drivers live in [their own repos](https://github.com/dooboostore-robotics/srf#the-srf-family) and build on top of this one.
+The core of [SRF (Simple Robot Framework)](https://github.com/dooboostore-robotics/srf#readme): nodes, topics with QoS, the executor and per-node strands, timers, parameters, services, actions, TF, URDF, messages, logging, the PeerNetwork that links processes and machines, and the built-in nodes (odometry, EKF, SLAM, maps, exploration, hardware control, scheduling). It is one static library, `srf_core` (CMake target `srf::core`), written in C++20 against **only the standard library + pthread** (zlib for depth-image compression on the wire). Navigation ([srf-nav](https://github.com/dooboostore-robotics/srf-nav)), arm planning ([srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation)), the viewers, simulator, `srf` command, ROS 2 bridge and hardware drivers live in [their own repos](https://github.com/dooboostore-robotics/srf#the-srf-family) and build on top of this one.
 
 ## First node
 
@@ -180,13 +180,20 @@ Headers are under [`include/srf/`](include/srf/), implementations under [`src/`]
 | Directory | Contents | Docs |
 |---|---|---|
 | `include/srf/` · `src/` | Core `srf_core`: Node/Context, topics + QoS, executor, timers, parameters, services, actions, TF, URDF, messages, PeerNetwork | [Engine guide](docs/README.md) · [Peer networking](docs/peer-network.md) |
-| [`nodes/`](include/srf/nodes/) | Odometry, EKF, robot state publisher, velocity muxing and smoothing, collision monitoring, SLAM | [Built-in nodes](docs/nodes/README.md) |
+| [`nodes/`](include/srf/nodes/) | Odometry, EKF, robot state publisher, velocity muxing, SLAM | [Built-in nodes](docs/nodes/README.md) |
 | [`nodes/map/`](include/srf/nodes/map/) | Maps: server, saver, catalog, files (map_io), **map markers and zones (map_marker)** | [map_catalog](docs/nodes/map_catalog.md) · [map_marker](docs/nodes/map_marker.md) |
 | [`nodes/explore/`](include/srf/nodes/explore/) | Exploration: follows frontiers to build a SLAM map (`explore` action) | [frontier_explorer](docs/nodes/frontier_explorer.md) |
 | [`nodes/scheduler/`](include/srf/nodes/scheduler/) | Scheduling: sends work as actions at set times, like crontab; persisted via `schedule.yaml` and per-run logs | [scheduler](docs/nodes/scheduler.md) |
-| [`nodes/nav2/`](include/srf/nodes/nav2/) | Navigation: costmap, global planners (Navfn, Theta*, Smac 2D/Hybrid), local controllers (Pure Pursuit, DWB, MPPI, Rotation Shim), behavior tree navigator | [Navigation](docs/nodes/nav2/README.md) |
 | [`control/`](include/srf/control/) | Hardware control: controller manager, joint state broadcaster, trajectory, forward command and diff drive controllers | [Hardware control](docs/control/README.md) |
-| [`nodes/moveit/`](include/srf/nodes/moveit/) | Arm motion planning: kinematics, Cartesian/joint-space planners, execution | [Arm planning](docs/nodes/moveit/README.md) |
+
+Navigation and arm planning are separate libraries that build on `srf::core` (their headers keep the `srf/nodes/...` paths):
+
+| Repo | Provides | CMake target |
+|---|---|---|
+| [srf-nav](https://github.com/dooboostore-robotics/srf-nav) | Nav2-style stack (`BtNavigator`, `PlannerServer`, `ControllerServer`, `BehaviorServer`, `Costmap2DROS`, planner and controller plugins), `Navigator`, `VelocitySmoother`, `CollisionMonitor` | `srf::nav` |
+| [srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation) | MoveIt-style arm planning (`MoveGroup`, `MoveItPlanner`, `MoveItExecutor`, kinematics / planner / controller-manager plugins), `ArmServo`, `ArmChain` | `srf::manipulation` |
+
+Their messages and action names (`srf/msgs/nav2_msgs.hpp`, `srf/msgs/moveit_msgs.hpp`) stay in the engine, so a viewer or a remote peer can talk to them without linking them.
 
 ### Extensions — bridges, recording
 
@@ -207,11 +214,11 @@ Algorithms plug in as **virtual base class + derived class + name→factory regi
 
 | Area | Base | Built-in implementations |
 |---|---|---|
-| Local controller | `NavControllerPlugin` | Pure Pursuit, DWB, MPPI, Rotation Shim |
-| Global planner | `NavPlannerPlugin` | Navfn, Theta*, Smac 2D, Smac Hybrid |
+| Local controller ([srf-nav](https://github.com/dooboostore-robotics/srf-nav)) | `NavControllerPlugin` | Pure Pursuit, DWB, MPPI, Rotation Shim |
+| Global planner ([srf-nav](https://github.com/dooboostore-robotics/srf-nav)) | `NavPlannerPlugin` | Navfn, Theta*, Smac 2D, Smac Hybrid |
 | Hardware | `Control` | (implemented by your project) |
 | Controller | `Controller` | Joint state, trajectory, forward command, diff drive |
-| Arm kinematics / planning / execution | `MoveItKinematicsPlugin` / `MoveItPlannerPlugin` / `MoveItControllerManagerPlugin` | ArmChain / Cartesian·JointSpace / Simple |
+| Arm kinematics / planning / execution ([srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation)) | `MoveItKinematicsPlugin` / `MoveItPlannerPlugin` / `MoveItControllerManagerPlugin` | ArmChain / Cartesian·JointSpace / Simple |
 
 Viewer panels plug in on the [srf-viz](https://github.com/dooboostore-robotics/srf-viz#readme) side: Qt via `VizPluginRegistry`, web via `VizWebPluginRegistry` + `www/plugins/*.js`.
 
@@ -283,7 +290,7 @@ Or let [srf](https://github.com/dooboostore-robotics/srf#readme)'s workspace bui
 include/srf/   public headers (namespace srf) — app, node, topic, qos, executor, tf, msgs, net, nodes, control, util …
 src/           implementation, mirroring include/srf/
 tests/         srf_core_tests (test_framework.hpp, one test_*.cpp per area)
-benchmarks/    srf_perf, srf_nav2_bench, the SRF vs ROS 2 comparison (compare.sh, ros2/) and its results/
+benchmarks/    srf_perf, the SRF vs ROS 2 comparison (compare.sh, ros2/) and its results/
 docs/          the engine guide, built-in nodes, control, peer networking, performance
 ```
 
@@ -301,9 +308,9 @@ docs/          the engine guide, built-in nodes, control, peer networking, perfo
 |---|---|
 | Full list | [Built-in nodes at a glance](docs/nodes/README.md) |
 | Localization · Maps | [cartographer (SLAM)](docs/nodes/cartographer.md) · [ekf](docs/nodes/ekf.md) · [diff_drive_odometry](docs/nodes/diff_drive_odometry.md) · [map_server](docs/nodes/map_server.md) · [map_saver](docs/nodes/map_saver.md) · [map_catalog (persists last map and pose)](docs/nodes/map_catalog.md) · [map_marker (markers and zones)](docs/nodes/map_marker.md) · [map_io](docs/nodes/map_io.md) |
-| Exploration · Driving | [frontier_explorer](docs/nodes/frontier_explorer.md) · [navigator](docs/nodes/navigator.md) · [twist_mux](docs/nodes/twist_mux.md) · [velocity_smoother](docs/nodes/velocity_smoother.md) · [collision_monitor](docs/nodes/collision_monitor.md) |
-| Navigation (Nav2) | [Overview](docs/nodes/nav2/README.md) · [bt_navigator](docs/nodes/nav2/bt_navigator.md) · [planner_server](docs/nodes/nav2/planner_server.md) · [controller_server](docs/nodes/nav2/controller_server.md) · [behavior_server](docs/nodes/nav2/behavior_server.md) · [costmap](docs/nodes/nav2/costmap.md) · [Local controllers](docs/nodes/nav2/controllers.md) · [Global planners](docs/nodes/nav2/planners.md) |
-| Arm (MoveIt) | [Overview](docs/nodes/moveit/README.md) · [move_group](docs/nodes/moveit/move_group.md) · [Planners](docs/nodes/moveit/planners.md) · [Kinematics](docs/nodes/moveit/kinematics.md) · [Controllers](docs/nodes/moveit/controllers.md) |
+| Exploration · Driving | [frontier_explorer](docs/nodes/frontier_explorer.md) · [twist_mux](docs/nodes/twist_mux.md) · in srf-nav: [navigator](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/navigator.md) · [velocity_smoother](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/velocity_smoother.md) · [collision_monitor](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/collision_monitor.md) |
+| Navigation (Nav2, in [srf-nav](https://github.com/dooboostore-robotics/srf-nav)) | [Overview](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/README.md) · [bt_navigator](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/bt_navigator.md) · [planner_server](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/planner_server.md) · [controller_server](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/controller_server.md) · [behavior_server](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/behavior_server.md) · [costmap](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/costmap.md) · [Local controllers](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/controllers.md) · [Global planners](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/planners.md) |
+| Arm (MoveIt, in [srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation)) | [Overview](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/README.md) · [move_group](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/move_group.md) · [Planners](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/planners.md) · [Kinematics](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/kinematics.md) · [Controllers](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/controllers.md) |
 | Hardware control | [Overview (Control · ControllerManager)](docs/control/README.md) · [joint_state_broadcaster](docs/control/joint_state_broadcaster.md) · [Built-in controllers (trajectory · forward command · diff drive)](docs/control/README.md#built-in-controllers-builtin_controllers) |
 | Robot model · TF | [robot_state_publisher](docs/nodes/robot_state_publisher.md) · [tf_echo](docs/nodes/tf_echo.md) |
 | Scheduling | [scheduler (crontab · persistence · per-run logs)](docs/nodes/scheduler.md) |
