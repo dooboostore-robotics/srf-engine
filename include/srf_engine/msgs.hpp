@@ -328,3 +328,11 @@ SRF_MSG_NAME(TriggerResponse, "std_srvs/Trigger_Response")
 #undef SRF_MSG_NAME
 
 }  // namespace srf_engine::msgs
+
+namespace srf_engine {
+
+// 여러 라이브러리가 같이 쓰는 토픽 이름 (robot_state_publisher · 오도메트리 · 뷰어 · 시뮬레이터).
+inline constexpr const char* JOINT_STATES_TOPIC_NAME = "joint_states";
+inline constexpr const char* ROBOT_DESCRIPTION_TOPIC_NAME = "robot_description";
+
+}  // namespace srf_engine

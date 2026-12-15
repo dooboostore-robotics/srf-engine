@@ -43,13 +43,13 @@ add_library(srf_engine STATIC
   src/net/codecs/control.cpp
   src/net/codecs/actions.cpp
   src/node.cpp
+  src/math.cpp
   src/parameter.cpp
+  src/parameter_rpc.cpp
   src/service.cpp
   src/time/time.cpp
   src/time/timer.cpp
   src/topic.cpp
-  src/tf/tf.cpp
-  src/tf/tf_topics.cpp
   src/urdf.cpp
   src/util/args.cpp
   src/util/base64.cpp
@@ -62,11 +62,8 @@ add_library(srf_engine STATIC
   src/util/yaml.cpp
   src/sensor/sensor_manager.cpp
   src/control/control_manager.cpp
-  src/nodes/diff_drive_odometry.cpp
-  src/nodes/ekf.cpp
-  src/nodes/robot_state_publisher.cpp
-  src/nodes/tf_echo.cpp
   src/nodes/twist_mux.cpp
+  src/nodes/joint_state_mux.cpp
   src/control/controller_manager.cpp
   src/control/diff_drive_controller.cpp
   src/control/forward_command_controller.cpp
@@ -92,7 +89,6 @@ if(SRF_BUILD_TESTS)
     tests/test_topics.cpp
     tests/test_timers.cpp
     tests/test_parameters.cpp
-    tests/test_tf.cpp
     tests/test_urdf.cpp
     tests/test_nodes.cpp
     tests/test_util.cpp

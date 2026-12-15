@@ -12,16 +12,13 @@
 #include "srf_engine/app.hpp"
 #include "srf_engine/extension.hpp"
 #include "srf_engine/context.hpp"
-#include "srf_engine/tf/math.hpp"
-#include "srf_engine/nodes/diff_drive_odometry.hpp"
-#include "srf_engine/nodes/robot_state_publisher.hpp"
+#include "srf_engine/math.hpp"
 #include "srf_engine/nodes/twist_mux.hpp"
 #include "srf_engine/nodes/joint_state_mux.hpp"
 #include "srf_engine/msgs.hpp"
 #include "srf_engine/msgs/rcl_interfaces.hpp"
 #include "srf_engine/parameter_rpc.hpp"
 #include "srf_engine/service.hpp"
-#include "srf_engine/tf/tf_topics.hpp"
 #include "srf_engine/time/time.hpp"
 #include "srf_engine/util/json.hpp"
 
@@ -31,26 +28,6 @@
 
 namespace {
 
-const char* kUrdf = R"(
-<robot name="test_bot">
-  <link name="base_footprint"/>
-  <joint name="base_joint" type="fixed">
-    <parent link="base_footprint"/><child link="base_link"/>
-    <origin xyz="0 0 0.01" rpy="0 0 0"/>
-  </joint>
-  <link name="base_link"/>
-  <joint name="wheel_left_joint" type="continuous">
-    <parent link="base_link"/><child link="wheel_left_link"/>
-    <origin xyz="0 0.144 0.023"/><axis xyz="0 0 1"/>
-  </joint>
-  <link name="wheel_left_link"/>
-  <joint name="scan_joint" type="fixed">
-    <parent link="base_link"/><child link="base_scan"/>
-    <origin xyz="-0.064 0 0.122"/>
-  </joint>
-  <link name="base_scan"/>
-</robot>
-)";
 
 struct AddRequest {
   int a = 0;
@@ -143,56 +120,6 @@ SRF_TEST(node_parameter_services) {
                                                           bad_request);
   CHECK_EQ(1U, bad_response.results.size());
   CHECK(!bad_response.results[0].successful);
-}
-
-SRF_TEST(robot_state_publisher_static_and_joint_tf) {
-  srf_engine::Context::Options options;
-  options.time_source = std::make_shared<srf_engine::SimulatedTimeSource>();
-  srf_engine::Context context(options);
-  srf_engine::nodes::RobotStatePublisher rsp(context, "rsp", {{"robot_description", std::string(kUrdf)}});
-  srf_engine::Buffer buffer;
-  srf_engine::Node listener_node(context, "listener");
-  srf_engine::TransformListener listener(buffer, listener_node);
-  CHECK(buffer.can_transform("base_link", "base_scan"));
-  const auto static_transform = buffer.lookup_transform("base_link", "base_scan");
-  CHECK_NEAR(-0.064, static_transform.transform.translation.x, 1e-9);
-  CHECK_NEAR(0.122, static_transform.transform.translation.z, 1e-9);
-
-  srf_engine::msgs::JointState joint_state;
-  joint_state.header.stamp = 1.0;
-  joint_state.name = {"wheel_left_joint"};
-  joint_state.position = {0.5};
-  listener_node.publish(srf_engine::JOINT_STATES_TOPIC_NAME, joint_state);
-  const auto wheel = buffer.lookup_transform("base_link", "wheel_left_link", 1.0);
-  const auto yaw = srf_engine::tfmath::to_rpy(wheel.transform.rotation).yaw;
-  CHECK_NEAR(0.5, yaw, 1e-6);
-}
-
-SRF_TEST(diff_drive_odometry_integrates_wheels) {
-  srf_engine::Context::Options options;
-  options.time_source = std::make_shared<srf_engine::SimulatedTimeSource>();
-  srf_engine::Context context(options);
-  srf_engine::nodes::DiffDriveOdometry odometry(context, "odom", {{"publish_tf", false}});
-  srf_engine::msgs::Odometry latest;
-  bool received = false;
-  srf_engine::Node monitor(context, "monitor");
-  monitor.subscribe<srf_engine::msgs::Odometry>("odom", [&](const srf_engine::msgs::Odometry& message) {
-    latest = message;
-    received = true;
-  });
-  srf_engine::msgs::JointState state;
-  state.header.stamp = 0.0;
-  state.name = {"wheel_left_joint", "wheel_right_joint"};
-  state.position = {0.0, 0.0};
-  monitor.publish(srf_engine::JOINT_STATES_TOPIC_NAME, state);
-  state.header.stamp = 1.0;
-  state.position = {1.0, 1.0};
-  monitor.publish(srf_engine::JOINT_STATES_TOPIC_NAME, state);
-  CHECK(received);
-  CHECK_NEAR(0.033, latest.pose.pose.position.x, 1e-6);
-  CHECK_NEAR(0.0, latest.pose.pose.position.y, 1e-6);
-  CHECK_NEAR(0.033, latest.twist.twist.linear.x, 1e-6);
-  CHECK_EQ(0u, odometry.jumps());
 }
 
 SRF_TEST(twist_mux_priority_timeout_and_forwarding) {

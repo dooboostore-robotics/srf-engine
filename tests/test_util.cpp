@@ -11,6 +11,7 @@
 #include "srf_engine/util/json.hpp"
 #include "srf_engine/util/strings.hpp"
 #include "srf_engine/util/yaml.hpp"
+#include "srf_engine/math.hpp"
 #include "test_framework.hpp"
 
 SRF_TEST(util_base64_round_trip) {
@@ -172,4 +173,27 @@ SRF_TEST(util_yaml_errors_have_line) {
   CHECK_EQ(3, line_of("a: 1\nb: 2\na: 3\n"));        // 같은 키
   CHECK_EQ(2, line_of("a: 1\nb: |\n  text\n"));      // 여러 줄 문자열
   CHECK_EQ(3, line_of("a:\n  b: 1\n    c: 2\n"));    // 들여쓰기
+}
+
+namespace {
+srf_engine::msgs::Transform math_translation(double x, double y = 0.0, double z = 0.0) {
+  srf_engine::msgs::Transform transform;
+  transform.translation = {x, y, z};
+  return transform;
+}
+}  // namespace
+
+SRF_TEST(math_roundtrip_and_compose) {
+  const auto q = srf_engine::math::from_rpy(0.2, -0.3, 0.7);
+  const auto rpy = srf_engine::math::to_rpy(q);
+  CHECK_NEAR(0.2, rpy.roll, 1e-9);
+  CHECK_NEAR(-0.3, rpy.pitch, 1e-9);
+  CHECK_NEAR(0.7, rpy.yaw, 1e-9);
+  const auto point = srf_engine::math::apply(math_translation(1.0, 2.0, 3.0), srf_engine::msgs::Vector3{0.5, -0.5, 0.0});
+  CHECK_NEAR(1.5, point.x, 1e-12);
+  CHECK_NEAR(1.5, point.y, 1e-12);
+  const auto inverse = srf_engine::math::inverse(math_translation(1.0, 2.0, 3.0));
+  const auto roundtrip = srf_engine::math::compose(math_translation(1.0, 2.0, 3.0), inverse);
+  CHECK_NEAR(0.0, roundtrip.translation.x, 1e-12);
+  CHECK_NEAR(0.0, roundtrip.translation.y, 1e-12);
 }

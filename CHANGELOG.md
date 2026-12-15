@@ -9,6 +9,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- TF moved to [srf-tf](https://github.com/dooboostore-robotics/srf-tf) (`srf_tf::Buffer`, `TransformListener`, `TransformBroadcaster`, `StaticTransformBroadcaster`, `RobotStatePublisher`, `TfEcho`; were `srf_engine/tf/` and `srf_engine::nodes::`). `DiffDriveOdometry` and `Ekf` moved to [srf-localization](https://github.com/dooboostore-robotics/srf-localization). The math stays: `srf_engine/tf/math.hpp` → `srf_engine/math.hpp`, `srf_engine::tfmath` → `srf_engine::math`. `JOINT_STATES_TOPIC_NAME` and `ROBOT_DESCRIPTION_TOPIC_NAME` moved to `msgs.hpp`. `DiffDriveController` publishes its `tf` message directly. Topic names and wire formats are unchanged.
+- `JointStateMux` has its own `src/nodes/joint_state_mux.cpp` (was inside `twist_mux.cpp`).
 - The built-in service and action codecs moved from `src/msgs/` to `src/net/codecs/`, next to `topic_codec.cpp` (`codec_basic.cpp` → `basic.cpp`, …, `rpc_builtin.cpp` → `builtin.cpp`; `codec_util.hpp` keeps its name because srf-nav and srf-manipulation include it). Nothing in the API changes.
 - Headers, namespace and CMake target renamed to `srf_engine`: `#include "srf_engine/..."`, `srf_engine::` (sub-namespaces `srf_engine::msgs`, `srf_engine::net`, `srf_engine::nodes`, ...) and `srf_engine::srf_engine` (were `srf/`, `srf::`, `srf::core`); the library target is `srf_engine` and the tests `srf_engine_tests` (ROS-style: repo name = include folder = namespace = CMake target). Wire, topic, service and action names are unchanged.
 

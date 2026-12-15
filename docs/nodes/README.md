@@ -36,11 +36,11 @@ flowchart LR
 
 | Node | Default name | Summary |
 |---|---|---|
-| [diff_drive_odometry](diff_drive_odometry.md) | `diff_drive_odometry` | Integrates wheel angles from `joint_states` and publishes `odom` and the `odom → base_footprint` TF |
-| [ekf](ekf.md) | `ekf_filter_node` | Fuses odometry and IMU with a 2D extended Kalman filter and publishes `odometry/filtered` (robot_localization) |
+| [diff_drive_odometry](https://github.com/dooboostore-robotics/srf-localization/blob/main/docs/diff_drive_odometry.md) (srf-localization) | `diff_drive_odometry` | Integrates wheel angles from `joint_states` and publishes `odom` and the `odom → base_footprint` TF |
+| [ekf](https://github.com/dooboostore-robotics/srf-localization/blob/main/docs/ekf.md) (srf-localization) | `ekf_filter_node` | Fuses odometry and IMU with a 2D extended Kalman filter and publishes `odometry/filtered` (robot_localization) |
 | [cartographer](https://github.com/dooboostore-robotics/srf-cartographer#readme) (srf-cartographer) | `cartographer_node` | 2D SLAM: `map → odom` from scan matching, mapping/localization modes, initialpose covariance → search window |
-| [robot_state_publisher](robot_state_publisher.md) | `robot_state_publisher` | Publishes `robot_description`, `tf_static`, and joint `tf` from a URDF |
-| [tf_echo](tf_echo.md) | `tf_echo` | Periodically logs the transform between two frames (tf2_echo) |
+| [robot_state_publisher](https://github.com/dooboostore-robotics/srf-tf/blob/main/docs/robot_state_publisher.md) (srf-tf) | `robot_state_publisher` | Publishes `robot_description`, `tf_static`, and joint `tf` from a URDF |
+| [tf_echo](https://github.com/dooboostore-robotics/srf-tf/blob/main/docs/tf_echo.md) (srf-tf) | `tf_echo` | Periodically logs the transform between two frames (tf2_echo) |
 
 ### Maps
 

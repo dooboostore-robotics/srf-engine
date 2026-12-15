@@ -1,3 +1,5 @@
+English · [한국어](README_KO.md)
+
 # srf-engine — the SRF core library
 
 The core of [SRF (Simple Robot Framework)](https://github.com/dooboostore-robotics/srf#readme): nodes, topics with QoS, the executor and per-node strands, timers, parameters, services, actions, TF, URDF, messages, logging, the PeerNetwork that links processes and machines, and the built-in nodes (odometry, EKF, hardware control). It is one static library, `srf_engine` (CMake target `srf_engine::srf_engine`), written in C++20 against **only the standard library + pthread** (zlib for depth-image compression on the wire). Navigation ([srf-nav](https://github.com/dooboostore-robotics/srf-nav)), arm planning ([srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation)), the viewers, simulator, `srf` command, ROS 2 bridge and hardware drivers live in [their own repos](https://github.com/dooboostore-robotics/srf#the-srf-family) and build on top of this one.
@@ -51,7 +53,7 @@ cmake --build build -j 4
 ctest --test-dir build --output-on-failure
 ```
 
-You should see `100% tests passed, 0 tests failed out of 1` (`srf_engine_tests` runs about 90 cases: topics, QoS, strands, timers, parameters, TF, services, actions, networking, control).
+You should see `100% tests passed, 0 tests failed out of 1` (`srf_engine_tests` runs about 70 cases: topics, QoS, strands, timers, parameters, services, actions, networking, control).
 
 ### 6. Try it
 
@@ -142,7 +144,7 @@ int main() {
 }  // destroying app cleans up timers, subscriptions and the network
 ```
 
-### Subscriptions · Services · TF
+### Subscriptions · Services · TF (srf-tf)
 
 ```cpp
 subscribe<srf_engine::msgs::LaserScan>("scan", [this](const auto& scan) { on_scan(scan); }, srf_engine::QOS_SENSOR_DATA);
@@ -150,8 +152,8 @@ subscribe<srf_engine::msgs::LaserScan>("scan", [this](const auto& scan) { on_sca
 create_service<srf_engine::msgs::SetBoolRequest, srf_engine::msgs::SetBoolResponse>(
     "enable", [](const auto& request) { return srf_engine::msgs::SetBoolResponse{request.data, "ok"}; });
 
-srf_engine::Buffer buffer;
-srf_engine::TransformListener listener(buffer, *this);
+srf_tf::Buffer buffer;
+srf_tf::TransformListener listener(buffer, *this);
 const auto map_to_scan = buffer.lookup_transform("map", "base_scan");
 ```
 
@@ -277,8 +279,8 @@ Headers are under [`include/srf_engine/`](include/srf_engine/), implementations 
 
 | Directory | Contents | Docs |
 |---|---|---|
-| `include/srf_engine/` · `src/` | Core `srf_engine`: Node/Context, topics + QoS, executor, timers, parameters, services, actions, TF, URDF, messages, PeerNetwork | [Engine guide](docs/README.md) · [Peer networking](docs/peer-network.md) |
-| [`nodes/`](include/srf_engine/nodes/) | Odometry, EKF, robot state publisher, velocity muxing | [Built-in nodes](docs/nodes/README.md) |
+| `include/srf_engine/` · `src/` | Core `srf_engine`: Node/Context, topics + QoS, executor, timers, parameters, services, actions, math, URDF, messages, PeerNetwork | [Engine guide](docs/README.md) · [Peer networking](docs/peer-network.md) |
+| [`nodes/`](include/srf_engine/nodes/) | Command muxing (twist_mux, joint_state_mux) | [Built-in nodes](docs/nodes/README.md) |
 | [`control/`](include/srf_engine/control/) | Hardware control: controller manager, joint state broadcaster, trajectory, forward command and diff drive controllers | [Hardware control](docs/control/README.md) |
 
 Navigation and arm planning are separate libraries that build on `srf_engine::srf_engine` (headers under `srf_nav/` and `srf_manipulation/`):
@@ -359,7 +361,7 @@ cmake -S . -B build-tsan -DSRF_SANITIZE=thread && cmake --build build-tsan --tar
 SRF_STRESS=1 SRF_TEST_FILTER=concurrency ./build/srf_engine_tests   # concurrency stress (TSan build recommended)
 ```
 
-Tests run without a test framework, using a single [`tests/test_framework.hpp`](tests/test_framework.hpp). Coverage spans topics, QoS, strands, timers, parameters, TF, URDF, services, actions, networking, the built-in nodes and control.
+Tests run without a test framework, using a single [`tests/test_framework.hpp`](tests/test_framework.hpp). Coverage spans topics, QoS, strands, timers, parameters, URDF, services, actions, networking, the built-in nodes and control.
 
 ## Layout
 
@@ -375,7 +377,7 @@ docs/          the engine guide, built-in nodes, control, peer networking, perfo
 
 | Document | Contents |
 |---|---|
-| [Engine guide](docs/README.md) | Context · Node · Topics and QoS · Executor and per-node strands · Timers · Parameters · Services · Actions · TF · URDF · Messages · Logging · Extensions · Utilities |
+| [Engine guide](docs/README.md) | Context · Node · Topics and QoS · Executor and per-node strands · Timers · Parameters · Services · Actions · math · URDF · Messages · Logging · Extensions · Utilities |
 | [**Peer networking (PeerNetwork)**](docs/peer-network.md) | Robot to robot, process to process: discovery · connection lifecycle · security · byte-level message layout · send scheduling · fleet-wide flooding and loop prevention · services and actions · validation · comparison with ROS 2 |
 | [Performance](docs/benchmarks.md) | SRF vs ROS 2 under identical conditions · methodology · result data |
 
@@ -384,12 +386,12 @@ docs/          the engine guide, built-in nodes, control, peer networking, perfo
 | Area | Documents |
 |---|---|
 | Full list | [Built-in nodes at a glance](docs/nodes/README.md) |
-| Localization · Maps | in [srf-cartographer](https://github.com/dooboostore-robotics/srf-cartographer): [cartographer (SLAM)](https://github.com/dooboostore-robotics/srf-cartographer#readme) · [ekf](docs/nodes/ekf.md) · [diff_drive_odometry](docs/nodes/diff_drive_odometry.md) · in srf-nav: [map_server](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_server.md) · [map_saver](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_saver.md) · [map_catalog (persists last map and pose)](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_catalog.md) · in [srf-map](https://github.com/dooboostore-robotics/srf-map): [map_marker (markers and zones)](https://github.com/dooboostore-robotics/srf-map/blob/main/docs/map_marker.md) · [map_io](https://github.com/dooboostore-robotics/srf-map/blob/main/docs/map_io.md) |
+| Localization · Maps | in [srf-cartographer](https://github.com/dooboostore-robotics/srf-cartographer): [cartographer (SLAM)](https://github.com/dooboostore-robotics/srf-cartographer#readme) · in [srf-localization](https://github.com/dooboostore-robotics/srf-localization): [ekf](https://github.com/dooboostore-robotics/srf-localization/blob/main/docs/ekf.md) · [diff_drive_odometry](https://github.com/dooboostore-robotics/srf-localization/blob/main/docs/diff_drive_odometry.md) · in srf-nav: [map_server](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_server.md) · [map_saver](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_saver.md) · [map_catalog (persists last map and pose)](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_catalog.md) · in [srf-map](https://github.com/dooboostore-robotics/srf-map): [map_marker (markers and zones)](https://github.com/dooboostore-robotics/srf-map/blob/main/docs/map_marker.md) · [map_io](https://github.com/dooboostore-robotics/srf-map/blob/main/docs/map_io.md) |
 | Exploration · Driving | [twist_mux](docs/nodes/twist_mux.md) · in srf-nav: [frontier_explorer](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/frontier_explorer.md) · [navigator](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/navigator.md) · [velocity_smoother](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/velocity_smoother.md) · [collision_monitor](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/collision_monitor.md) |
 | Navigation (Nav2, in [srf-nav](https://github.com/dooboostore-robotics/srf-nav)) | [Overview](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/README.md) · [bt_navigator](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/bt_navigator.md) · [planner_server](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/planner_server.md) · [controller_server](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/controller_server.md) · [behavior_server](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/behavior_server.md) · [costmap](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/costmap.md) · [Local controllers](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/controllers.md) · [Global planners](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/planners.md) |
 | Arm (MoveIt, in [srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation)) | [Overview](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/README.md) · [move_group](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/move_group.md) · [Planners](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/planners.md) · [Kinematics](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/kinematics.md) · [Controllers](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/controllers.md) |
 | Hardware control | [Overview (Control · ControllerManager)](docs/control/README.md) · [joint_state_broadcaster](docs/control/joint_state_broadcaster.md) · [Built-in controllers (trajectory · forward command · diff drive)](docs/control/README.md#built-in-controllers-builtin_controllers) |
-| Robot model · TF | [robot_state_publisher](docs/nodes/robot_state_publisher.md) · [tf_echo](docs/nodes/tf_echo.md) |
+| Robot model · TF (in [srf-tf](https://github.com/dooboostore-robotics/srf-tf)) | [robot_state_publisher](https://github.com/dooboostore-robotics/srf-tf/blob/main/docs/robot_state_publisher.md) · [tf_echo](https://github.com/dooboostore-robotics/srf-tf/blob/main/docs/tf_echo.md) |
 | Scheduling (in [srf-scheduler](https://github.com/dooboostore-robotics/srf-scheduler)) | [scheduler (crontab · persistence · per-run logs)](https://github.com/dooboostore-robotics/srf-scheduler#readme) |
 | System (in [srf-system-agent](https://github.com/dooboostore-robotics/srf-system-agent)) | [system_agent (machine status · commands · terminal)](https://github.com/dooboostore-robotics/srf-system-agent#readme) |
 

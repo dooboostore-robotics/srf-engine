@@ -8,7 +8,6 @@
 
 #include "srf_engine/msgs.hpp"
 #include "srf_engine/control/controller.hpp"
-#include "srf_engine/tf/tf_topics.hpp"
 #include "srf_engine/topic.hpp"
 
 namespace srf_engine::control {
@@ -52,7 +51,6 @@ class DiffDriveController final : public Controller {
   std::shared_ptr<CommandInterface> left_command_;
   std::shared_ptr<CommandInterface> right_command_;
   Subscription<msgs::Twist> command_subscription_;
-  std::unique_ptr<TransformBroadcaster> broadcaster_;
 
   std::mutex command_mutex_;
   msgs::Twist command_;

@@ -4,7 +4,7 @@
 #include <cmath>
 #include <utility>
 
-#include "srf_engine/tf/math.hpp"
+#include "srf_engine/math.hpp"
 #include "srf_engine/qos.hpp"
 
 namespace srf_engine::control {
@@ -80,9 +80,6 @@ bool DiffDriveController::on_init(ControllerContext& context) {
   command_subscription_ = context.node->subscribe<msgs::Twist>(
       cmd_vel_topic_.value(), [this](const msgs::Twist& message) { on_cmd_vel(message); },
       QOS_COMMAND);
-  if (publish_tf_.value()) {
-    broadcaster_ = std::make_unique<TransformBroadcaster>(*context.node);
-  }
   return true;
 }
 
@@ -181,7 +178,7 @@ void DiffDriveController::publish_odometry(double time, double linear, double an
   odometry.header.frame_id = odom_frame_.value();
   odometry.child_frame_id = base_frame_.value();
   odometry.pose.pose.position = {x_, y_, 0.0};
-  odometry.pose.pose.orientation = tfmath::from_yaw(yaw_);
+  odometry.pose.pose.orientation = math::from_yaw(yaw_);
   odometry.pose.covariance = covariance_matrix(pose_covariance_.value());
   std::vector<double> twist = twist_covariance_.value();
   if (linear == 0.0 && angular == 0.0 && twist.size() == 6) {
@@ -194,14 +191,17 @@ void DiffDriveController::publish_odometry(double time, double linear, double an
   odometry.twist.covariance = covariance_matrix(twist);
   context().node->publish(odom_topic_.value(), std::move(odometry), QOS_DEFAULT);
 
-  if (broadcaster_) {
+  if (publish_tf_.value()) {
+    // odom → base TF: tf 토픽에 바로 낸다 (srf-tf 의 TransformBroadcaster 와 같은 토픽 · QoS — 엔진은 srf-tf 에 의존하지 않는다)
     msgs::TransformStamped transform;
     transform.header.stamp = time;
     transform.header.frame_id = odom_frame_.value();
     transform.child_frame_id = base_frame_.value();
     transform.transform.translation = {x_, y_, 0.0};
-    transform.transform.rotation = tfmath::from_yaw(yaw_);
-    broadcaster_->send_transform(transform);
+    transform.transform.rotation = math::from_yaw(yaw_);
+    msgs::TFMessage message;
+    message.transforms.push_back(transform);
+    context().node->publish("tf", std::move(message), QOS_TF);
   }
 }
 
