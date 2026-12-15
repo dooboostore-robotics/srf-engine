@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "srf_engine/net/origin.hpp"
 #include "srf_engine/executor.hpp"
 #include "srf_engine/msgs.hpp"
 #include "srf_engine/qos.hpp"
@@ -86,7 +87,7 @@ class SubscriptionImpl final : public SubscriptionBase {
       if (closed_.load(std::memory_order_relaxed)) {
         return;
       }
-      queue_.push_back(typed);
+      queue_.emplace_back(typed, net::detail::receiving_origin());  // 피어에서 온 것이면 처음 발행한 App
       trim_locked();
       if (!paused_ && !scheduled_) {
         scheduled_ = true;
@@ -101,16 +102,19 @@ class SubscriptionImpl final : public SubscriptionBase {
   void drain() override {
     for (;;) {
       std::shared_ptr<const T> message;
+      std::uint64_t origin = 0;
       {
         std::lock_guard<std::mutex> lock(mutex_);
         if (closed_.load(std::memory_order_relaxed) || queue_.empty()) {
           scheduled_ = false;
           return;
         }
-        message = std::move(queue_.front());
+        message = std::move(queue_.front().first);
+        origin = queue_.front().second;
         queue_.pop_front();
       }
       try {
+        const net::detail::OriginScope scope(origin);  // net::message_origin()
         callback_(*message);
       } catch (const std::exception& error) {
         std::fprintf(stderr, "[srf] subscriber of '%s' failed: %s\n", topic_.c_str(), error.what());
@@ -137,7 +141,7 @@ class SubscriptionImpl final : public SubscriptionBase {
   }
 
   std::function<void(const T&)> callback_;
-  std::deque<std::shared_ptr<const T>> queue_;
+  std::deque<std::pair<std::shared_ptr<const T>, std::uint64_t>> queue_;  // 메시지, 보낸 App id (0 = 이 App)
 };
 
 using SubscriberList = std::vector<std::shared_ptr<SubscriptionBase>>;

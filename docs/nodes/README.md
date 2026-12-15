@@ -38,7 +38,7 @@ flowchart LR
 |---|---|---|
 | [diff_drive_odometry](diff_drive_odometry.md) | `diff_drive_odometry` | Integrates wheel angles from `joint_states` and publishes `odom` and the `odom → base_footprint` TF |
 | [ekf](ekf.md) | `ekf_filter_node` | Fuses odometry and IMU with a 2D extended Kalman filter and publishes `odometry/filtered` (robot_localization) |
-| [cartographer](cartographer.md) | `cartographer_node` | 2D SLAM: `map → odom` from scan matching, mapping/localization modes, initialpose covariance → search window |
+| [cartographer](https://github.com/dooboostore-robotics/srf-cartographer#readme) (srf-cartographer) | `cartographer_node` | 2D SLAM: `map → odom` from scan matching, mapping/localization modes, initialpose covariance → search window |
 | [robot_state_publisher](robot_state_publisher.md) | `robot_state_publisher` | Publishes `robot_description`, `tf_static`, and joint `tf` from a URDF |
 | [tf_echo](tf_echo.md) | `tf_echo` | Periodically logs the transform between two frames (tf2_echo) |
 
@@ -49,8 +49,8 @@ flowchart LR
 | [map_server](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_server.md) (srf-nav) | `map_server` | Serves a yaml+PGM map on the `map` topic (latched); `load_map` and `unload_map` services |
 | [map_saver](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_saver.md) (srf-nav) | `map_saver` | Saves the `map` topic as yaml+PGM via the `save_map` service |
 | [map_catalog](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_catalog.md) (srf-nav) | `map_catalog` | Loads, saves, and deletes maps by name; switches SLAM mode; start marker; persists and restores the last map and pose |
-| [map_marker](map_marker.md) | `map_marker` | Map markers and zones (keepout, speed, …) in a single message; add/update/delete services; `markers.yaml` |
-| [map_io](map_io.md) | (functions) | `load_map` / `save_map` — read and write the nav2 map file format |
+| [map_marker](https://github.com/dooboostore-robotics/srf-map/blob/main/docs/map_marker.md) (srf-map) | `map_marker` | Map markers and zones (keepout, speed, …) in a single message; add/update/delete services; `markers.yaml` |
+| [map_io](https://github.com/dooboostore-robotics/srf-map/blob/main/docs/map_io.md) (srf-map) | (functions) | `load_map` / `save_map` — read and write the nav2 map file format |
 
 ### Driving and safety
 
@@ -59,7 +59,7 @@ flowchart LR
 | [navigator](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/navigator.md) (srf-nav) | `navigator` | Lightweight navigation: plans to `goal_pose` with A*, follows the path, and publishes `cmd_vel_nav` |
 | [twist_mux](twist_mux.md) | `twist_mux` | Passes only the highest-priority live velocity command; locks can block |
 | [velocity_smoother](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/velocity_smoother.md) (srf-nav) | `velocity_smoother` | Smooths commands within velocity and acceleration limits; outputs zero when input stops |
-| [resource_monitor](resource_monitor.md) | `resource_monitor` | Publishes machine CPU, RAM, swap, temperature, GPU, and this process's CPU and RSS on `diagnostics` (`Resources`) |
+| [system_agent](https://github.com/dooboostore-robotics/srf-system-agent#readme) (srf-system-agent) | `system_agent` | Publishes machine CPU, RAM, swap, temperature, GPU, and this process's CPU and RSS on `diagnostics` (`Resources`) |
 | [collision_monitor](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/collision_monitor.md) (srf-nav) | `collision_monitor` | Last-stage stop, slowdown, or limit based on lidar and zones around the robot |
 | [frontier_explorer](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/frontier_explorer.md) (srf-nav) | `explore` | `explore` action: sends `navigate_to_pose` goals to frontiers to fill in the map automatically |
 
@@ -67,11 +67,11 @@ flowchart LR
 
 | Node | Default name | Summary |
 |---|---|---|
-| [scheduler](scheduler.md) | `scheduler` | Sends goals to String actions at cron times; persists the job list and run log to files |
+| [scheduler](https://github.com/dooboostore-robotics/srf-scheduler#readme) (srf-scheduler) | `scheduler` | Sends goals to String actions at cron times; persists the job list and run log to files |
 
 ### Larger packages (separate docs)
 
-Nodes marked (srf-nav) or (srf-manipulation) live in those repos and link as `srf_nav::srf_nav` / `srf_manipulation::srf_manipulation`; the rest are in `srf_engine::srf_engine`.
+Nodes marked (srf-nav), (srf-manipulation), (srf-cartographer), (srf-map), (srf-scheduler) or (srf-system-agent) live in those repos and link as `srf_nav::srf_nav` / `srf_manipulation::srf_manipulation` / `srf_cartographer::srf_cartographer` / `srf_map::srf_map` / `srf_scheduler::srf_scheduler` / `srf_system_agent::srf_system_agent`; the rest are in `srf_engine::srf_engine`.
 
 | Package | Contents |
 |---|---|
@@ -90,4 +90,4 @@ Nodes marked (srf-nav) or (srf-manipulation) live in those repos and link as `sr
 
 - Headers: [`include/srf_engine/nodes/`](../../include/srf_engine/nodes/)
 - Implementation: [`src/nodes/`](../../src/nodes/)
-- Tests: [`tests/`](../../tests/) (`test_nodes.cpp`, `test_map_marker.cpp`, `test_cartographer.cpp`, `test_scheduler.cpp` …)
+- Tests: [`tests/`](../../tests/) (`test_nodes.cpp`, `test_tf.cpp` …)

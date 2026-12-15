@@ -1,6 +1,6 @@
 # srf-engine — the SRF core library
 
-The core of [SRF (Simple Robot Framework)](https://github.com/dooboostore-robotics/srf#readme): nodes, topics with QoS, the executor and per-node strands, timers, parameters, services, actions, TF, URDF, messages, logging, the PeerNetwork that links processes and machines, and the built-in nodes (odometry, EKF, SLAM, map files and markers, hardware control, scheduling). It is one static library, `srf_engine` (CMake target `srf_engine::srf_engine`), written in C++20 against **only the standard library + pthread** (zlib for depth-image compression on the wire). Navigation ([srf-nav](https://github.com/dooboostore-robotics/srf-nav)), arm planning ([srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation)), the viewers, simulator, `srf` command, ROS 2 bridge and hardware drivers live in [their own repos](https://github.com/dooboostore-robotics/srf#the-srf-family) and build on top of this one.
+The core of [SRF (Simple Robot Framework)](https://github.com/dooboostore-robotics/srf#readme): nodes, topics with QoS, the executor and per-node strands, timers, parameters, services, actions, TF, URDF, messages, logging, the PeerNetwork that links processes and machines, and the built-in nodes (odometry, EKF, hardware control). It is one static library, `srf_engine` (CMake target `srf_engine::srf_engine`), written in C++20 against **only the standard library + pthread** (zlib for depth-image compression on the wire). Navigation ([srf-nav](https://github.com/dooboostore-robotics/srf-nav)), arm planning ([srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation)), the viewers, simulator, `srf` command, ROS 2 bridge and hardware drivers live in [their own repos](https://github.com/dooboostore-robotics/srf#the-srf-family) and build on top of this one.
 
 ## Getting started
 
@@ -228,7 +228,7 @@ srf_engine::App app(create_nodes, network);
 
 ## Map markers · Zones (map_marker)
 
-In ROS 2, "what is where on the map" is scattered across RViz Markers (drawing only), Nav2 costmap filters (keepout/speed mask images), collision_monitor (polygons) and waypoints (YAML). SRF gathers it into **one node and one message** (`srf_msgs/MapMarkers`).
+In ROS 2, "what is where on the map" is scattered across RViz Markers (drawing only), Nav2 costmap filters (keepout/speed mask images), collision_monitor (polygons) and waypoints (YAML). SRF gathers it into **one node and one message** (`srf_msgs/MapMarkers`). The message is in this library; the `map_marker` node and the helpers below are in [srf-map](https://github.com/dooboostore-robotics/srf-map).
 
 - **Markers**: a named 3D pose + size (work positions, in front of a bin, approach poses, detected items …)
 - **Zones**: `polygon` (polygonal prism; 2D if no height is given) · `box` (3D box, with orientation) · `sphere`
@@ -265,10 +265,10 @@ zones:
 
 ```cpp
 // In task logic: find a position by name, and which zone you are in
-#include "srf_engine/nodes/map/map_marker.hpp"
-const auto* bin = srf_engine::nodes::find_marker(markers, "bin_can");
-auto zones = srf_engine::nodes::zones_at(markers, x, y);             // zones covering the current position
-bool inside = srf_engine::nodes::zone_contains(zone, x, y, z);       // 3D test (without z, projected onto the floor)
+#include "srf_map/nodes/map_marker.hpp"   // srf-map
+const auto* bin = srf_map::find_marker(markers, "bin_can");
+auto zones = srf_map::zones_at(markers, x, y);             // zones covering the current position
+bool inside = srf_map::zone_contains(zone, x, y, z);       // 3D test (without z, projected onto the floor)
 ```
 
 ## What's included
@@ -278,16 +278,14 @@ Headers are under [`include/srf_engine/`](include/srf_engine/), implementations 
 | Directory | Contents | Docs |
 |---|---|---|
 | `include/srf_engine/` · `src/` | Core `srf_engine`: Node/Context, topics + QoS, executor, timers, parameters, services, actions, TF, URDF, messages, PeerNetwork | [Engine guide](docs/README.md) · [Peer networking](docs/peer-network.md) |
-| [`nodes/`](include/srf_engine/nodes/) | Odometry, EKF, robot state publisher, velocity muxing, SLAM | [Built-in nodes](docs/nodes/README.md) |
-| [`nodes/map/`](include/srf_engine/nodes/map/) | Maps: map files (map_io), **map markers and zones (map_marker)** | [map_io](docs/nodes/map_io.md) · [map_marker](docs/nodes/map_marker.md) |
-| [`nodes/scheduler/`](include/srf_engine/nodes/scheduler/) | Scheduling: sends work as actions at set times, like crontab; persisted via `schedule.yaml` and per-run logs | [scheduler](docs/nodes/scheduler.md) |
+| [`nodes/`](include/srf_engine/nodes/) | Odometry, EKF, robot state publisher, velocity muxing | [Built-in nodes](docs/nodes/README.md) |
 | [`control/`](include/srf_engine/control/) | Hardware control: controller manager, joint state broadcaster, trajectory, forward command and diff drive controllers | [Hardware control](docs/control/README.md) |
 
 Navigation and arm planning are separate libraries that build on `srf_engine::srf_engine` (headers under `srf_nav/` and `srf_manipulation/`):
 
 | Repo | Provides | CMake target |
 |---|---|---|
-| [srf-nav](https://github.com/dooboostore-robotics/srf-nav) | Nav2-style stack (`BtNavigator`, `PlannerServer`, `ControllerServer`, `BehaviorServer`, `Costmap2DROS`, planner and controller plugins), `Navigator`, `VelocitySmoother`, `CollisionMonitor`, the map nodes (`MapServer`, `MapSaver`, `MapCatalog`), `FrontierExplorer`, the nav2 messages and their wire codecs | `srf_nav::srf_nav` |
+| [srf-nav](https://github.com/dooboostore-robotics/srf-nav) | Nav2-style stack (`BtNavigator`, `PlannerServer`, `ControllerServer`, `BehaviorServer`, `CostmapNode`, planner and controller plugins), `Navigator`, `VelocitySmoother`, `CollisionMonitor`, the map nodes (`MapServer`, `MapSaver`, `MapCatalog`), `FrontierExplorer`, the nav2 messages and their wire codecs | `srf_nav::srf_nav` |
 | [srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation) | MoveIt-style arm planning (`MoveGroup`, `MoveItPlanner`, `MoveItExecutor`, kinematics / planner / controller-manager plugins), `ArmServo`, `ArmChain`, the moveit messages and their wire codec | `srf_manipulation::srf_manipulation` |
 
 Each library owns its messages (`srf_nav/msgs.hpp`, `srf_nav/map_srv.hpp`, `srf_manipulation/msgs.hpp`) and registers their wire codecs with the engine's registry (`net::register_action_codec` / `net::register_rpc_codec`) itself, so the engine carries no navigation or arm types. The engine keeps the generic action plumbing, `control_msgs` (`follow_joint_trajectory`) and `rcl_interfaces`.
@@ -329,7 +327,7 @@ Device drivers live in their own repos. Each ships the device (behind an interfa
 | [lds03-srf](https://github.com/dooboostore-robotics/lds03-srf) | ROBOTIS LDS-03 2D lidar | `Lds03Node` · `Lds03Device` · `Lds03Sensor` (`LaserScan`) |
 | [opencr-srf](https://github.com/dooboostore-robotics/opencr-srf) | ROBOTIS OpenCR 1.0 (TurtleBot3 + OpenMANIPULATOR-X) | `OpenCrNode` · `OpenCrSerial` · `OpenCrControl` (wheel + arm interfaces) · `OpenCrImu` (`Imu`) · board firmware |
 
-Drivers share [`srf_engine/hardware/hardware.hpp`](include/srf_engine/hardware/hardware.hpp) (device lifecycle) and [`srf_engine/hardware/serial.hpp`](include/srf_engine/hardware/serial.hpp) (POSIX serial helpers).
+Drivers share [`srf_engine/hardware/hardware.hpp`](include/srf_engine/hardware/hardware.hpp) (device lifecycle) and [`srf_engine/util/serial.hpp`](include/srf_engine/util/serial.hpp) (POSIX serial helpers, `srf_engine::serial`).
 
 ## Performance
 
@@ -386,14 +384,14 @@ docs/          the engine guide, built-in nodes, control, peer networking, perfo
 | Area | Documents |
 |---|---|
 | Full list | [Built-in nodes at a glance](docs/nodes/README.md) |
-| Localization · Maps | [cartographer (SLAM)](docs/nodes/cartographer.md) · [ekf](docs/nodes/ekf.md) · [diff_drive_odometry](docs/nodes/diff_drive_odometry.md) · in srf-nav: [map_server](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_server.md) · [map_saver](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_saver.md) · [map_catalog (persists last map and pose)](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_catalog.md) · [map_marker (markers and zones)](docs/nodes/map_marker.md) · [map_io](docs/nodes/map_io.md) |
+| Localization · Maps | in [srf-cartographer](https://github.com/dooboostore-robotics/srf-cartographer): [cartographer (SLAM)](https://github.com/dooboostore-robotics/srf-cartographer#readme) · [ekf](docs/nodes/ekf.md) · [diff_drive_odometry](docs/nodes/diff_drive_odometry.md) · in srf-nav: [map_server](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_server.md) · [map_saver](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_saver.md) · [map_catalog (persists last map and pose)](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_catalog.md) · in [srf-map](https://github.com/dooboostore-robotics/srf-map): [map_marker (markers and zones)](https://github.com/dooboostore-robotics/srf-map/blob/main/docs/map_marker.md) · [map_io](https://github.com/dooboostore-robotics/srf-map/blob/main/docs/map_io.md) |
 | Exploration · Driving | [twist_mux](docs/nodes/twist_mux.md) · in srf-nav: [frontier_explorer](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/frontier_explorer.md) · [navigator](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/navigator.md) · [velocity_smoother](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/velocity_smoother.md) · [collision_monitor](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/collision_monitor.md) |
 | Navigation (Nav2, in [srf-nav](https://github.com/dooboostore-robotics/srf-nav)) | [Overview](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/README.md) · [bt_navigator](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/bt_navigator.md) · [planner_server](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/planner_server.md) · [controller_server](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/controller_server.md) · [behavior_server](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/behavior_server.md) · [costmap](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/costmap.md) · [Local controllers](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/controllers.md) · [Global planners](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/planners.md) |
 | Arm (MoveIt, in [srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation)) | [Overview](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/README.md) · [move_group](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/move_group.md) · [Planners](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/planners.md) · [Kinematics](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/kinematics.md) · [Controllers](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/controllers.md) |
 | Hardware control | [Overview (Control · ControllerManager)](docs/control/README.md) · [joint_state_broadcaster](docs/control/joint_state_broadcaster.md) · [Built-in controllers (trajectory · forward command · diff drive)](docs/control/README.md#built-in-controllers-builtin_controllers) |
 | Robot model · TF | [robot_state_publisher](docs/nodes/robot_state_publisher.md) · [tf_echo](docs/nodes/tf_echo.md) |
-| Scheduling | [scheduler (crontab · persistence · per-run logs)](docs/nodes/scheduler.md) |
-| Monitoring | [resource_monitor](docs/nodes/resource_monitor.md) |
+| Scheduling (in [srf-scheduler](https://github.com/dooboostore-robotics/srf-scheduler)) | [scheduler (crontab · persistence · per-run logs)](https://github.com/dooboostore-robotics/srf-scheduler#readme) |
+| System (in [srf-system-agent](https://github.com/dooboostore-robotics/srf-system-agent)) | [system_agent (machine status · commands · terminal)](https://github.com/dooboostore-robotics/srf-system-agent#readme) |
 
 ## License
 

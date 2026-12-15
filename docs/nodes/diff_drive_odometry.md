@@ -6,7 +6,7 @@
 
 - When you need the **most basic pose estimate** on a two-wheel differential-drive robot (one that turns by driving the left and right wheels separately).
 - When you need odometry input for [ekf](ekf.md) (the EKF fuses it with the IMU for a better estimate).
-- When using nodes that require the `odom → base_footprint` TF, such as [cartographer](cartographer.md), [navigator](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/navigator.md), and nav2 nodes.
+- When using nodes that require the `odom → base_footprint` TF, such as [cartographer](https://github.com/dooboostore-robotics/srf-cartographer#readme), [navigator](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/navigator.md), and nav2 nodes.
 
 ## Flow diagram
 
@@ -101,7 +101,7 @@ The current estimate can also be read directly from the node: `odometry.x()`, `y
 
 ## Caveats and limitations
 
-- Wheel slip cannot be detected. Over long runs the pose drifts → use it together with [ekf](ekf.md) (corrects rotation with IMU angular velocity) and [cartographer](cartographer.md) (corrects `map → odom` by matching against the map).
+- Wheel slip cannot be detected. Over long runs the pose drifts → use it together with [ekf](ekf.md) (corrects rotation with IMU angular velocity) and [cartographer](https://github.com/dooboostore-robotics/srf-cartographer#readme) (corrects `map → odom` by matching against the map).
 - If `joint_states` timestamps go backward or repeat, velocity computation can go wrong (when the interval is ≤ 0, the previous `dt` is used).
 - The pose lives only inside the node, and there is no reset service. To reset to zero, recreate the node.
 - If both `publish_tf` and the EKF's TF publishing are on, two sources publish the same `odom → base_footprint`. Turn on only one.

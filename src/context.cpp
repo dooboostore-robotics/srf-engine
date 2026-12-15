@@ -4,14 +4,41 @@
 #include "srf_engine/sensor/sensor_manager.hpp"
 
 #include <memory>
+#include <random>
 #include <utility>
 
 namespace srf_engine {
 
+namespace {
+
+std::uint64_t random_app_id() {
+  std::random_device device;
+  std::uint64_t id = 0;
+  while (id == 0) id = (static_cast<std::uint64_t>(device()) << 32) ^ device();
+  return id;
+}
+
+// 이름은 하나: 기본값("srf")이 아닌 쪽을 다른 쪽에도 쓴다.
+Context::Options unify_names(Context::Options options) {
+  static const std::string kDefault = Context::Options{}.name;
+  if (options.network.name == kDefault) {
+    options.network.name = options.name;
+  } else if (options.name == kDefault) {
+    options.name = options.network.name;
+  }
+  return options;
+}
+
+}  // namespace
+
 Context::Context() : Context(Options{}) {}
 
-Context::Context(Options options)
+Context::Context(Options options_in)
+    : Context(unify_names(std::move(options_in)), random_app_id()) {}
+
+Context::Context(Options options, std::uint64_t id)
     : name_(std::move(options.name)),
+      id_(id),
       time_source_(options.time_source ? std::move(options.time_source) : std::make_shared<SystemTimeSource>()),
       executor_(std::make_unique<Executor>(options.executor_threads)),
       topics_(std::make_unique<TopicRegistry>(*executor_)),

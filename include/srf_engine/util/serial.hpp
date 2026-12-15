@@ -4,7 +4,7 @@
 #include <string>
 
 // POSIX serial port helpers shared by hardware drivers (raw 8N1, non-blocking).
-namespace srf_engine::hardware {
+namespace srf_engine::serial {
 
 // Opens `port` raw 8N1 at `baud` (9600, 57600, 115200, 230400). Returns the fd, or -1.
 int open_serial(const std::string& port, int baud);
@@ -18,4 +18,4 @@ void set_dtr_low(int fd);
 // True if `path` exists and is readable and writable.
 bool port_exists(const std::string& path);
 
-}  // namespace srf_engine::hardware
+}  // namespace srf_engine::serial

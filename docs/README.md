@@ -55,7 +55,7 @@ flowchart TB
 | Parameter | Declared settings, validators, change callbacks, remote services | [`parameter.hpp`](../include/srf_engine/parameter.hpp) |
 | Service | Synchronous request-response | [`service.hpp`](../include/srf_engine/service.hpp) |
 | Action | Long-running task with Goal / Feedback / Result | [`action.hpp`](../include/srf_engine/action.hpp) |
-| TF | Coordinate frame tree and transform history | [`tf/tf.hpp`](../include/srf_engine/tf/tf.hpp), [`tf/tf_ros.hpp`](../include/srf_engine/tf/tf_ros.hpp) |
+| TF | Coordinate frame tree and transform history | [`tf/tf.hpp`](../include/srf_engine/tf/tf.hpp), [`tf/tf_topics.hpp`](../include/srf_engine/tf/tf_topics.hpp) |
 
 ---
 
@@ -559,7 +559,7 @@ t.header = {now(), "odom"};        // parent
 t.child_frame_id = "base_footprint";
 t.transform.translation = {x, y, 0.0};
 t.transform.rotation = srf_engine::tfmath::from_yaw(yaw);
-tf.send_transform(t);              // also accepts a vector. sendTransform alias available
+tf.send_transform(t);              // also accepts a vector
 ```
 
 ### Receiving and looking up
@@ -634,7 +634,7 @@ SRF messages are plain C++ value types (`struct`s with defaults) that use **the 
 | diagnostic_msgs | `DiagnosticArray`, `DiagnosticStatus`, `KeyValue` |
 | rcl_interfaces | `Log`, parameter service messages ([`msgs/rcl_interfaces.hpp`](../include/srf_engine/msgs/rcl_interfaces.hpp)) |
 | std_srvs | `SetBoolRequest/Response`, `TriggerRequest/Response` |
-| SRF-specific | `MapMarker`, `MapZone`, `MapMarkers` ([map_marker](nodes/map_marker.md)) |
+| SRF-specific | `MapMarker`, `MapZone`, `MapMarkers` ([map_marker](https://github.com/dooboostore-robotics/srf-map/blob/main/docs/map_marker.md)) |
 | control_msgs | [`msgs/control_msgs.hpp`](../include/srf_engine/msgs/control_msgs.hpp) (`follow_joint_trajectory`) |
 | nav2 / moveit | not in the engine: [srf-nav](https://github.com/dooboostore-robotics/srf-nav) (`srf_nav/msgs.hpp`, `srf_nav/map_srv.hpp`) and [srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation) (`srf_manipulation/msgs.hpp`) own them and register their wire codecs |
 
@@ -712,7 +712,7 @@ Small, dependency-free tools for common tasks. Headers are in [`include/srf_engi
 
 ### `srf_engine::Json` — minimal JSON ([`json.hpp`](../include/srf_engine/util/json.hpp))
 
-Shared by web RPC, sidecar HTTP bodies, node status messages (e.g. [scheduler](nodes/scheduler.md)) and YAML trees. Topic data uses binary; JSON is only for low-frequency, human-readable places.
+Shared by web RPC, sidecar HTTP bodies, node status messages (e.g. [scheduler](https://github.com/dooboostore-robotics/srf-scheduler#readme)) and YAML trees. Topic data uses binary; JSON is only for low-frequency, human-readable places.
 
 ```cpp
 srf_engine::Json j = srf_engine::Json::object();
@@ -782,7 +782,7 @@ For details (sending only subscribed topics, QoS propagation, auth tokens, auto-
 
 ## See also
 
-- [Built-in node list](nodes/README.md) — SLAM, maps, navigation, safety, scheduler
+- [Built-in node list](nodes/README.md) — SLAM, maps, navigation, safety
 - [nav2](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/README.md) · [moveit](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/README.md) · [control](control/README.md)
 - [PeerNetwork](peer-network.md) · [bag recording and playback](https://github.com/dooboostore-robotics/srf/blob/main/docs/bag.md) · [ROS 2 bridge](https://github.com/dooboostore-robotics/ros2-bridge-srf/blob/main/README.md)
 - The tests double as usage examples: [`tests/`](../tests/) (`test_topics.cpp`, `test_timers.cpp`, `test_parameters.cpp`, `test_tf.cpp`, `test_urdf.cpp`, `test_util.cpp`, `test_concurrency.cpp` …)

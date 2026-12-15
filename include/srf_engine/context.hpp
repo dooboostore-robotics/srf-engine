@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -31,6 +32,7 @@ class Context {
     std::shared_ptr<TimeSource> time_source;  // 없으면 SystemTimeSource
     ParameterManager::Overrides parameters;
     bool publish_parameter_events = true;
+    // App 이름. network.name 과 하나다: 한쪽만 바꾸면 다른 쪽도 그 값이 된다 (둘 다 바꾸면 각자).
     std::string name = "srf";
     // 다른 SRF 프로세스와 토픽을 주고받는 peer mesh. 기본은 비활성.
     net::PeerNetworkOptions network;
@@ -56,7 +58,10 @@ class Context {
   [[nodiscard]] net::PeerNetwork* peer_network() { return peer_network_.get(); }
   [[nodiscard]] const net::PeerNetwork* peer_network() const { return peer_network_.get(); }
   [[nodiscard]] double now() const { return time_source_->now(); }
+  // 이 App 의 이름 (Options::name, 피어 네트워크에서도 이 이름으로 알린다)
   [[nodiscard]] const std::string& name() const { return name_; }
+  // 이 App 의 id: 시작할 때 무작위로 만드는 64비트 (0 이 아니다). 피어가 받는 메시지의 보낸 App 이 이 값이다 (net::message_origin).
+  [[nodiscard]] std::uint64_t id() const { return id_; }
 
   void register_node(const std::string& name);
   [[nodiscard]] std::vector<std::string> node_names() const;
@@ -64,7 +69,10 @@ class Context {
   void shutdown();
 
  private:
+  Context(Options options, std::uint64_t id);
+
   std::string name_;
+  std::uint64_t id_;
   // 네트워크가 마지막에 소멸하도록 먼저 선언한다 (executor/topics가 먼저 정리된다).
   std::unique_ptr<net::PeerNetwork> peer_network_;
   // 선언 역순으로 소멸한다: parameters -> timers -> services -> topics -> executor -> time_source.

@@ -37,6 +37,7 @@
 #include "srf_engine/qos.hpp"
 #include "srf_engine/net/rpc.hpp"
 #include "srf_engine/net/rpc_codec.hpp"
+#include "srf_engine/net/origin.hpp"
 
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
@@ -85,21 +86,21 @@ bool peer_debug() {
 thread_local const void* t_origin_peer = nullptr;
 thread_local std::string t_origin_topic;
 // 지금 로컬로 다시 발행하는 피어 토픽의 처음 발행자·순번 (중계할 때 그대로 싣는다)
-thread_local std::uint64_t t_origin_id = 0;
+// 처음 발행자 id 는 net::detail::receiving_origin() (thread_local) — 구독 큐도 이 값을 메시지와 같이 담는다 (net::message_origin)
 thread_local std::uint32_t t_origin_seq = 0;
 
 struct ReceiveGuard {
   ReceiveGuard(const void* peer, std::string topic, std::uint64_t origin = 0, std::uint32_t seq = 0)
-      : previous_peer(t_origin_peer), previous_topic(t_origin_topic), previous_id(t_origin_id), previous_seq(t_origin_seq) {
+      : previous_peer(t_origin_peer), previous_topic(t_origin_topic), previous_id(detail::receiving_origin()), previous_seq(t_origin_seq) {
     t_origin_peer = peer;
     t_origin_topic = std::move(topic);
-    t_origin_id = origin;
+    detail::receiving_origin() = origin;
     t_origin_seq = seq;
   }
   ~ReceiveGuard() {
     t_origin_peer = previous_peer;
     t_origin_topic = previous_topic;
-    t_origin_id = previous_id;
+    detail::receiving_origin() = previous_id;
     t_origin_seq = previous_seq;
   }
   const void* previous_peer;
@@ -316,6 +317,9 @@ struct Peer : public std::enable_shared_from_this<Peer> {
   std::string nonce;        // 이쪽이 보낸 챌린지
   bool hello_ok = false;    // 상대 hello를 받았고 버전이 맞다
   bool auth_ok = false;     // 상대가 토큰을 안다 (토큰을 쓸 때)
+  // 상대 App (hello 로 받는다, ready 전에 쓰고 ready 뒤에는 읽기만)
+  std::string remote_name;
+  std::uint64_t remote_id = 0;
   [[nodiscard]] bool usable() const { return alive.load() && ready.load(); }
 };
 
@@ -349,12 +353,7 @@ struct PeerNetwork::Impl {
   std::set<std::string> missing_codecs;  // 코덱 없는 타입 경고는 한 번만
   std::map<std::string, std::string> remote_topics;  // 원격이 알린 토픽 → 타입 이름 (latched_mutex)
   // 중계 고리 막기: 이 프로세스의 ID·순번, origin 마다 최근에 본 순번 (seen_mutex)
-  const std::uint64_t origin_id = [] {
-    std::random_device device;
-    std::uint64_t id = 0;
-    while (id == 0) id = (static_cast<std::uint64_t>(device()) << 32) ^ device();
-    return id;
-  }();
+  const std::uint64_t origin_id = context.id();  // 이 App 의 id (Context 가 시작할 때 만든다)
   std::atomic<std::uint32_t> next_seq{1};
   std::mutex seen_mutex;
   struct Seen {
@@ -582,6 +581,17 @@ struct PeerNetwork::Impl {
     return result;
   }
 
+  std::vector<PeerInfo> peers_info() const {
+    std::vector<PeerInfo> result;
+    std::lock_guard<std::mutex> lock(peers_mutex);
+    for (const auto& peer : peers) {
+      if (peer && peer->usable()) {
+        result.push_back(PeerInfo{peer->remote_name, peer->remote_id, peer->endpoint});
+      }
+    }
+    return result;
+  }
+
   std::map<std::string, std::string> remote_topic_types() {
     std::lock_guard<std::mutex> lock(latched_mutex);
     return remote_topics;
@@ -754,7 +764,8 @@ struct PeerNetwork::Impl {
     peer.nonce = srf_engine::hash::random_hex(16);  // 128비트 챌린지
     send_control(peer, "__hello",
                  "srf\nversion=" + std::to_string(kPeerProtocolVersion) + "\nnonce=" + peer.nonce +
-                     "\nauth=" + (options.token.empty() ? "0" : "1") + "\nname=" + options.name);
+                     "\nauth=" + (options.token.empty() ? "0" : "1") + "\nname=" + options.name +
+                     "\nid=" + std::to_string(origin_id));
   }
 
   void reject(Peer& peer, const std::string& reason) {
@@ -803,6 +814,9 @@ struct PeerNetwork::Impl {
         reject(peer, "상대에 토큰이 설정되어 있지 않다");
         return;
       }
+      peer.remote_name = fields["name"];
+      peer.remote_id = std::strtoull(fields["id"].c_str(), nullptr, 10);  // 없으면 0 (= 모름)
+      detail::remember_app(peer.remote_id, peer.remote_name);
       peer.hello_ok = true;
       if (!options.token.empty()) {
         // 토큰 자체는 보내지 않는다: HMAC-SHA256(토큰, 상대 nonce)로 안다는 것만 보인다.
@@ -1107,6 +1121,7 @@ struct PeerNetwork::Impl {
       }
       std::vector<std::uint8_t> payload;
       try {
+        const detail::OriginScope scope(task.peer->remote_id);  // 핸들러 안의 net::message_origin()
         payload = context.services().invoke_encoded(
             task.service, request, [](std::type_index type, const void* value) {
               return encode_rpc_value(type, value);
@@ -1218,8 +1233,8 @@ struct PeerNetwork::Impl {
     frame.kind = codec->kind;
     RpcWriter writer;
     // 내가 처음 발행하면 내 ID·새 순번, 받은 것을 중계하면 원래 ID·순번 그대로
-    const bool relay = t_origin_peer != nullptr && t_origin_id != 0;
-    write_qos(writer, qos, relay ? t_origin_id : origin_id, relay ? t_origin_seq : next_seq.fetch_add(1));
+    const bool relay = t_origin_peer != nullptr && detail::receiving_origin() != 0;
+    write_qos(writer, qos, relay ? detail::receiving_origin() : origin_id, relay ? t_origin_seq : next_seq.fetch_add(1));
     codec->encode(writer, message.get());
     frame.payload = std::move(writer.data);
     auto shared = std::make_shared<const Frame>(std::move(frame));
@@ -1721,6 +1736,8 @@ std::uint16_t PeerNetwork::port() const { return impl_ ? impl_->bound_port : 0; 
 std::vector<std::string> PeerNetwork::peer_endpoints() const {
   return impl_ ? impl_->peer_endpoints() : std::vector<std::string>{};
 }
+
+std::vector<PeerInfo> PeerNetwork::peers() const { return impl_ ? impl_->peers_info() : std::vector<PeerInfo>{}; }
 
 bool PeerNetwork::receiving() { return t_origin_peer != nullptr; }
 

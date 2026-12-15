@@ -36,12 +36,12 @@ add_library(srf_engine STATIC
   src/net/net_protocol.cpp
   src/net/net_peer.cpp
   src/net/rpc.cpp
-  src/msgs/rpc_builtin.cpp
-  src/msgs/codec_basic.cpp
-  src/msgs/codec_parameters.cpp
-  src/msgs/codec_control.cpp
-  src/msgs/codec_actions.cpp
-  src/msgs/codec_arm.cpp
+  src/net/codecs/builtin.cpp
+  src/net/origin.cpp
+  src/net/codecs/basic.cpp
+  src/net/codecs/parameters.cpp
+  src/net/codecs/control.cpp
+  src/net/codecs/actions.cpp
   src/node.cpp
   src/parameter.cpp
   src/service.cpp
@@ -49,7 +49,7 @@ add_library(srf_engine STATIC
   src/time/timer.cpp
   src/topic.cpp
   src/tf/tf.cpp
-  src/tf/tf_ros.cpp
+  src/tf/tf_topics.cpp
   src/urdf.cpp
   src/util/args.cpp
   src/util/base64.cpp
@@ -57,17 +57,11 @@ add_library(srf_engine STATIC
   src/util/hash.cpp
   src/util/http.cpp
   src/util/json.cpp
+  src/util/serial.cpp
   src/util/strings.cpp
   src/util/yaml.cpp
   src/sensor/sensor_manager.cpp
-  src/hardware/serial.cpp
   src/control/control_manager.cpp
-  src/nodes/cartographer.cpp
-  src/nodes/resource_monitor.cpp
-  src/nodes/scheduler/cron.cpp
-  src/nodes/scheduler/scheduler.cpp
-  src/nodes/map/map_marker.cpp
-  src/nodes/map/map_io.cpp
   src/nodes/diff_drive_odometry.cpp
   src/nodes/ekf.cpp
   src/nodes/robot_state_publisher.cpp
@@ -101,11 +95,7 @@ if(SRF_BUILD_TESTS)
     tests/test_tf.cpp
     tests/test_urdf.cpp
     tests/test_nodes.cpp
-    tests/test_cartographer.cpp
-    tests/test_map_io.cpp
-    tests/test_map_marker.cpp
     tests/test_util.cpp
-    tests/test_scheduler.cpp
     tests/test_net.cpp
     tests/test_control.cpp
     tests/test_managers.cpp

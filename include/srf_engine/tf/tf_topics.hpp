@@ -41,8 +41,6 @@ class TransformBroadcaster {
 
   void send_transform(const msgs::TransformStamped& transform);
   void send_transform(const std::vector<msgs::TransformStamped>& transforms);
-  void sendTransform(const msgs::TransformStamped& transform) { send_transform(transform); }
-  void sendTransform(const std::vector<msgs::TransformStamped>& transforms) { send_transform(transforms); }
 
  private:
   Node& node_;
@@ -55,8 +53,6 @@ class StaticTransformBroadcaster {
 
   void send_transform(const msgs::TransformStamped& transform);
   void send_transform(const std::vector<msgs::TransformStamped>& transforms);
-  void sendTransform(const msgs::TransformStamped& transform) { send_transform(transform); }
-  void sendTransform(const std::vector<msgs::TransformStamped>& transforms) { send_transform(transforms); }
 
  private:
   Node& node_;

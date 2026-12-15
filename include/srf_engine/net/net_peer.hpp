@@ -66,6 +66,13 @@ struct DiscoveredPeer {
   bool auth = false;  // 토큰이 필요하다
 };
 
+// 지금 연결된 App (hello 로 알린 이름 · id, 연결 주소).
+struct PeerInfo {
+  std::string name;
+  std::uint64_t id = 0;
+  std::string endpoint;
+};
+
 // seconds 동안 비콘을 모아 돌려준다 (중복 제거). 같은 기계의 앱도 찾는다.
 [[nodiscard]] std::vector<DiscoveredPeer> discover(double seconds = 1.5, std::uint16_t port = 9099);
 
@@ -93,6 +100,8 @@ class PeerNetwork {
   [[nodiscard]] bool running() const;
   [[nodiscard]] std::uint16_t port() const;
   [[nodiscard]] std::vector<std::string> peer_endpoints() const;
+  // 연결된 App 의 이름 · id · 주소. 메시지 · 요청을 보낸 App 은 콜백 안에서 net::message_origin().
+  [[nodiscard]] std::vector<PeerInfo> peers() const;
 
   // 네트워크에서 받은 토픽을 로컬로 발행하는 중인지 (재브로드캐스트 방지).
   [[nodiscard]] static bool receiving();
@@ -107,7 +116,7 @@ class PeerNetwork {
 
   // 중계 고리에서 다른 길로 다시 온 토픽 프레임 수 (버렸다). 고리가 없으면 0, 있으면 늘지만 끝없이 늘지는 않는다.
   [[nodiscard]] std::uint64_t duplicates_dropped() const;
-  // 이 프로세스의 피어 ID (토픽 프레임의 origin)
+  // 이 App 의 id (= Context::id(), 토픽 프레임의 origin)
   [[nodiscard]] std::uint64_t origin_id() const;
 
  private:

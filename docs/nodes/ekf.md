@@ -128,7 +128,7 @@ You can also inspect the filter directly: state via `ekf.state()` (`[x, y, yaw, 
 ## Related docs
 
 - [diff_drive_odometry](diff_drive_odometry.md) — wheel odometry
-- [cartographer](cartographer.md) — map-based `map → odom` correction
+- [cartographer](https://github.com/dooboostore-robotics/srf-cartographer#readme) — map-based `map → odom` correction
 - [Engine guide: TF](../README.md#tf-coordinate-transforms)
 
 ## Source locations

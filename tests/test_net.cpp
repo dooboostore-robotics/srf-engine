@@ -18,7 +18,9 @@
 #include "srf_engine/action.hpp"
 #include "srf_engine/context.hpp"
 #include "srf_engine/msgs/rcl_interfaces.hpp"
+#include "srf_engine/net/origin.hpp"
 #include "srf_engine/net/topic_codec.hpp"
+#include <optional>
 #include "srf_engine/node.hpp"
 #include "srf_engine/parameter_rpc.hpp"
 #include "srf_engine/net/rpc.hpp"
@@ -814,4 +816,59 @@ SRF_TEST(net_peer_relay_chain_and_ring_deliver_once) {
     b.shutdown();
     a.shutdown();
   }
+}
+
+SRF_TEST(net_message_origin_names_the_sending_app) {
+  srf_engine::Context server(peer_server_options("origin_robot"));
+  srf_engine::Context client(peer_client_options("origin_viz", server.peer_network()->port()));
+  CHECK(server.id() != 0);
+  CHECK(server.id() != client.id());
+  CHECK_EQ(std::string("origin_viz"), client.name());  // network.name 만 줘도 App 이름이 된다
+
+  std::mutex mutex;
+  std::optional<srf_engine::net::MessageOrigin> from_peer, from_self, from_call;
+  auto subscription = server.topics().subscribe<srf_engine::msgs::String>(
+      "origin_test",
+      [&](const srf_engine::msgs::String& message) {
+        std::lock_guard<std::mutex> lock(mutex);
+        (message.data == "peer" ? from_peer : from_self) = srf_engine::net::message_origin();
+      },
+      srf_engine::QOS_KEEP_ALL);
+  auto service = server.services().create_service<srf_engine::msgs::SetBoolRequest, srf_engine::msgs::SetBoolResponse>(
+      "origin_test/call", [&](const srf_engine::msgs::SetBoolRequest&) {
+        std::lock_guard<std::mutex> lock(mutex);
+        from_call = srf_engine::net::message_origin();
+        return srf_engine::msgs::SetBoolResponse{true, ""};
+      });
+
+  const auto deadline = std::chrono::steady_clock::now() + 5s;
+  const auto got_peer = [&] {
+    std::lock_guard<std::mutex> lock(mutex);
+    return from_peer.has_value();
+  };
+  while (!got_peer() && std::chrono::steady_clock::now() < deadline) {
+    client.topics().publish("origin_test", srf_engine::msgs::String{"peer"});
+    std::this_thread::sleep_for(50ms);
+  }
+  server.topics().publish("origin_test", srf_engine::msgs::String{"self"});
+  (void)client.services().call<srf_engine::msgs::SetBoolRequest, srf_engine::msgs::SetBoolResponse>(
+      "origin_test/call", srf_engine::msgs::SetBoolRequest{true});
+  std::this_thread::sleep_for(100ms);
+
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    CHECK(from_peer.has_value() && from_peer->remote());
+    CHECK(from_peer && from_peer->id == client.id());
+    CHECK(from_peer && from_peer->name == "origin_viz");
+    CHECK(from_self.has_value() && !from_self->remote());  // 같은 App 안에서 발행 → 0
+    CHECK(from_call && from_call->id == client.id());       // 서비스 핸들러도 부른 App 을 안다
+  }
+  CHECK(!srf_engine::net::message_origin().remote());  // 콜백 밖
+  bool listed = false;
+  for (const auto& peer : server.peer_network()->peers()) {
+    listed = listed || (peer.id == client.id() && peer.name == "origin_viz");
+  }
+  CHECK(listed);
+  client.shutdown();
+  server.shutdown();
 }

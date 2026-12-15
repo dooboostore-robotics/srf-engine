@@ -426,6 +426,31 @@ sequenceDiagram
 
 > What gets relayed is **topics**. Services and actions go **only to directly connected peers (one hop)** — see [section 10](#10-services--actions--parameters-rpc).
 
+### Which App sent it
+
+Every App has a name and an id:
+
+- `Context::name()`: `Options::name`, which is the same as `network.name`. Set either one and the other takes its value; if you set both, each keeps its own.
+- `Context::id()`: a random non-zero 64-bit value, made when the App starts. It is the `origin` written into every topic frame, and relays keep it, so it always names the App that first published.
+
+Every hello carries `name=` and `id=`.
+
+- **Inside a subscription callback or a service handler**, `srf_engine::net::message_origin()` (`srf_engine/net/origin.hpp`) returns the sender as `{id, name}`:
+  - `id == 0` (`!remote()`): the message was published or the call was made inside this App.
+  - The name is known only for Apps this one is directly connected to. For an App reached through a relay, the id is set and the name is empty.
+  - For services, the sender is the direct peer that forwarded the call.
+- **Connected Apps**: `peer_network()->peers()` returns `{name, id, endpoint}` for each.
+
+```cpp
+node.subscribe<msgs::Twist>("cmd_vel", [&](const msgs::Twist& cmd) {
+  const auto from = srf_engine::net::message_origin();
+  if (from.remote() && from.name != "teleop_viz") return;  // only this App, or local nodes
+  drive(cmd);
+});
+```
+
+The name and id are what the sender says about itself. They are good for display, logs and guarding against mistakes. They are not authentication: the token only proves "someone who knows the token".
+
 ## 10. Services · actions · parameters (RPC)
 
 Code that calls a service is the same whether it's local or remote: `context.services().call<Req, Res>(name, request)`.
