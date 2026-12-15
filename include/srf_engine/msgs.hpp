@@ -127,6 +127,29 @@ struct Image {
   std::vector<std::uint8_t> data;
 };
 
+// sensor_msgs/PointField: 점 하나 안에서 필드 하나의 자리.
+struct PointField {
+  static constexpr std::uint8_t INT8 = 1, UINT8 = 2, INT16 = 3, UINT16 = 4, INT32 = 5, UINT32 = 6, FLOAT32 = 7, FLOAT64 = 8;
+  std::string name;
+  std::uint32_t offset = 0;  // 점 시작에서 바이트
+  std::uint8_t datatype = 0;
+  std::uint32_t count = 1;
+};
+
+// sensor_msgs/PointCloud2: 점 width x height 개를 point_step 바이트씩 data 에 이어 둔다 (정리 안 된 클라우드는 height=1).
+//   RealSense 컬러 클라우드는 ROS 와 같이 x,y,z (FLOAT32, m) + rgb (FLOAT32 자리에 0x00RRGGBB 비트), point_step 16.
+struct PointCloud2 {
+  Header header;
+  std::uint32_t height = 1;
+  std::uint32_t width = 0;
+  std::vector<PointField> fields;
+  bool is_bigendian = false;
+  std::uint32_t point_step = 0;
+  std::uint32_t row_step = 0;
+  std::vector<std::uint8_t> data;
+  bool is_dense = false;  // true = 잘못된 점 (NaN) 이 없다
+};
+
 struct JointState {
   Header header;
   std::vector<std::string> name;
@@ -315,6 +338,8 @@ SRF_MSG_NAME(LaserScan, "sensor_msgs/LaserScan")
 SRF_MSG_NAME(JointState, "sensor_msgs/JointState")
 SRF_MSG_NAME(Imu, "sensor_msgs/Imu")
 SRF_MSG_NAME(Image, "sensor_msgs/Image")
+SRF_MSG_NAME(PointField, "sensor_msgs/PointField")
+SRF_MSG_NAME(PointCloud2, "sensor_msgs/PointCloud2")
 SRF_MSG_NAME(MapMetaData, "nav_msgs/MapMetaData")
 SRF_MSG_NAME(TFMessage, "tf2_msgs/TFMessage")
 SRF_MSG_NAME(DiagnosticArray, "diagnostic_msgs/DiagnosticArray")

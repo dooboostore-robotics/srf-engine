@@ -115,6 +115,25 @@ void encode(Writer& w, const msgs::Image& message) {
   w.bytes(message.data);
 }
 
+void encode(Writer& w, const msgs::PointCloud2& message) {
+  encode(w, message.header);
+  w.u32(message.height);
+  w.u32(message.width);
+  w.u32(static_cast<std::uint32_t>(message.fields.size()));
+  for (const auto& field : message.fields) {
+    w.str(field.name);
+    w.u32(field.offset);
+    w.u8(field.datatype);
+    w.u32(field.count);
+  }
+  w.u8(message.is_bigendian ? 1 : 0);
+  w.u32(message.point_step);
+  w.u32(message.row_step);
+  w.u32(static_cast<std::uint32_t>(message.data.size()));
+  w.bytes(message.data);
+  w.u8(message.is_dense ? 1 : 0);
+}
+
 void encode(Writer& w, const msgs::Imu& message) {
   encode(w, message.header);
   encode(w, message.orientation);
@@ -362,6 +381,34 @@ std::optional<msgs::Image> decode_image(Reader& r) {
     message.encoding = "16UC1";
   }
   return r.ok() ? std::optional<msgs::Image>(std::move(message)) : std::nullopt;
+}
+
+std::optional<msgs::PointCloud2> decode_point_cloud(Reader& r) {
+  msgs::PointCloud2 message;
+  message.header = decode_header(r);
+  message.height = r.u32();
+  message.width = r.u32();
+  const std::uint32_t fields = r.u32();
+  if (!r.ok() || fields > 64) return std::nullopt;
+  message.fields.resize(fields);
+  for (auto& field : message.fields) {
+    field.name = r.str();
+    field.offset = r.u32();
+    field.datatype = r.u8();
+    field.count = r.u32();
+  }
+  message.is_bigendian = r.u8() != 0;
+  message.point_step = r.u32();
+  message.row_step = r.u32();
+  const std::uint32_t count = r.u32();
+  if (!r.ok() || count > static_cast<std::uint32_t>(kMaxFrame) || r.remaining() < count) return std::nullopt;
+  message.data.resize(count);
+  if (count > 0) {
+    std::memcpy(message.data.data(), r.rest(), count);
+    r.skip(count);
+  }
+  message.is_dense = r.u8() != 0;
+  return r.ok() ? std::optional<msgs::PointCloud2>(std::move(message)) : std::nullopt;
 }
 
 std::optional<msgs::Imu> decode_imu(Reader& r) {
@@ -824,6 +871,14 @@ void json(std::string& o, const msgs::Image& m) {
   jint(j.key("step"), m.step);
   jint(j.key("data_bytes"), static_cast<long long>(m.data.size()));  // 픽셀은 내보내지 않는다
 }
+void json(std::string& o, const msgs::PointCloud2& m) {
+  JObject j(o);
+  json(j.key("header"), m.header);
+  jint(j.key("height"), m.height);
+  jint(j.key("width"), m.width);
+  jint(j.key("point_step"), m.point_step);
+  jint(j.key("data_bytes"), static_cast<long long>(m.data.size()));  // 점은 내보내지 않는다
+}
 void json(std::string& o, const msgs::Imu& m) {
   JObject j(o);
   json(j.key("header"), m.header);
@@ -988,6 +1043,7 @@ struct Registry {
              entry<ParameterEvent>(Kind::ParameterEvent, [](Reader& r) { return decode_parameter_event(r); }),
              entry<msgs::MapMarkers>(Kind::MapMarkers, [](Reader& r) { return decode_map_markers(r); }),
              entry<msgs::DiagnosticStatus>(Kind::DiagnosticStatus, [](Reader& r) { return decode_diagnostic_status(r); }),
+             entry<msgs::PointCloud2>(Kind::PointCloud, [](Reader& r) { return decode_point_cloud(r); }),
          }) {
       add_locked(type);
     }

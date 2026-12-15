@@ -35,10 +35,7 @@ ctest --test-dir build --output-on-failure
 ```
 
 The unit tests are `srf_engine_tests` (`tests/`). To check for data races or memory errors, configure a separate build
-directory with `-DSRF_SANITIZE=thread` (or `address`, `undefined`). Benchmarks (`srf_perf`) are
-built by default when srf-engine is the top-level project; turn them off with `-DSRF_BUILD_BENCH=OFF`. If you change
-something on a hot path (topics, executor, peer network), include `srf_perf` numbers before and after in the PR — see
-[`benchmarks/README.md`](benchmarks/README.md).
+directory with `-DSRF_SANITIZE=thread` (or `address`, `undefined`).
 
 Other srf repositories (srf, srf-nav, srf-manipulation, srf-viz, srf-simulator, the drivers) build against this one, so a change to a public
 header can break them: build the repos that use what you changed before opening the PR.
@@ -79,7 +76,7 @@ Please do **not** report security vulnerabilities in public issues — see [SECU
 
 ## Documentation
 
-[`docs/`](docs/) — core concepts ([`docs/README.md`](docs/README.md)), built-in nodes ([`docs/nodes/`](docs/nodes/)), control, peer networking and benchmarks.
+[`docs/`](docs/) — core concepts ([`docs/README.md`](docs/README.md)), built-in nodes ([`docs/nodes/`](docs/nodes/)), control and peer networking.
 
 ## License
 

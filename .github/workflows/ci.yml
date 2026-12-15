@@ -14,7 +14,7 @@ jobs:
     steps:
       - run: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y g++ cmake ninja-build zlib1g-dev
       - uses: actions/checkout@v4
-      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSRF_BUILD_BENCH=OFF
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
       - run: cmake --build build
       - run: ctest --test-dir build --output-on-failure
 
@@ -24,6 +24,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: brew install ninja
-      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSRF_BUILD_BENCH=OFF
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
       - run: cmake --build build
       - run: ctest --test-dir build --output-on-failure

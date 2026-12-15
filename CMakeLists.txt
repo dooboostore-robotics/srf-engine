@@ -22,7 +22,6 @@ endif()
 
 # A parent project may preset these (e.g. an app turns tests off before add_subdirectory).
 option(SRF_BUILD_TESTS "Build srf engine tests" ${PROJECT_IS_TOP_LEVEL})
-option(SRF_BUILD_BENCH "Build srf engine benchmarks" ${PROJECT_IS_TOP_LEVEL})
 
 find_package(Threads REQUIRED)
 find_package(ZLIB REQUIRED)  # topic_codec: depth(16UC1) 이미지를 선 위에서 압축
@@ -102,12 +101,6 @@ if(SRF_BUILD_TESTS)
   target_link_libraries(srf_engine_tests PRIVATE srf_engine::srf_engine)
   target_compile_options(srf_engine_tests PRIVATE -Wall -Wextra -Wpedantic)
   add_test(NAME srf_engine_tests COMMAND srf_engine_tests)
-endif()
-
-if(SRF_BUILD_BENCH)
-  # 성능 스위트 (benchmarks/ros2/ros2_perf.cpp와 같은 시나리오 이름)
-  add_executable(srf_perf benchmarks/perf.cpp)
-  target_link_libraries(srf_perf PRIVATE srf_engine::srf_engine Threads::Threads)
 endif()
 
 install(TARGETS srf_engine ARCHIVE DESTINATION lib)

@@ -39,7 +39,7 @@ git clone https://github.com/dooboostore-robotics/srf-engine.git && cd srf-engin
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 ```
 
-엔진은 표준 라이브러리, pthread, zlib 외에는 아무것에도 의존하지 않으므로 다운로드하는 것이 없습니다. 엔진이 최상위 프로젝트이므로 테스트(`SRF_BUILD_TESTS`)와 벤치마크(`SRF_BUILD_BENCH`)가 켜집니다. 빌드를 더 빠르게 하려면 `-G Ninja`를 추가하세요(`brew install ninja` / `sudo apt install ninja-build`).
+엔진은 표준 라이브러리, pthread, zlib 외에는 아무것에도 의존하지 않으므로 다운로드하는 것이 없습니다. 엔진이 최상위 프로젝트이므로 테스트(`SRF_BUILD_TESTS`)가 켜집니다. 빌드를 더 빠르게 하려면 `-G Ninja`를 추가하세요(`brew install ninja` / `sudo apt install ninja-build`).
 
 ### 4. 빌드
 
@@ -223,7 +223,7 @@ srf_engine::App app(create_nodes, network);
 - **토큰 인증(선택)**: 양쪽에 같은 `network.token = "..."`을 설정하면 같은 토큰을 가진 peer만 붙을 수 있습니다. 비워 두면(기본값) 인증 없이 연결합니다. HMAC-SHA256 challenge-response 방식(연결마다 새 nonce, 상수 시간 비교)이라 토큰 자체는 네트워크로 나가지 않습니다. **트래픽은 암호화되지 않습니다**(TLS 아님) — 실수로 또는 가볍게 붙는 연결을 막는 접근 제어입니다.
 - **플릿 전체 flooding**: 받은 topic은 보낸 쪽을 뺀 모든 peer에게 중계됩니다(체인, 스타 토폴로지). 루프로 연결되어 있어도(A–B–C–A) 각 프레임에 원래 publisher ID와 시퀀스 번호가 실려 있어 **각 메시지는 정확히 한 번만 도착합니다**. service와 action은 직접 연결된 peer에게만 갑니다(한 홉).
 - **자동 탐색**: listen 중인 앱은 매초 UDP 9099로 자기 이름과 포트를 알립니다(`announce = false`로 끔). `srf discover`가 목록을 보여 주고, `--robot auto`는 하나만 발견된 로봇에 붙습니다.
-- **큰 메시지와 명령**: WiFi처럼 느린 링크로 카메라를 스트리밍하면서 최악의 명령 지연을 줄이려면 두 옵션을 함께 켜세요: `fragment_threshold = 128 * 1024`(큰 프레임을 64 KiB 조각으로 나눠 작은 프레임 사이에 끼워 보냄) + `socket_send_buffer = 128 * 1024`(커널 송신 버퍼 축소). 100 Mbps 링크에 10 fps 카메라 조건에서 명령 왕복 p99가 87 ms → 30 ms로 줄지만, 대신 중앙값은 0.15 ms → 19 ms로 늘어납니다. 조각 나누기만 켜면 이득은 없고 큰 메시지 왕복만 느려지므로(Linux 1 MiB 1.7 → 2.5 ms) **둘 다 기본으로 꺼져 있습니다**([측정 결과](docs/benchmarks.md#large-messages-and-commands-on-a-slow-link)).
+- **큰 메시지와 명령**: WiFi처럼 느린 링크로 카메라를 스트리밍하면서 최악의 명령 지연을 줄이려면 두 옵션을 함께 켜세요: `fragment_threshold = 128 * 1024`(큰 프레임을 64 KiB 조각으로 나눠 작은 프레임 사이에 끼워 보냄) + `socket_send_buffer = 128 * 1024`(커널 송신 버퍼 축소). 100 Mbps 링크에 10 fps 카메라 조건에서 명령 왕복 p99가 87 ms → 30 ms로 줄지만, 대신 중앙값은 0.15 ms → 19 ms로 늘어납니다. 조각 나누기만 켜면 이득은 없고 큰 메시지 왕복만 느려지므로(Linux 1 MiB 1.7 → 2.5 ms) **둘 다 기본으로 꺼져 있습니다**.
 - 직접 만든 메시지 타입을 네트워크로 보내고 기록하려면 `srf_engine::net::register_topic_type<T>(kind, encode, decode)`로 한 번 등록하세요([예제](https://github.com/dooboostore-robotics/srf/blob/main/docs/bag.md#recording-your-own-message-types)).
 
 **peer가 서로를 찾고, 연결하고, 검증하고, 보내고, flooding하는 방식** — 바이트 단위 메시지 구성까지 다이어그램과 함께: [**peer 네트워킹 문서**](docs/peer-network.md).
@@ -331,26 +331,6 @@ srf_engine::App app(create_nodes, options,
 
 드라이버들은 [`srf_engine/hardware/hardware.hpp`](include/srf_engine/hardware/hardware.hpp)(장치 수명 주기)와 [`srf_engine/util/serial.hpp`](include/srf_engine/util/serial.hpp)(POSIX 시리얼 헬퍼, `srf_engine::serial`)를 함께 씁니다.
 
-## 성능
-
-같은 머신, 같은 컨테이너, 같은 시나리오에서 ROS 2(Lyrical, rclcpp + Fast DDS)와 비교해 측정했습니다(p50).
-
-| | SRF | ROS 2 | |
-|---|---:|---:|---:|
-| 프로세스 내부 publish→deliver | 129 ns | 1,673 ns | **13배 빠름** |
-| 프로세스 내부 처리량 (워커 4개) | 4.4 M msg/s | 0.26 M msg/s | **17배 빠름** |
-| 1 MiB 이미지 → subscriber 10개 | 1.3 us | 8.2 us | **6.6배 빠름** (zero-copy) |
-| 프로세스 간 왕복, 64 B | 54 us | 245 us | **4.5배 빠름** |
-| 프로세스 간 무손실 처리량, 1 KiB | 0.97 M msg/s | 0.002 M msg/s | **460배 빠름** |
-| service 호출 왕복 | 70 us | 154 us | **2.2배 빠름** |
-| 100 Hz timer 주기 오차 | 166 us | 742 us | **4.5배 더 정확** |
-
-전체 표, 측정 방법, 주의 사항(Docker-on-macOS 수치, ROS 2 기본 설정 등)은 [`docs/benchmarks.md`](docs/benchmarks.md)에 있습니다. 직접 다시 측정하려면:
-
-```bash
-./benchmarks/compare.sh          # SRF vs ROS 2 (ros:lyrical container)
-./build/srf_perf                 # SRF only
-```
 
 ## 테스트
 
@@ -369,7 +349,6 @@ SRF_STRESS=1 SRF_TEST_FILTER=concurrency ./build/srf_engine_tests   # concurrenc
 include/srf_engine/   public headers (namespace srf_engine) — app, node, topic, qos, executor, tf, msgs, net, nodes, control, util …
 src/           implementation, mirroring include/srf_engine/
 tests/         srf_engine_tests (test_framework.hpp, one test_*.cpp per area)
-benchmarks/    srf_perf, the SRF vs ROS 2 comparison (compare.sh, ros2/) and its results/
 docs/          the engine guide, built-in nodes, control, peer networking, performance
 ```
 
@@ -379,7 +358,6 @@ docs/          the engine guide, built-in nodes, control, peer networking, perfo
 |---|---|
 | [엔진 가이드](docs/README.md) | Context · Node · Topic과 QoS · Executor와 node별 strand · Timer · Parameter · Service · Action · 수학 · URDF · 메시지 · 로깅 · Extension · 유틸리티 |
 | [**Peer 네트워킹 (PeerNetwork)**](docs/peer-network.md) | 로봇과 로봇, 프로세스와 프로세스: 탐색 · 연결 수명 주기 · 보안 · 바이트 단위 메시지 구성 · 송신 스케줄링 · 플릿 전체 flooding과 루프 방지 · service와 action · 검증 · ROS 2와 비교 |
-| [성능](docs/benchmarks.md) | 같은 조건에서 SRF vs ROS 2 · 측정 방법 · 결과 데이터 |
 
 ### 내장 노드
 

@@ -39,7 +39,7 @@ git clone https://github.com/dooboostore-robotics/srf-engine.git && cd srf-engin
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 ```
 
-The engine depends on nothing but the standard library, pthread and zlib, so nothing is downloaded. Tests (`SRF_BUILD_TESTS`) and benchmarks (`SRF_BUILD_BENCH`) are on because the engine is the top-level project. For faster builds add `-G Ninja` (`brew install ninja` / `sudo apt install ninja-build`).
+The engine depends on nothing but the standard library, pthread and zlib, so nothing is downloaded. Tests (`SRF_BUILD_TESTS`) are on because the engine is the top-level project. For faster builds add `-G Ninja` (`brew install ninja` / `sudo apt install ninja-build`).
 
 ### 4. Build
 
@@ -223,7 +223,7 @@ srf_engine::App app(create_nodes, network);
 - **Token authentication (optional)**: set the same `network.token = "..."` on both sides and only peers with the same token can attach. Leave it empty (the default) to connect without authentication. It is an HMAC-SHA256 challenge-response (fresh nonce per connection, constant-time comparison), so the token itself never goes over the network. **Traffic is not encrypted** (not TLS) — this is access control against accidental or casual connections.
 - **Fleet-wide flooding**: received topics are relayed to every peer except the sender (chain and star topologies). Even when connected in a loop (A–B–C–A), each frame carries the original publisher ID and sequence number, so **each message arrives exactly once**. Services and actions reach only directly connected peers (one hop).
 - **Auto-discovery**: a listening app announces its name and port on UDP 9099 every second (disable with `announce = false`). `srf discover` lists them, and `--robot auto` attaches to the only robot found.
-- **Large messages and commands**: to cut worst-case command latency while streaming a camera over a slow link like WiFi, enable two knobs together: `fragment_threshold = 128 * 1024` (split large frames into 64 KiB fragments interleaved with small frames) + `socket_send_buffer = 128 * 1024` (shrink the kernel send buffer). On a 100 Mbps link with a 10 fps camera, command round-trip p99 drops from 87 ms → 30 ms, at the cost of the median going from 0.15 ms → 19 ms. Enabling fragmentation alone gives no benefit and only slows large-message round-trips (Linux 1 MiB 1.7 → 2.5 ms), so **both are off by default** ([measurements](docs/benchmarks.md#large-messages-and-commands-on-a-slow-link)).
+- **Large messages and commands**: to cut worst-case command latency while streaming a camera over a slow link like WiFi, enable two knobs together: `fragment_threshold = 128 * 1024` (split large frames into 64 KiB fragments interleaved with small frames) + `socket_send_buffer = 128 * 1024` (shrink the kernel send buffer). On a 100 Mbps link with a 10 fps camera, command round-trip p99 drops from 87 ms → 30 ms, at the cost of the median going from 0.15 ms → 19 ms. Enabling fragmentation alone gives no benefit and only slows large-message round-trips (Linux 1 MiB 1.7 → 2.5 ms), so **both are off by default**.
 - To send and record your own message type over the network, register it once with `srf_engine::net::register_topic_type<T>(kind, encode, decode)` ([example](https://github.com/dooboostore-robotics/srf/blob/main/docs/bag.md#recording-your-own-message-types)).
 
 **How peers find each other, connect, validate, send and flood** — down to the byte-level message layout, with diagrams: [**peer networking docs**](docs/peer-network.md).
@@ -331,26 +331,6 @@ Device drivers live in their own repos. Each ships the device (behind an interfa
 
 Drivers share [`srf_engine/hardware/hardware.hpp`](include/srf_engine/hardware/hardware.hpp) (device lifecycle) and [`srf_engine/util/serial.hpp`](include/srf_engine/util/serial.hpp) (POSIX serial helpers, `srf_engine::serial`).
 
-## Performance
-
-Measured against ROS 2 (Lyrical, rclcpp + Fast DDS) on the same machine, in the same container, with the same scenarios (p50).
-
-| | SRF | ROS 2 | |
-|---|---:|---:|---:|
-| In-process publish→deliver | 129 ns | 1,673 ns | **13× faster** |
-| In-process throughput (4 workers) | 4.4 M msg/s | 0.26 M msg/s | **17× faster** |
-| 1 MiB image → 10 subscribers | 1.3 us | 8.2 us | **6.6× faster** (zero-copy) |
-| Inter-process round-trip, 64 B | 54 us | 245 us | **4.5× faster** |
-| Inter-process lossless throughput, 1 KiB | 0.97 M msg/s | 0.002 M msg/s | **460× faster** |
-| Service call round-trip | 70 us | 154 us | **2.2× faster** |
-| 100 Hz timer period error | 166 us | 742 us | **4.5× more accurate** |
-
-The full tables, methodology and caveats (Docker-on-macOS numbers, ROS 2 default settings, etc.) are in [`docs/benchmarks.md`](docs/benchmarks.md). To re-measure yourself:
-
-```bash
-./benchmarks/compare.sh          # SRF vs ROS 2 (ros:lyrical container)
-./build/srf_perf                 # SRF only
-```
 
 ## Tests
 
@@ -369,7 +349,6 @@ Tests run without a test framework, using a single [`tests/test_framework.hpp`](
 include/srf_engine/   public headers (namespace srf_engine) — app, node, topic, qos, executor, tf, msgs, net, nodes, control, util …
 src/           implementation, mirroring include/srf_engine/
 tests/         srf_engine_tests (test_framework.hpp, one test_*.cpp per area)
-benchmarks/    srf_perf, the SRF vs ROS 2 comparison (compare.sh, ros2/) and its results/
 docs/          the engine guide, built-in nodes, control, peer networking, performance
 ```
 
@@ -379,7 +358,6 @@ docs/          the engine guide, built-in nodes, control, peer networking, perfo
 |---|---|
 | [Engine guide](docs/README.md) | Context · Node · Topics and QoS · Executor and per-node strands · Timers · Parameters · Services · Actions · math · URDF · Messages · Logging · Extensions · Utilities |
 | [**Peer networking (PeerNetwork)**](docs/peer-network.md) | Robot to robot, process to process: discovery · connection lifecycle · security · byte-level message layout · send scheduling · fleet-wide flooding and loop prevention · services and actions · validation · comparison with ROS 2 |
-| [Performance](docs/benchmarks.md) | SRF vs ROS 2 under identical conditions · methodology · result data |
 
 ### Built-in nodes
 

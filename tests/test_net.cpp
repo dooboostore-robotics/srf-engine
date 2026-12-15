@@ -108,6 +108,38 @@ SRF_TEST(net_depth_image_is_compressed_on_the_wire) {
   }
 }
 
+// PointCloud2 는 필드 · 점 바이트 · 플래그가 그대로 오간다
+SRF_TEST(net_point_cloud_roundtrip) {
+  srf_engine::msgs::PointCloud2 cloud;
+  cloud.header = {1.5, "camera_depth_optical_frame"};
+  cloud.width = 3;
+  cloud.point_step = 16;
+  cloud.row_step = 48;
+  cloud.is_dense = true;
+  for (const char* name : {"x", "y", "z", "rgb"}) {
+    cloud.fields.push_back({name, static_cast<std::uint32_t>(cloud.fields.size() * 4), srf_engine::msgs::PointField::FLOAT32, 1});
+  }
+  cloud.data.resize(48);
+  for (std::size_t i = 0; i < cloud.data.size(); ++i) cloud.data[i] = static_cast<std::uint8_t>(i * 7);
+  const auto* codec = srf_engine::net::find_topic_type(std::type_index(typeid(srf_engine::msgs::PointCloud2)));
+  CHECK(codec != nullptr);
+  if (codec == nullptr) return;
+  CHECK(codec->kind == srf_engine::net::Kind::PointCloud);
+  srf_engine::net::RpcWriter writer;
+  codec->encode(writer, &cloud);
+  const auto decoded = std::static_pointer_cast<const srf_engine::msgs::PointCloud2>(codec->decode(writer.data.data(), writer.data.size()));
+  CHECK(decoded != nullptr);
+  if (decoded == nullptr) return;
+  CHECK_EQ(std::string("camera_depth_optical_frame"), decoded->header.frame_id);
+  CHECK_EQ(3u, decoded->width);
+  CHECK_EQ(16u, decoded->point_step);
+  CHECK(decoded->is_dense);
+  CHECK_EQ(std::size_t{4}, decoded->fields.size());
+  CHECK_EQ(std::string("rgb"), decoded->fields[3].name);
+  CHECK_EQ(12u, decoded->fields[3].offset);
+  CHECK(decoded->data == cloud.data);
+}
+
 namespace {
 
 srf_engine::Context::Options peer_server_options(const std::string& name) {

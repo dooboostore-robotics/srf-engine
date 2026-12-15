@@ -377,7 +377,7 @@ The rules, one by one:
 | `TCP_NODELAY` · 1 s send timeout · `socket_send_buffer` (optional) | Nagle doesn't hold back small commands. A smaller kernel buffer means less waiting behind large data |
 
 Slow-link measurement (100 Mbps, camera at 10 fps): with fragmenting + a small socket buffer, command round-trip **p99 drops from 87 ms to 30 ms** (but the median goes from 0.15 to 19 ms).
-So it's off by default — turn it on for Wi-Fi robots. [Measurements](benchmarks.md#large-messages-and-commands-on-a-slow-link).
+So it's off by default — turn it on for Wi-Fi robots.
 
 ## 9. Spreading across the fleet — relaying and loop prevention
 
@@ -577,7 +577,7 @@ flowchart TB
 | Encryption | none (run over a VPN) | possible with SROS2 |
 
 Inter-process round-trip (64 B) measured on the same machine in the same container is **SRF 54 µs vs ROS 2 245 µs**; lossless throughput (1 KiB) is
-**0.97 M msg/s vs 0.002 M msg/s** ([full table and methodology](benchmarks.md)).
+**0.97 M msg/s vs 0.002 M msg/s**.
 
 ## 17. Limitations
 
@@ -591,6 +591,6 @@ Inter-process round-trip (64 B) measured on the same machine in the same contain
 ---
 
 Related: [Engine concepts (topics, QoS, execution model)](README.md) · [srf command](https://github.com/dooboostore-robotics/srf/blob/main/docs/srf-cli.md) · [Recording and playback](https://github.com/dooboostore-robotics/srf/blob/main/docs/bag.md) ·
-[Web viewer (browser frames)](https://github.com/dooboostore-robotics/srf-viz/blob/main/docs/web.md) · [ROS 2 bridge](https://github.com/dooboostore-robotics/ros2-bridge-srf/blob/main/README.md) · [Performance](benchmarks.md)
+[Web viewer (browser frames)](https://github.com/dooboostore-robotics/srf-viz/blob/main/docs/web.md) · [ROS 2 bridge](https://github.com/dooboostore-robotics/ros2-bridge-srf/blob/main/README.md)
 
 Source: [`include/srf_engine/net/`](../include/srf_engine/net/) · [`src/net/`](../src/net/) · tests [`tests/test_net.cpp`](../tests/test_net.cpp)

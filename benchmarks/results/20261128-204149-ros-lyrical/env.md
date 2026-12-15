@@ -1,3 +1,0 @@
-- Image: ros:lyrical (ROS_DISTRO=lyrical)
-- CPU: 10 cores, aarch64, kernel 7.0.14-linuxkit
-- Compiler: c++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0

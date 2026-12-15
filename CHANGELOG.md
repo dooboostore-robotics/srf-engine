@@ -9,8 +9,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `msgs::PointCloud2` and `msgs::PointField` (`sensor_msgs/PointCloud2`), a wire topic type (Kind 21).
 - Every `Node` publishes its own status on `diagnostics` (`node/<name>`: publishers, subscribers, services, clients, actions, parameter values) every `node_diagnostics_period` seconds (default 5, 0 = off); `Node::interfaces()`, `Node::diagnostic_status()`, `Node::record_interface()`. `ActionServer` / `ActionClient` take a `Node&` to show up there.
 - `srf_engine::nodes::DiagnosticAggregator`: `diagnostics` → `diagnostics_agg` and `diagnostics_toplevel_state` (groups by name prefix, STALE after `stale_timeout`). `DiagnosticStatus` is a wire topic type (Kind 20).
+
+### Removed
+
+- `benchmarks/` (`srf_perf`, the ROS 2 comparison and its results), `docs/benchmarks.md` and the `SRF_BUILD_BENCH` option. Benchmarks come back once the engine is further along.
 
 ### Changed
 

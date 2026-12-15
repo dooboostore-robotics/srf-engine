@@ -48,6 +48,7 @@ enum class Kind : std::uint8_t {
   ParameterEvent = 18,
   MapMarkers = 19,
   DiagnosticStatus = 20,
+  PointCloud = 21,
   // 1~63은 SRF 예약. 사용자 타입은 64~255 (register_topic_type).
 };
 
