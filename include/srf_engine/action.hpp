@@ -28,6 +28,7 @@
 
 #include "srf_engine/action_types.hpp"
 #include "srf_engine/context.hpp"
+#include "srf_engine/node.hpp"
 #include "srf_engine/service.hpp"
 #include "srf_engine/util/hash.hpp"
 
@@ -89,6 +90,12 @@ class ActionServer {
     for (std::size_t i = 0; i < (workers == 0 ? 1 : workers); ++i) {
       workers_.emplace_back([this] { run(); });
     }
+  }
+
+  // 노드 안에서 만들 때: 그 노드의 diagnostics 에 action_server 로 나온다.
+  ActionServer(Node& node, std::string name, Execute execute, GoalCallback goal_callback = {}, std::size_t workers = 1)
+      : ActionServer(node.context(), std::move(name), std::move(execute), std::move(goal_callback), workers) {
+    node.record_interface("action_server", name_, msgs::message_type_name<Goal>());
   }
 
   ~ActionServer() { shutdown(); }
@@ -251,6 +258,11 @@ class ActionClient {
   ActionClient(Context& context, std::string name) : context_(context), name_(std::move(name)) {
     event_subscription_ = context_.topics().template subscribe<ActionEvent>(
         name_ + "/_action/event", [this](const ActionEvent& event) { on_event(event); }, QOS_KEEP_ALL);
+  }
+
+  // 노드 안에서 만들 때: 그 노드의 diagnostics 에 action_client 로 나온다.
+  ActionClient(Node& node, std::string name) : ActionClient(node.context(), std::move(name)) {
+    node.record_interface("action_client", name_, msgs::message_type_name<Goal>());
   }
 
   ~ActionClient() { shutdown(); }

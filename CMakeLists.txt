@@ -62,9 +62,10 @@ add_library(srf_engine STATIC
   src/util/yaml.cpp
   src/sensor/sensor_manager.cpp
   src/control/control_manager.cpp
-  src/nodes/twist_mux.cpp
-  src/nodes/joint_state_mux.cpp
-  src/control/controller_manager.cpp
+  src/nodes/twist_mux_node.cpp
+  src/nodes/joint_state_mux_node.cpp
+  src/nodes/diagnostic_aggregator_node.cpp
+  src/control/controller_manager_node.cpp
   src/control/diff_drive_controller.cpp
   src/control/forward_command_controller.cpp
   src/control/joint_state_broadcaster.cpp

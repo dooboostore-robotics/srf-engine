@@ -58,6 +58,7 @@ flowchart LR
 |---|---|---|
 | [navigator](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/navigator.md) (srf-nav) | `navigator` | Lightweight navigation: plans to `goal_pose` with A*, follows the path, and publishes `cmd_vel_nav` |
 | [twist_mux](twist_mux.md) | `twist_mux` | Passes only the highest-priority live velocity command; locks can block |
+| [diagnostic_aggregator](diagnostic_aggregator.md) | `diagnostic_aggregator` | Gathers `diagnostics` (one status per node, plus drivers) into `diagnostics_agg` and `diagnostics_toplevel_state`, marks silent ones STALE (ROS diagnostic_aggregator) |
 | [velocity_smoother](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/velocity_smoother.md) (srf-nav) | `velocity_smoother` | Smooths commands within velocity and acceleration limits; outputs zero when input stops |
 | [system_agent](https://github.com/dooboostore-robotics/srf-system-agent#readme) (srf-system-agent) | `system_agent` | Publishes machine CPU, RAM, swap, temperature, GPU, and this process's CPU and RSS on `diagnostics` (`Resources`) |
 | [collision_monitor](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/collision_monitor.md) (srf-nav) | `collision_monitor` | Last-stage stop, slowdown, or limit based on lidar and zones around the robot |

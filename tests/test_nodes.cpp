@@ -13,8 +13,10 @@
 #include "srf_engine/extension.hpp"
 #include "srf_engine/context.hpp"
 #include "srf_engine/math.hpp"
-#include "srf_engine/nodes/twist_mux.hpp"
-#include "srf_engine/nodes/joint_state_mux.hpp"
+#include "srf_engine/action.hpp"
+#include "srf_engine/nodes/diagnostic_aggregator_node.hpp"
+#include "srf_engine/nodes/twist_mux_node.hpp"
+#include "srf_engine/nodes/joint_state_mux_node.hpp"
 #include "srf_engine/msgs.hpp"
 #include "srf_engine/msgs/rcl_interfaces.hpp"
 #include "srf_engine/parameter_rpc.hpp"
@@ -126,7 +128,7 @@ SRF_TEST(twist_mux_priority_timeout_and_forwarding) {
   srf_engine::Context::Options options;
   options.time_source = std::make_shared<srf_engine::SimulatedTimeSource>();
   srf_engine::Context context(options);
-  srf_engine::nodes::TwistMux mux(context, "mux",
+  srf_engine::nodes::TwistMuxNode mux(context, "mux",
                              {{"topics", std::vector<std::string>{"teleop"}},
                               {"cmd_vel_out", std::string("cmd_vel")}});
   srf_engine::msgs::Twist received;
@@ -231,7 +233,7 @@ SRF_TEST(joint_state_mux_priority) {
   srf_engine::Context::Options options;
   options.time_source = std::make_shared<srf_engine::SimulatedTimeSource>();
   srf_engine::Context context(options);
-  srf_engine::nodes::JointStateMux mux(context, "joint_state_mux");
+  srf_engine::nodes::JointStateMuxNode mux(context, "joint_state_mux");
   std::vector<double> received;
   srf_engine::Node monitor(context, "joint_mux_monitor");
   monitor.subscribe<srf_engine::msgs::JointState>("arm_joint_command", [&](const srf_engine::msgs::JointState& m) { received = m.position; });
@@ -245,4 +247,133 @@ SRF_TEST(joint_state_mux_priority) {
   monitor.publish("arm_joint_command_moveit", moveit);  // 손 조작이 살아 있는 동안 MoveIt 은 막힌다
   CHECK(std::abs(received[0] - 0.9) < 1e-12);
   CHECK_EQ(std::string("teleop"), mux.active());
+}
+
+namespace {
+
+bool has_value(const srf_engine::msgs::DiagnosticStatus& status, const std::string& key, const std::string& value = {}) {
+  return std::any_of(status.values.begin(), status.values.end(), [&](const srf_engine::msgs::KeyValue& kv) {
+    return kv.key == key && (value.empty() || kv.value == value);
+  });
+}
+
+const srf_engine::msgs::DiagnosticStatus* find_status(const srf_engine::msgs::DiagnosticArray& array, const std::string& name) {
+  for (const auto& status : array.status) {
+    if (status.name == name) return &status;
+  }
+  return nullptr;
+}
+
+}  // namespace
+
+SRF_TEST(node_diagnostics_lists_interfaces_and_parameters) {
+  srf_engine::Context context;
+  srf_engine::Node node(context, "probe", {{"node_diagnostics_period", 0.0}});
+  auto subscription = node.subscribe<srf_engine::msgs::Twist>("cmd_vel", [](const srf_engine::msgs::Twist&) {});
+  node.publish("chatter", srf_engine::msgs::String{"hi"});
+  node.publish("chatter", srf_engine::msgs::String{"again"});  // 같은 토픽은 한 번만 남는다
+  auto server = node.create_service<srf_engine::msgs::SetBoolRequest, srf_engine::msgs::SetBoolResponse>(
+      "enable", [](const srf_engine::msgs::SetBoolRequest& request) {
+        return srf_engine::msgs::SetBoolResponse{request.data, "ok"};
+      });
+  srf_engine::ActionServer<srf_engine::msgs::String, srf_engine::msgs::String, srf_engine::msgs::String> action(
+      node, "task", [](auto&) { return srf_engine::msgs::String{"done"}; });
+  const auto status = node.diagnostic_status();
+  CHECK_EQ(std::string("node/probe"), status.name);
+  CHECK_EQ(0, static_cast<int>(status.level));
+  CHECK(has_value(status, "subscriber/cmd_vel", "geometry_msgs/Twist"));
+  CHECK(has_value(status, "publisher/chatter", "std_msgs/String"));
+  CHECK(has_value(status, "service/enable", "std_srvs/SetBool_Request"));
+  CHECK(has_value(status, "service/probe/list_parameters", "rcl_interfaces/srv/ListParameters_Request"));  // 부모 클래스가 연 파라미터 서비스도 보인다
+  CHECK(has_value(status, "action_server/task", "std_msgs/String"));
+  CHECK(has_value(status, "param/node_diagnostics_period"));
+  CHECK(has_value(status, "param/log_level"));
+  CHECK_EQ(1, static_cast<int>(std::count_if(status.values.begin(), status.values.end(),
+                                             [](const auto& kv) { return kv.key == "publisher/chatter"; })));
+}
+
+SRF_TEST(node_diagnostics_published_on_period) {
+  srf_engine::Context::Options options;
+  auto clock = std::make_shared<srf_engine::SimulatedTimeSource>();
+  options.time_source = clock;
+  srf_engine::Context context(options);
+  std::mutex mutex;
+  std::vector<std::string> names;
+  srf_engine::Node monitor(context, "monitor", {{"node_diagnostics_period", 0.0}});
+  auto subscription = monitor.subscribe<srf_engine::msgs::DiagnosticArray>(
+      "diagnostics", [&](const srf_engine::msgs::DiagnosticArray& array) {
+        std::lock_guard<std::mutex> lock(mutex);
+        for (const auto& status : array.status) names.push_back(status.name);
+      });
+  srf_engine::Node talker(context, "talker", {{"node_diagnostics_period", 1.0}});
+  clock->set(1.05);
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  std::lock_guard<std::mutex> lock(mutex);
+  CHECK(std::find(names.begin(), names.end(), "node/talker") != names.end());
+  CHECK(std::find(names.begin(), names.end(), "node/monitor") == names.end());  // 0 이면 끈다
+}
+
+SRF_TEST(diagnostic_aggregator_groups_and_marks_stale) {
+  srf_engine::Context::Options options;
+  auto clock = std::make_shared<srf_engine::SimulatedTimeSource>();
+  options.time_source = clock;
+  srf_engine::Context context(options);
+  srf_engine::nodes::DiagnosticAggregatorNode aggregator(context, "agg",
+                                                     {{"stale_timeout", 2.0}, {"node_diagnostics_period", 0.0}});
+  srf_engine::Node driver(context, "driver", {{"node_diagnostics_period", 0.0}});
+  srf_engine::msgs::DiagnosticArray array;
+  array.status.push_back({1, "opencr: board", "battery low", "opencr", {}});
+  array.status.push_back({0, "node/talker", "", "", {}});
+  driver.publish("diagnostics", array);
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+  auto aggregated = aggregator.aggregate();
+  const auto* nodes = find_status(aggregated, "/Nodes");
+  const auto* other = find_status(aggregated, "/Other");
+  CHECK(nodes != nullptr);
+  CHECK(other != nullptr);
+  CHECK(find_status(aggregated, "/Nodes/node/talker") != nullptr);
+  CHECK(find_status(aggregated, "/Other/opencr: board") != nullptr);
+  if (nodes != nullptr) CHECK_EQ(0, static_cast<int>(nodes->level));
+  if (other != nullptr) CHECK_EQ(1, static_cast<int>(other->level));
+  const auto state = aggregator.toplevel(aggregated);
+  CHECK_EQ(std::string("toplevel_state"), state.name);
+  CHECK_EQ(1, static_cast<int>(state.level));
+
+  clock->set(3.0);  // stale_timeout(2 s) 동안 새 값이 없다
+  aggregated = aggregator.aggregate();
+  const auto* talker = find_status(aggregated, "/Nodes/node/talker");
+  CHECK(talker != nullptr);
+  if (talker != nullptr) CHECK_EQ(3, static_cast<int>(talker->level));
+  CHECK_EQ(3, static_cast<int>(aggregator.toplevel(aggregated).level));
+}
+
+SRF_TEST(diagnostic_aggregator_publishes_agg_and_toplevel) {
+  srf_engine::Context::Options options;
+  auto clock = std::make_shared<srf_engine::SimulatedTimeSource>();
+  options.time_source = clock;
+  srf_engine::Context context(options);
+  srf_engine::nodes::DiagnosticAggregatorNode aggregator(context, "agg", {{"period", 0.5}, {"node_diagnostics_period", 0.0}});
+  std::mutex mutex;
+  int agg_count = 0;
+  int toplevel_level = -1;
+  srf_engine::Node monitor(context, "monitor", {{"node_diagnostics_period", 0.0}});
+  auto agg_sub = monitor.subscribe<srf_engine::msgs::DiagnosticArray>(
+      "diagnostics_agg", [&](const srf_engine::msgs::DiagnosticArray&) {
+        std::lock_guard<std::mutex> lock(mutex);
+        ++agg_count;
+      });
+  auto top_sub = monitor.subscribe<srf_engine::msgs::DiagnosticStatus>(
+      "diagnostics_toplevel_state", [&](const srf_engine::msgs::DiagnosticStatus& status) {
+        std::lock_guard<std::mutex> lock(mutex);
+        toplevel_level = status.level;
+      });
+  srf_engine::msgs::DiagnosticArray array;
+  array.status.push_back({2, "lds03: lidar", "disconnected", "", {}});
+  monitor.publish("diagnostics", array);
+  clock->set(0.55);
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  std::lock_guard<std::mutex> lock(mutex);
+  CHECK(agg_count >= 1);
+  CHECK_EQ(2, toplevel_level);
 }

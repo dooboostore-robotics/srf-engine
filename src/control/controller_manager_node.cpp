@@ -1,4 +1,4 @@
-#include "srf_engine/control/controller_manager.hpp"
+#include "srf_engine/control/controller_manager_node.hpp"
 
 #include <algorithm>
 #include <exception>
@@ -13,15 +13,15 @@ namespace srf_engine::control {
 
 namespace {
 
-std::string state_name(ControllerManager::State state) {
+std::string state_name(ControllerManagerNode::State state) {
   switch (state) {
-    case ControllerManager::State::Unconfigured:
+    case ControllerManagerNode::State::Unconfigured:
       return "unconfigured";
-    case ControllerManager::State::Inactive:
+    case ControllerManagerNode::State::Inactive:
       return "inactive";
-    case ControllerManager::State::Active:
+    case ControllerManagerNode::State::Active:
       return "active";
-    case ControllerManager::State::Finalized:
+    case ControllerManagerNode::State::Finalized:
       return "finalized";
   }
   return "unknown";
@@ -29,7 +29,7 @@ std::string state_name(ControllerManager::State state) {
 
 }  // namespace
 
-ControllerManager::ControllerManager(Context& context, std::string name,
+ControllerManagerNode::ControllerManagerNode(Context& context, std::string name,
                                      std::map<std::string, ParamValue> parameters,
                                      const ControlRegistry& hardware_registry,
                                      ControllerRegistry controllers)
@@ -75,7 +75,7 @@ ControllerManager::ControllerManager(Context& context, std::string name,
                 command_interfaces_.size(), entries_.size(), update_rate_.value());
 }
 
-ControllerManager::ControllerManager(Context& context, std::string name,
+ControllerManagerNode::ControllerManagerNode(Context& context, std::string name,
                                      std::map<std::string, ParamValue> parameters,
                                      Control& hardware,
                                      ControllerRegistry controllers)
@@ -101,7 +101,7 @@ ControllerManager::ControllerManager(Context& context, std::string name,
                 state_interfaces_.size(), command_interfaces_.size(), entries_.size());
 }
 
-void ControllerManager::configure_controllers() {
+void ControllerManagerNode::configure_controllers() {
   for (const auto& controller_name : controller_plugins_.value()) {
     if (!load_controller(controller_name)) {
       throw std::runtime_error("controller_manager: failed to load controller '" + controller_name +
@@ -165,7 +165,7 @@ void ControllerManager::configure_controllers() {
       });
 }
 
-ControllerManager::~ControllerManager() {
+ControllerManagerNode::~ControllerManagerNode() {
   shutdown();  // 타이머·구독 콜백이 멤버를 만지기 전에 멈춘다
   update_timer_.cancel();
   {
@@ -185,7 +185,7 @@ ControllerManager::~ControllerManager() {
   }
 }
 
-ControllerManager::Entry* ControllerManager::find(const std::string& controller_name) {
+ControllerManagerNode::Entry* ControllerManagerNode::find(const std::string& controller_name) {
   for (auto& entry : entries_) {
     if (entry->name == controller_name) {
       return entry.get();
@@ -194,7 +194,7 @@ ControllerManager::Entry* ControllerManager::find(const std::string& controller_
   return nullptr;
 }
 
-const ControllerManager::Entry* ControllerManager::find(const std::string& controller_name) const {
+const ControllerManagerNode::Entry* ControllerManagerNode::find(const std::string& controller_name) const {
   for (const auto& entry : entries_) {
     if (entry->name == controller_name) {
       return entry.get();
@@ -203,7 +203,7 @@ const ControllerManager::Entry* ControllerManager::find(const std::string& contr
   return nullptr;
 }
 
-bool ControllerManager::load_controller(const std::string& controller_name) {
+bool ControllerManagerNode::load_controller(const std::string& controller_name) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (find(controller_name) != nullptr) {
     return true;
@@ -239,7 +239,7 @@ bool ControllerManager::load_controller(const std::string& controller_name) {
   return true;
 }
 
-bool ControllerManager::configure_controller(const std::string& controller_name) {
+bool ControllerManagerNode::configure_controller(const std::string& controller_name) {
   std::lock_guard<std::mutex> lock(mutex_);
   Entry* entry = find(controller_name);
   if (entry == nullptr) {
@@ -258,7 +258,7 @@ bool ControllerManager::configure_controller(const std::string& controller_name)
   return true;
 }
 
-std::vector<std::string> ControllerManager::active_claims_locked(
+std::vector<std::string> ControllerManagerNode::active_claims_locked(
     const std::string& except) const {
   std::vector<std::string> claims;
   for (const auto& entry : entries_) {
@@ -271,7 +271,7 @@ std::vector<std::string> ControllerManager::active_claims_locked(
   return claims;
 }
 
-bool ControllerManager::claimed_by_other_locked(
+bool ControllerManagerNode::claimed_by_other_locked(
     const std::string& controller_name, const std::vector<std::string>& interfaces) const {
   const auto claims = active_claims_locked(controller_name);
   for (const auto& interface : interfaces) {
@@ -282,7 +282,7 @@ bool ControllerManager::claimed_by_other_locked(
   return false;
 }
 
-bool ControllerManager::activate_locked(Entry& entry) {
+bool ControllerManagerNode::activate_locked(Entry& entry) {
   if (entry.state == State::Active) {
     return true;
   }
@@ -301,7 +301,7 @@ bool ControllerManager::activate_locked(Entry& entry) {
   return true;
 }
 
-void ControllerManager::deactivate_locked(Entry& entry) {
+void ControllerManagerNode::deactivate_locked(Entry& entry) {
   if (entry.state != State::Active) {
     return;
   }
@@ -309,7 +309,7 @@ void ControllerManager::deactivate_locked(Entry& entry) {
   entry.state = State::Inactive;
 }
 
-bool ControllerManager::switch_controller(const std::vector<std::string>& start,
+bool ControllerManagerNode::switch_controller(const std::vector<std::string>& start,
                                           const std::vector<std::string>& stop,
                                           std::int64_t strictness) {
   std::lock_guard<std::mutex> lock(mutex_);
@@ -345,13 +345,13 @@ bool ControllerManager::switch_controller(const std::vector<std::string>& start,
   return ok;
 }
 
-ControllerManager::State ControllerManager::state_of(const std::string& controller_name) const {
+ControllerManagerNode::State ControllerManagerNode::state_of(const std::string& controller_name) const {
   std::lock_guard<std::mutex> lock(mutex_);
   const Entry* entry = find(controller_name);
   return entry == nullptr ? State::Finalized : entry->state;
 }
 
-std::vector<std::string> ControllerManager::controller_names() const {
+std::vector<std::string> ControllerManagerNode::controller_names() const {
   std::lock_guard<std::mutex> lock(mutex_);
   std::vector<std::string> names;
   names.reserve(entries_.size());
@@ -361,9 +361,9 @@ std::vector<std::string> ControllerManager::controller_names() const {
   return names;
 }
 
-std::string ControllerManager::state_text(State state) const { return state_name(state); }
+std::string ControllerManagerNode::state_text(State state) const { return state_name(state); }
 
-void ControllerManager::update() {
+void ControllerManagerNode::update() {
   if (external_hardware_) {
     return;  // HardwareManager가 update(time, period)를 직접 호출한다
   }
@@ -382,7 +382,7 @@ void ControllerManager::update() {
   hardware_->write(time, period);
 }
 
-void ControllerManager::update(double time, double period) {
+void ControllerManagerNode::update(double time, double period) {
   (void)time;
   std::lock_guard<std::mutex> lock(mutex_);
   if (!hardware_active_) {

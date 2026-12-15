@@ -7,8 +7,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Every `Node` publishes its own status on `diagnostics` (`node/<name>`: publishers, subscribers, services, clients, actions, parameter values) every `node_diagnostics_period` seconds (default 5, 0 = off); `Node::interfaces()`, `Node::diagnostic_status()`, `Node::record_interface()`. `ActionServer` / `ActionClient` take a `Node&` to show up there.
+- `srf_engine::nodes::DiagnosticAggregator`: `diagnostics` → `diagnostics_agg` and `diagnostics_toplevel_state` (groups by name prefix, STALE after `stale_timeout`). `DiagnosticStatus` is a wire topic type (Kind 20).
+
 ### Changed
 
+- Node classes and their files end in `Node`: `TwistMux` → `TwistMuxNode`, `JointStateMux` → `JointStateMuxNode`, `Mux` → `MuxNode`, `DiagnosticAggregator` → `DiagnosticAggregatorNode`, `control::ControllerManager` → `control::ControllerManagerNode` (`nodes/twist_mux.hpp` → `nodes/twist_mux_node.hpp`, `control/controller_manager.hpp` → `control/controller_manager_node.hpp`, …). Node names, topics, services and parameters are unchanged.
 - TF moved to [srf-tf](https://github.com/dooboostore-robotics/srf-tf) (`srf_tf::Buffer`, `TransformListener`, `TransformBroadcaster`, `StaticTransformBroadcaster`, `RobotStatePublisher`, `TfEcho`; were `srf_engine/tf/` and `srf_engine::nodes::`). `DiffDriveOdometry` and `Ekf` moved to [srf-localization](https://github.com/dooboostore-robotics/srf-localization). The math stays: `srf_engine/tf/math.hpp` → `srf_engine/math.hpp`, `srf_engine::tfmath` → `srf_engine::math`. `JOINT_STATES_TOPIC_NAME` and `ROBOT_DESCRIPTION_TOPIC_NAME` moved to `msgs.hpp`. `DiffDriveController` publishes its `tf` message directly. Topic names and wire formats are unchanged.
 - `JointStateMux` has its own `src/nodes/joint_state_mux.cpp` (was inside `twist_mux.cpp`).
 - The built-in service and action codecs moved from `src/msgs/` to `src/net/codecs/`, next to `topic_codec.cpp` (`codec_basic.cpp` → `basic.cpp`, …, `rpc_builtin.cpp` → `builtin.cpp`; `codec_util.hpp` keeps its name because srf-nav and srf-manipulation include it). Nothing in the API changes.

@@ -2,7 +2,7 @@
 
 # srf-engine — SRF 핵심 라이브러리
 
-[SRF (Simple Robot Framework)](https://github.com/dooboostore-robotics/srf#readme)의 핵심입니다: node, QoS가 붙은 topic, executor와 node별 strand, timer, parameter, service, action, TF, URDF, 메시지, 로깅, 프로세스와 머신을 잇는 PeerNetwork, 그리고 내장 node(odometry, EKF, 하드웨어 제어). 정적 라이브러리 하나 `srf_engine`(CMake target `srf_engine::srf_engine`)이며, C++20으로 **표준 라이브러리 + pthread만** 사용해 작성했습니다(네트워크로 보내는 depth 이미지 압축에만 zlib 사용). 내비게이션([srf-nav](https://github.com/dooboostore-robotics/srf-nav)), 팔 경로 계획([srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation)), 뷰어, 시뮬레이터, `srf` 명령, ROS 2 브리지, 하드웨어 드라이버는 [각자의 저장소](https://github.com/dooboostore-robotics/srf#the-srf-family)에 있고 이 라이브러리 위에 만들어집니다.
+[SRF (Simple Robot Framework)](https://github.com/dooboostore-robotics/srf#readme)의 핵심입니다: node, QoS가 붙은 topic, executor와 node별 strand, timer, parameter, service, action, URDF, 메시지, 로깅, 진단(node마다 자기 상태를 냄), 프로세스와 머신을 잇는 PeerNetwork, 하드웨어 제어, 그리고 내장 node(명령 mux, diagnostic aggregator). 정적 라이브러리 하나 `srf_engine`(CMake target `srf_engine::srf_engine`)이며, C++20으로 **표준 라이브러리 + pthread만** 사용해 작성했습니다(네트워크로 보내는 depth 이미지 압축에만 zlib 사용). TF([srf-tf](https://github.com/dooboostore-robotics/srf-tf)), odometry와 EKF([srf-localization](https://github.com/dooboostore-robotics/srf-localization)), 내비게이션([srf-nav](https://github.com/dooboostore-robotics/srf-nav)), 팔 경로 계획([srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation)), 뷰어, 시뮬레이터, `srf` 명령, ROS 2 브리지, 하드웨어 드라이버는 [각자의 저장소](https://github.com/dooboostore-robotics/srf#the-srf-family)에 있고 이 라이브러리 위에 만들어집니다.
 
 ## 시작하기
 
@@ -112,9 +112,9 @@ target_link_libraries(my_robot PRIVATE srf_engine::srf_engine)
 
 #include "srf_engine/app.hpp"
 
-class Talker : public srf_engine::Node {
+class TalkerNode : public srf_engine::Node {
  public:
-  explicit Talker(srf_engine::Context& context) : Node(context, "talker") {
+  explicit TalkerNode(srf_engine::Context& context) : Node(context, "talker") {
     rate_ = declare_parameter<double>("rate", 10.0, [](double hz) { return hz > 0.0; });
     chatter_ = create_publisher<srf_engine::msgs::String>("chatter");
     timer_ = create_timer(1.0 / rate_.value(), [this] {
@@ -135,7 +135,7 @@ int main() {
   std::signal(SIGINT, [](int) { running = false; });
   srf_engine::App app([](srf_engine::Context& context) {
     std::vector<std::unique_ptr<srf_engine::Node>> nodes;
-    nodes.push_back(std::make_unique<Talker>(context));
+    nodes.push_back(std::make_unique<TalkerNode>(context));
     return nodes;
   });
   while (running) {
@@ -267,7 +267,7 @@ zones:
 
 ```cpp
 // In task logic: find a position by name, and which zone you are in
-#include "srf_map/nodes/map_marker.hpp"   // srf-map
+#include "srf_map/nodes/map_marker_node.hpp"   // srf-map
 const auto* bin = srf_map::find_marker(markers, "bin_can");
 auto zones = srf_map::zones_at(markers, x, y);             // zones covering the current position
 bool inside = srf_map::zone_contains(zone, x, y, z);       // 3D test (without z, projected onto the floor)
@@ -287,8 +287,8 @@ bool inside = srf_map::zone_contains(zone, x, y, z);       // 3D test (without z
 
 | 저장소 | 제공하는 것 | CMake target |
 |---|---|---|
-| [srf-nav](https://github.com/dooboostore-robotics/srf-nav) | Nav2 방식 스택(`BtNavigator`, `PlannerServer`, `ControllerServer`, `BehaviorServer`, `CostmapNode`, planner와 controller 플러그인), `Navigator`, `VelocitySmoother`, `CollisionMonitor`, 지도 node(`MapServer`, `MapSaver`, `MapCatalog`), `FrontierExplorer`, nav2 메시지와 그 wire codec | `srf_nav::srf_nav` |
-| [srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation) | MoveIt 방식 팔 경로 계획(`MoveGroup`, `MoveItPlanner`, `MoveItExecutor`, kinematics / planner / controller-manager 플러그인), `ArmServo`, `ArmChain`, moveit 메시지와 그 wire codec | `srf_manipulation::srf_manipulation` |
+| [srf-nav](https://github.com/dooboostore-robotics/srf-nav) | Nav2 방식 스택(`BtNavigatorNode`, `PlannerServerNode`, `ControllerServerNode`, `BehaviorServerNode`, `CostmapNode`, planner와 controller 플러그인), `NavigatorNode`, `VelocitySmootherNode`, `CollisionMonitorNode`, 지도 node(`MapServerNode`, `MapSaverNode`, `MapCatalogNode`), `FrontierExplorerNode`, nav2 메시지와 그 wire codec | `srf_nav::srf_nav` |
+| [srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation) | MoveIt 방식 팔 경로 계획(`MoveGroupNode`, `MoveItPlannerNode`, `MoveItExecutorNode`, kinematics / planner / controller-manager 플러그인), `ArmServoNode`, `ArmChain`, moveit 메시지와 그 wire codec | `srf_manipulation::srf_manipulation` |
 
 각 라이브러리는 자기 메시지(`srf_nav/msgs.hpp`, `srf_nav/map_srv.hpp`, `srf_manipulation/msgs.hpp`)를 직접 가지고, 그 wire codec도 엔진의 registry에 직접 등록합니다(`net::register_action_codec` / `net::register_rpc_codec`). 그래서 엔진에는 내비게이션이나 팔 관련 타입이 전혀 없습니다. 엔진에는 범용 action 기반 코드, `control_msgs`(`follow_joint_trajectory`), `rcl_interfaces`만 남아 있습니다.
 
@@ -390,7 +390,7 @@ docs/          the engine guide, built-in nodes, control, peer networking, perfo
 | 탐색 · 주행 | [twist_mux](docs/nodes/twist_mux.md) · srf-nav: [frontier_explorer](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/frontier_explorer.md) · [navigator](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/navigator.md) · [velocity_smoother](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/velocity_smoother.md) · [collision_monitor](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/collision_monitor.md) |
 | 내비게이션 (Nav2, [srf-nav](https://github.com/dooboostore-robotics/srf-nav)) | [개요](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/README.md) · [bt_navigator](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/bt_navigator.md) · [planner_server](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/planner_server.md) · [controller_server](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/controller_server.md) · [behavior_server](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/behavior_server.md) · [costmap](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/costmap.md) · [로컬 controller](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/controllers.md) · [전역 planner](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/planners.md) |
 | 팔 (MoveIt, [srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation)) | [개요](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/README.md) · [move_group](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/move_group.md) · [Planner](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/planners.md) · [Kinematics](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/kinematics.md) · [Controller](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/controllers.md) |
-| 하드웨어 제어 | [개요 (Control · ControllerManager)](docs/control/README.md) · [joint_state_broadcaster](docs/control/joint_state_broadcaster.md) · [내장 controller (trajectory · forward command · diff drive)](docs/control/README.md#built-in-controllers-builtin_controllers) |
+| 하드웨어 제어 | [개요 (Control · ControllerManagerNode)](docs/control/README.md) · [joint_state_broadcaster](docs/control/joint_state_broadcaster.md) · [내장 controller (trajectory · forward command · diff drive)](docs/control/README.md#built-in-controllers-builtin_controllers) |
 | 로봇 모델 · TF ([srf-tf](https://github.com/dooboostore-robotics/srf-tf)) | [robot_state_publisher](https://github.com/dooboostore-robotics/srf-tf/blob/main/docs/robot_state_publisher.md) · [tf_echo](https://github.com/dooboostore-robotics/srf-tf/blob/main/docs/tf_echo.md) |
 | 스케줄링 ([srf-scheduler](https://github.com/dooboostore-robotics/srf-scheduler)) | [scheduler (crontab · 영속 저장 · 실행별 로그)](https://github.com/dooboostore-robotics/srf-scheduler#readme) |
 | 시스템 ([srf-system-agent](https://github.com/dooboostore-robotics/srf-system-agent)) | [system_agent (머신 상태 · 명령 · 터미널)](https://github.com/dooboostore-robotics/srf-system-agent#readme) |

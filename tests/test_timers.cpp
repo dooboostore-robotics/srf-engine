@@ -59,7 +59,7 @@ SRF_TEST(timer_realtime_runs) {
   options.time_source = time_source;
   options.executor_threads = 1;
   srf_engine::Context context(options);
-  srf_engine::Node node(context, "realtime_timer");
+  srf_engine::Node node(context, "realtime_timer", {{"node_diagnostics_period", 0.0}});  // 노드 diagnostics 타이머는 세지 않는다
   std::atomic<int> calls{0};
   auto timer = node.create_timer(0.005, [&] { calls.fetch_add(1, std::memory_order_relaxed); });
   std::this_thread::sleep_for(80ms);
@@ -74,7 +74,7 @@ SRF_TEST(timer_manager_stats) {
   srf_engine::Context::Options options;
   options.time_source = time_source;
   srf_engine::Context context(options);
-  srf_engine::Node node(context, "stats");
+  srf_engine::Node node(context, "stats", {{"node_diagnostics_period", 0.0}});  // 노드 diagnostics 타이머는 세지 않는다
   auto timer = node.create_timer(0.1, [] {});
   time_source->set(0.1);
   const auto stats = context.timers().stats();

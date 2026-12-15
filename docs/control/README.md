@@ -1,6 +1,6 @@
 # control — hardware control layer (ros2_control equivalent)
 
-> **In one line**: a scaled-down ros2_control made of `Control`, which exposes a piece of hardware as **named values (state/command interfaces)**; **controllers (`Controller`)**, which read and write those values every cycle; and **`ControllerManager` / `ControlManager`**, which connect the two and manage lifecycle, conflicts and timing.
+> **In one line**: a scaled-down ros2_control made of `Control`, which exposes a piece of hardware as **named values (state/command interfaces)**; **controllers (`Controller`)**, which read and write those values every cycle; and **`ControllerManagerNode` / `ControlManager`**, which connect the two and manage lifecycle, conflicts and timing.
 
 ## When to use
 
@@ -13,7 +13,7 @@
 |---|---|---|
 | `Control` | Hardware adapter — exports interfaces, `read()` · `write()` | This document |
 | `ControlManager` | Real-time loop that runs several `Control`s, **each with its own read/write period** (+ control hook) | This document |
-| `ControllerManager` | Node. Loads, configures, activates and switches controllers; `update()` loop; 4 services | This document |
+| `ControllerManagerNode` | Node. Loads, configures, activates and switches controllers; `update()` loop; 4 services | This document |
 | `JointStateBroadcaster` | position (+velocity, effort) state → `joint_states` | [joint_state_broadcaster.md](joint_state_broadcaster.md) |
 | `JointTrajectoryController` | `FollowJointTrajectory` action → interpolated position commands | [`joint_trajectory_controller.hpp`](../../include/srf_engine/control/joint_trajectory_controller.hpp) |
 | `ForwardCommandController` | `JointState` topic → position commands as-is | [`forward_command_controller.hpp`](../../include/srf_engine/control/forward_command_controller.hpp) |
@@ -27,7 +27,7 @@ flowchart LR
     SI["state interfaces<br/>joint1/position<br/>wheel_left_joint/position …"]
     CI["command interfaces<br/>joint1/position<br/>wheel_left_joint/velocity …"]
   end
-  subgraph CM["ControllerManager (node)"]
+  subgraph CM["ControllerManagerNode (node)"]
     JSB["joint_state_broadcaster"]
     JTC["joint_trajectory_controller"]
     FWD["arm_command_controller<br/>(forward, usually inactive)"]
@@ -76,7 +76,7 @@ The SRF engine ships no default `Control` implementation. The project provides o
 
 ```mermaid
 flowchart TB
-  subgraph A["① ControllerManager owns the hardware"]
+  subgraph A["① ControllerManagerNode owns the hardware"]
     direction LR
     A1["created from ControlRegistry<br/>via hardware.plugin"] --> A2["on_init · on_activate<br/>one read"]
     A2 --> A3["timer 1/update_rate:<br/>read → update active controllers → write"]
@@ -85,14 +85,14 @@ flowchart TB
     direction LR
     B1["ControlManager.add(control, name,<br/>read_period, write_period)"] --> B2["set_control_hook(<br/>cm.update(time, period), period)"]
     B2 --> B3["dedicated thread (steady clock):<br/>due reads → hook → due writes"]
-    B4["ControllerManager(…, Control&)<br/>no timer, only update(time, period)"] -.-> B2
+    B4["ControllerManagerNode(…, Control&)<br/>no timer, only update(time, period)"] -.-> B2
   end
 ```
 
 | | ① Owned mode | ② External mode |
 |---|---|---|
-| Constructor | `ControllerManager(ctx, name, params, ControlRegistry, controllers)` | `ControllerManager(ctx, name, params, Control&, controllers)` |
-| Hardware lifecycle | ControllerManager calls `on_init` · `on_activate` · (on destruction) `on_deactivate` | ControlManager, in `start()` · `stop()` |
+| Constructor | `ControllerManagerNode(ctx, name, params, ControlRegistry, controllers)` | `ControllerManagerNode(ctx, name, params, Control&, controllers)` |
+| Hardware lifecycle | ControllerManagerNode calls `on_init` · `on_activate` · (on destruction) `on_deactivate` | ControlManager, in `start()` · `stop()` |
 | read / write period | Shared, from a single `update_rate` | Per Control (`write_period=0` means no write) |
 | Controller update | Same timer | ControlManager hook calls `update(time, period)` |
 | `hardware.plugin` | **Required** (throws if empty) | Not used |
@@ -113,7 +113,7 @@ Every `Context` owns one, already tied to its time source: `context.controls()` 
 
 When a deadline is missed, it does not run the backlog in a burst; the next deadline is set to "now + period".
 
-## ControllerManager
+## ControllerManagerNode
 
 ### Controller lifecycle
 
@@ -184,12 +184,12 @@ Only Active controllers receive `update(time, period)`. `time` is the node clock
 ### ① Owned mode (tests · simulator)
 
 ```cpp
-#include "srf_engine/control/controller_manager.hpp"
+#include "srf_engine/control/controller_manager_node.hpp"
 
 srf_engine::control::ControlRegistry hardware;
 hardware.add("my_robot/ArmSystem", [] { return std::make_unique<ArmSystem>(); });
 
-srf_engine::control::ControllerManager manager(
+srf_engine::control::ControllerManagerNode manager(
     context, "controller_manager",
     {{"update_rate", 50.0},
      {"hardware.plugin", std::string("my_robot/ArmSystem")},
@@ -212,7 +212,7 @@ srf_engine::control::ControllerManager manager(
 ```cpp
 #include "srf_engine/control/control_manager.hpp"
 
-auto cm = std::make_unique<srf_engine::control::ControllerManager>(
+auto cm = std::make_unique<srf_engine::control::ControllerManagerNode>(
     context, "controller_manager", controller_params, *opencr_control);   // Control&
 
 // a driver node (e.g. opencr_srf::OpenCrNode) has already added opencr_control to context.controls()
@@ -261,7 +261,7 @@ Derive from `Controller` and implement `update()` · `type()` (and, if needed, `
 
 - Claims are **a promise**. Controllers receive every interface through `ControllerContext`, so writing to an interface not listed in `command_interface_names()` cannot be prevented.
 - To start a new controller through the `load_controller` service, its parameters such as `<name>.type` **must already be in the constructor's parameter map** (otherwise they are declared empty and loading fails).
-- In external mode the ControllerManager calls `export_*_interfaces()` in its constructor, so a `Control` must be able to export interfaces even before `on_init` (ControlManager's `start()` is called afterwards).
+- In external mode the ControllerManagerNode calls `export_*_interfaces()` in its constructor, so a `Control` must be able to export interfaces even before `on_init` (ControlManager's `start()` is called afterwards).
 - In owned mode, update runs on a node timer (executor thread), so real-time behavior is not guaranteed. Use external mode on real hardware.
 
 ## Related docs

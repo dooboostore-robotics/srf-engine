@@ -53,7 +53,7 @@ bool JointTrajectoryController::on_init(ControllerContext& context) {
   action_ = std::make_unique<ActionServer<msgs::control::FollowJointTrajectoryGoal,
                                           msgs::control::FollowJointTrajectoryFeedback,
                                           msgs::control::FollowJointTrajectoryResult>>(
-      context.node->context(), action_name,
+      *context.node, action_name,
       [this](Handle& handle) { return execute(handle); },
       [this](const msgs::control::FollowJointTrajectoryGoal&) { return active_.load(); });
   actual_.assign(joints_.size(), 0.0);

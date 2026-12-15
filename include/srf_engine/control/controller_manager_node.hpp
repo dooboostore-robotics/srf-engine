@@ -55,24 +55,24 @@ struct SwitchControllerResponse {
 //   hardware(plugin) -> state/command interfaces -> controller(plugin) -> update loop.
 //   서비스: list_controllers / load_controller / configure_controller / switch_controller.
 //   실제 ROS2와 같이 command interface 하나를 두 컨트롤러가 동시에 쓸 수 없다.
-class ControllerManager final : public Node {
+class ControllerManagerNode final : public Node {
  public:
   enum class State { Unconfigured, Inactive, Active, Finalized };
 
-  explicit ControllerManager(Context& context, std::string name = "controller_manager",
+  explicit ControllerManagerNode(Context& context, std::string name = "controller_manager",
                              std::map<std::string, ParamValue> parameters = {},
                              const ControlRegistry& hardware_registry = {},
                              ControllerRegistry controllers = builtin_controllers());
   // 외부(HardwareManager)가 하드웨어 lifecycle/read/write를 소유하는 모드.
   // 이 모드에서는 타이머를 만들지 않고 update(time, period)만 제공한다.
-  ControllerManager(Context& context, std::string name,
+  ControllerManagerNode(Context& context, std::string name,
                     std::map<std::string, ParamValue> parameters,
                     Control& hardware,
                     ControllerRegistry controllers = builtin_controllers());
-  ~ControllerManager() override;
+  ~ControllerManagerNode() override;
 
-  ControllerManager(const ControllerManager&) = delete;
-  ControllerManager& operator=(const ControllerManager&) = delete;
+  ControllerManagerNode(const ControllerManagerNode&) = delete;
+  ControllerManagerNode& operator=(const ControllerManagerNode&) = delete;
 
   // 외부 모드에서 HardwareManager의 control tick이 호출한다.
   void update(double time, double period);

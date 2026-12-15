@@ -213,19 +213,23 @@ void encode(Writer& w, const msgs::MapMarkers& message) {
   }
 }
 
+void encode(Writer& w, const msgs::DiagnosticStatus& status) {
+  w.u8(static_cast<std::uint8_t>(status.level));
+  w.str(status.name);
+  w.str(status.message);
+  w.str(status.hardware_id);
+  w.u32(static_cast<std::uint32_t>(status.values.size()));
+  for (const auto& value : status.values) {
+    w.str(value.key);
+    w.str(value.value);
+  }
+}
+
 void encode(Writer& w, const msgs::DiagnosticArray& message) {
   encode(w, message.header);
   w.u32(static_cast<std::uint32_t>(message.status.size()));
   for (const auto& status : message.status) {
-    w.u8(static_cast<std::uint8_t>(status.level));
-    w.str(status.name);
-    w.str(status.message);
-    w.str(status.hardware_id);
-    w.u32(static_cast<std::uint32_t>(status.values.size()));
-    for (const auto& value : status.values) {
-      w.str(value.key);
-      w.str(value.value);
-    }
+    encode(w, status);
   }
 }
 
@@ -501,6 +505,31 @@ std::optional<msgs::MapMarkers> decode_map_markers(Reader& r) {
   return r.ok() ? std::optional<msgs::MapMarkers>(std::move(message)) : std::nullopt;
 }
 
+bool decode_status_into(Reader& r, msgs::DiagnosticStatus& status) {
+  status.level = static_cast<std::int8_t>(r.u8());
+  status.name = r.str();
+  status.message = r.str();
+  status.hardware_id = r.str();
+  const std::uint32_t values = r.u32();
+  if (values > 10000) {
+    return false;
+  }
+  status.values.resize(values);
+  for (auto& value : status.values) {
+    value.key = r.str();
+    value.value = r.str();
+  }
+  return true;
+}
+
+std::optional<msgs::DiagnosticStatus> decode_diagnostic_status(Reader& r) {
+  msgs::DiagnosticStatus status;
+  if (!decode_status_into(r, status)) {
+    return std::nullopt;
+  }
+  return r.ok() ? std::optional<msgs::DiagnosticStatus>(std::move(status)) : std::nullopt;
+}
+
 std::optional<msgs::DiagnosticArray> decode_diagnostics(Reader& r) {
   msgs::DiagnosticArray message;
   message.header = decode_header(r);
@@ -510,18 +539,8 @@ std::optional<msgs::DiagnosticArray> decode_diagnostics(Reader& r) {
   }
   message.status.resize(count);
   for (auto& status : message.status) {
-    status.level = static_cast<std::int8_t>(r.u8());
-    status.name = r.str();
-    status.message = r.str();
-    status.hardware_id = r.str();
-    const std::uint32_t values = r.u32();
-    if (values > 10000) {
+    if (!decode_status_into(r, status)) {
       return std::nullopt;
-    }
-    status.values.resize(values);
-    for (auto& value : status.values) {
-      value.key = r.str();
-      value.value = r.str();
     }
   }
   return r.ok() ? std::optional<msgs::DiagnosticArray>(std::move(message)) : std::nullopt;
@@ -883,21 +902,22 @@ void json(std::string& o, const msgs::MapMarkers& m) {
     jbool(zj.key("persistent"), v.persistent);
   });
 }
+void json(std::string& o, const msgs::DiagnosticStatus& s) {
+  JObject sj(o);
+  jint(sj.key("level"), s.level);
+  jstr(sj.key("name"), s.name);
+  jstr(sj.key("message"), s.message);
+  jstr(sj.key("hardware_id"), s.hardware_id);
+  std::string& values = sj.key("values");
+  JObject vj(values);
+  for (const auto& kv : s.values) {
+    jstr(vj.key(kv.key.c_str()), kv.value);
+  }
+}
 void json(std::string& o, const msgs::DiagnosticArray& m) {
   JObject j(o);
   json(j.key("header"), m.header);
-  jarray(j.key("status"), m.status, [](std::string& out, const msgs::DiagnosticStatus& s) {
-    JObject sj(out);
-    jint(sj.key("level"), s.level);
-    jstr(sj.key("name"), s.name);
-    jstr(sj.key("message"), s.message);
-    jstr(sj.key("hardware_id"), s.hardware_id);
-    std::string& values = sj.key("values");
-    JObject vj(values);
-    for (const auto& kv : s.values) {
-      jstr(vj.key(kv.key.c_str()), kv.value);
-    }
-  });
+  jarray(j.key("status"), m.status, [](std::string& out, const msgs::DiagnosticStatus& s) { json(out, s); });
 }
 void json(std::string& o, const msgs::Log& m) {
   JObject j(o);
@@ -967,6 +987,7 @@ struct Registry {
              entry<msgs::Image>(Kind::Image, [](Reader& r) { return decode_image(r); }),
              entry<ParameterEvent>(Kind::ParameterEvent, [](Reader& r) { return decode_parameter_event(r); }),
              entry<msgs::MapMarkers>(Kind::MapMarkers, [](Reader& r) { return decode_map_markers(r); }),
+             entry<msgs::DiagnosticStatus>(Kind::DiagnosticStatus, [](Reader& r) { return decode_diagnostic_status(r); }),
          }) {
       add_locked(type);
     }

@@ -16,11 +16,11 @@
 
 namespace srf_engine::nodes {
 
-// 명령 mux (ROS twist_mux 방식, 메시지 종류만 다르다 — TwistMux · JointStateMux):
+// 명령 mux (ROS twist_mux 방식, 메시지 종류만 다르다 — TwistMuxNode · JointStateMuxNode):
 //   입력 (topics: 이름마다 <이름>.topic · .timeout · .priority) 중 우선순위가 가장 높고 살아 있는 (timeout 안에 받은) 것 하나만 출력으로 낸다.
 //   lock (std_msgs/Bool) 이 켜져 있거나 (timeout > 0 인데) 끊기면 그 priority 이하 입력은 막힌다.
 template <class Msg>
-class Mux : public Node {
+class MuxNode : public Node {
  public:
   using Defaults = std::map<std::string, std::tuple<std::string, double, std::int64_t>>;  // 이름 → (topic, timeout, priority)
 
@@ -49,8 +49,8 @@ class Mux : public Node {
   }
 
  protected:
-  // out_param: 출력 토픽 파라미터 이름 (TwistMux 는 ROS 그대로 cmd_vel_out)
-  Mux(Context& context, std::string name, std::map<std::string, ParamValue> parameters, const std::string& out_param,
+  // out_param: 출력 토픽 파라미터 이름 (TwistMuxNode 는 ROS 그대로 cmd_vel_out)
+  MuxNode(Context& context, std::string name, std::map<std::string, ParamValue> parameters, const std::string& out_param,
       const std::string& default_out, const std::vector<std::string>& default_topics, const Defaults& defaults)
       : Node(context, std::move(name), std::move(parameters)),
         out_(declare_parameter<std::string>(out_param, default_out)),

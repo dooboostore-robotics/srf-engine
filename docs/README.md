@@ -71,9 +71,9 @@ flowchart TB
 
 #include "srf_engine/app.hpp"
 
-class Talker : public srf_engine::Node {
+class TalkerNode : public srf_engine::Node {
  public:
-  explicit Talker(srf_engine::Context& context) : Node(context, "talker") {
+  explicit TalkerNode(srf_engine::Context& context) : Node(context, "talker") {
     rate_ = declare_parameter<double>("rate", 10.0, [](double hz) { return hz > 0.0; });
     chatter_ = create_publisher<srf_engine::msgs::String>("chatter");
     timer_ = create_timer(1.0 / rate_.value(), [this] {
@@ -94,7 +94,7 @@ int main() {
   std::signal(SIGINT, [](int) { running = false; });
   srf_engine::App app([](srf_engine::Context& context) {
     std::vector<std::unique_ptr<srf_engine::Node>> nodes;
-    nodes.push_back(std::make_unique<Talker>(context));
+    nodes.push_back(std::make_unique<TalkerNode>(context));
     return nodes;
   });
   while (running) std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -174,6 +174,10 @@ Node(Context& context, std::string name = {}, std::map<std::string, ParamValue> 
 | `now()` / `name()` / `context()` | Time, name, Context |
 
 ---
+
+### What a node uses (diagnostics)
+
+Every node publishes `node/<name>` on `diagnostics` every `node_diagnostics_period` seconds (default 5, 0 = off): the topics it publishes and subscribes, its services and service clients, its actions (when created with `*this`) and its parameter values. `node.interfaces()` / `node.diagnostic_status()` return the same in code. [diagnostic_aggregator](nodes/diagnostic_aggregator.md) gathers everything on `diagnostics` into `diagnostics_agg` and `diagnostics_toplevel_state`.
 
 ## Topics and QoS
 

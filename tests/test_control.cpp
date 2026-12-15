@@ -9,7 +9,7 @@
 
 #include "srf_engine/action.hpp"
 #include "srf_engine/context.hpp"
-#include "srf_engine/control/controller_manager.hpp"
+#include "srf_engine/control/controller_manager_node.hpp"
 #include "srf_engine/msgs/control_msgs.hpp"
 #include "srf_engine/node.hpp"
 #include "srf_engine/qos.hpp"
@@ -145,7 +145,7 @@ SRF_TEST(control_manager_jsb_jtc_and_switch) {
     return system;
   });
 
-  srf_engine::control::ControllerManager manager(
+  srf_engine::control::ControllerManagerNode manager(
       context, "controller_manager",
       {{"update_rate", 50.0},
        {"hardware.plugin", std::string("test/MockArmSystem")},
@@ -173,13 +173,13 @@ SRF_TEST(control_manager_jsb_jtc_and_switch) {
       hardware_registry);
   CHECK(hardware != nullptr);
   CHECK(manager.state_of("joint_state_broadcaster") ==
-        srf_engine::control::ControllerManager::State::Active);
+        srf_engine::control::ControllerManagerNode::State::Active);
   CHECK(manager.state_of("joint_trajectory_controller") ==
-        srf_engine::control::ControllerManager::State::Active);
+        srf_engine::control::ControllerManagerNode::State::Active);
   CHECK(manager.state_of("diff_drive_controller") ==
-        srf_engine::control::ControllerManager::State::Active);
+        srf_engine::control::ControllerManagerNode::State::Active);
   CHECK(manager.state_of("arm_command_controller") ==
-        srf_engine::control::ControllerManager::State::Inactive);
+        srf_engine::control::ControllerManagerNode::State::Inactive);
 
   srf_engine::Node monitor(context, "monitor");
   std::atomic<int> joint_states{0};
@@ -252,7 +252,7 @@ SRF_TEST(control_manager_jsb_jtc_and_switch) {
   // JTC가 command interface를 잡고 있는 동안 forward controller를 켜면 충돌한다.
   CHECK(!manager.switch_controller({"arm_command_controller"}, {}, 1));
   CHECK(manager.state_of("arm_command_controller") ==
-        srf_engine::control::ControllerManager::State::Inactive);
+        srf_engine::control::ControllerManagerNode::State::Inactive);
 
   // JTC를 내리고 forward controller를 켜면 수동 토픽이 하드웨어로 간다.
   CHECK(manager.switch_controller({"arm_command_controller"}, {"joint_trajectory_controller"}, 1));

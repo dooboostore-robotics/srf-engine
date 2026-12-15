@@ -54,7 +54,7 @@ class JointTrajectoryController final : public Controller {
   std::vector<std::shared_ptr<StateInterface>> states_;
   Parameter<std::string> action_name_;
   Parameter<std::string> state_topic_;
-  Parameter<std::string> command_topic_;  // 비어 있지 않으면 command interface 대신 이 토픽 (JointState) 으로 낸다 — JointStateMux 입력
+  Parameter<std::string> command_topic_;  // 비어 있지 않으면 command interface 대신 이 토픽 (JointState) 으로 낸다 — JointStateMuxNode 입력
   Parameter<double> goal_time_tolerance_;
 
   mutable std::mutex mutex_;

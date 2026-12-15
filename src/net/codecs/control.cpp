@@ -1,6 +1,6 @@
 #include "srf_engine/net/rpc_codec.hpp"
 
-#include "srf_engine/control/controller_manager.hpp"
+#include "srf_engine/control/controller_manager_node.hpp"
 
 #include "codec_util.hpp"
 

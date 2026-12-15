@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+#include "srf_engine/msgs.hpp"
+
 namespace srf_engine::msgs::rcl_interfaces {
 
 enum class ParameterType : std::uint8_t {
@@ -83,3 +85,13 @@ struct DescribeParametersResponse {
 };
 
 }  // namespace srf_engine::msgs::rcl_interfaces
+
+// 노드 diagnostics · bag 에 보이는 이름 (codec 이름과 같다)
+SRF_MESSAGE_NAME(srf_engine::msgs::rcl_interfaces::GetParametersRequest, "rcl_interfaces/srv/GetParameters_Request")
+SRF_MESSAGE_NAME(srf_engine::msgs::rcl_interfaces::GetParametersResponse, "rcl_interfaces/srv/GetParameters_Response")
+SRF_MESSAGE_NAME(srf_engine::msgs::rcl_interfaces::SetParametersRequest, "rcl_interfaces/srv/SetParameters_Request")
+SRF_MESSAGE_NAME(srf_engine::msgs::rcl_interfaces::SetParametersResponse, "rcl_interfaces/srv/SetParameters_Response")
+SRF_MESSAGE_NAME(srf_engine::msgs::rcl_interfaces::ListParametersRequest, "rcl_interfaces/srv/ListParameters_Request")
+SRF_MESSAGE_NAME(srf_engine::msgs::rcl_interfaces::ListParametersResponse, "rcl_interfaces/srv/ListParameters_Response")
+SRF_MESSAGE_NAME(srf_engine::msgs::rcl_interfaces::DescribeParametersRequest, "rcl_interfaces/srv/DescribeParameters_Request")
+SRF_MESSAGE_NAME(srf_engine::msgs::rcl_interfaces::DescribeParametersResponse, "rcl_interfaces/srv/DescribeParameters_Response")

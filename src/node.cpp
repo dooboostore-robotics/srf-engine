@@ -34,6 +34,61 @@ Node::Node(Context& context, std::string name, std::map<std::string, ParamValue>
         return level.value_or(LogLevel::Info);
       });
   create_parameter_services();
+  diagnostics_period_ = context_.parameters().declare<double>(
+      name_, "node_diagnostics_period", 5.0, [](const double& period) { return period >= 0.0; },
+      [this](const double& period) { restart_diagnostics(period); });
+  restart_diagnostics(diagnostics_period_.value());
+}
+
+std::vector<Node::Interface> Node::interfaces() const {
+  std::lock_guard<std::mutex> lock(interfaces_mutex_);
+  return interfaces_;
+}
+
+void Node::record_interface(std::string_view kind, const std::string& name, std::string_view type) {
+  std::lock_guard<std::mutex> lock(interfaces_mutex_);
+  // publish 마다 불리므로 짧은 선형 탐색 (노드 하나가 쓰는 토픽은 보통 몇 개다)
+  for (const auto& known : interfaces_) {
+    if (known.name == name && known.kind == kind) {
+      return;
+    }
+  }
+  interfaces_.push_back({std::string(kind), name, std::string(type)});
+}
+
+msgs::DiagnosticStatus Node::diagnostic_status() const {
+  msgs::DiagnosticStatus status;
+  status.level = 0;
+  status.name = "node/" + name_;
+  status.hardware_id = context_.name();
+  std::map<std::string, int> counts;
+  for (const auto& entry : interfaces()) {
+    ++counts[entry.kind];
+    status.values.push_back({entry.kind + "/" + entry.name, entry.type});
+  }
+  for (const auto& [kind, count] : counts) {
+    status.message += (status.message.empty() ? "" : " · ") + kind + " " + std::to_string(count);
+  }
+  for (const auto& [parameter, value] : context_.parameters().declared(name_)) {
+    status.values.push_back({"param/" + parameter, param_to_string(value)});
+  }
+  return status;
+}
+
+void Node::restart_diagnostics(double period) {
+  diagnostics_timer_.cancel();
+  if (period > 0.0) {
+    // 타이머 통계에서 노드 자기 타이머와 구분되게 이름을 따로 준다
+    diagnostics_timer_ = context_.timers().create(period, [this] { publish_diagnostics(); }, name_ + "/diagnostics", strand_);
+    timers_.push_back(diagnostics_timer_);
+  }
+}
+
+void Node::publish_diagnostics() {
+  msgs::DiagnosticArray array;
+  array.header.stamp = now();
+  array.status.push_back(diagnostic_status());
+  publish(DIAGNOSTICS_TOPIC_NAME, std::move(array));
 }
 
 void Node::create_parameter_services() {

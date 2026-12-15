@@ -3,7 +3,9 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -42,9 +44,23 @@ class Node {
   // 이 노드가 만든 타이머/구독/서비스를 정리한다 (여러 번 불러도 안전).
   void shutdown();
 
+  // 이 노드가 쓰는 토픽·서비스·액션. kind: publisher · subscriber · service · client · action_server · action_client.
+  // 부모 클래스가 publish/subscribe/create_service/call_service 때 기록하고, diagnostics 의 "node/<이름>" status 로 낸다.
+  struct Interface {
+    std::string kind;
+    std::string name;
+    std::string type;
+  };
+  [[nodiscard]] std::vector<Interface> interfaces() const;
+  // Node 를 거치지 않고 만드는 것(ActionServer · ActionClient)이 스스로 알린다. 같은 kind·name 은 한 번만 남는다.
+  void record_interface(std::string_view kind, const std::string& name, std::string_view type);
+  // 지금 이 노드: 위 목록(key "<kind>/<name>", value 타입)과 파라미터 값(key "param/<이름>").
+  [[nodiscard]] msgs::DiagnosticStatus diagnostic_status() const;
+
   template <class T>
   Subscription<T> subscribe(const std::string& topic, std::function<void(const T&)> callback,
                             QoS qos = QOS_DEFAULT, CallbackGroup group = CallbackGroup::MutuallyExclusive) {
+    record_interface("subscriber", topic, msgs::message_type_name<T>());
     auto subscription = context_.topics().subscribe<T>(topic, std::move(callback), qos, strand_for(group));
     // 타입 소거해 두었다가 Node가 소멸할 때 정리한다. (TopicRegistry도 자체적으로 구독을 보관한다)
     subscriptions_.push_back(subscription.base());
@@ -54,16 +70,19 @@ class Node {
   // 같은 토픽을 자주 발행하면 손잡이를 만들어 두고 쓴다 (publish마다 이름 조회가 없다).
   template <class T>
   Publisher<T> create_publisher(const std::string& topic, QoS qos = QOS_DEFAULT) {
+    record_interface("publisher", topic, msgs::message_type_name<T>());
     return context_.topics().create_publisher<T>(topic, qos);
   }
 
   template <class T>
   void publish(const std::string& topic, T message, QoS qos = QOS_DEFAULT) {
+    record_interface("publisher", topic, msgs::message_type_name<T>());
     context_.topics().publish<T>(topic, std::move(message), qos);
   }
 
   template <class T>
   void publish(const std::string& topic, std::shared_ptr<const T> message, QoS qos = QOS_DEFAULT) {
+    record_interface("publisher", topic, msgs::message_type_name<T>());
     context_.topics().publish<T>(topic, std::move(message), qos);
   }
 
@@ -76,6 +95,7 @@ class Node {
 
   template <class Req, class Res>
   ServiceServer create_service(const std::string& service_name, std::function<Res(const Req&)> handler) {
+    record_interface("service", service_name, msgs::message_type_name<Req>());
     ServiceServer server = context_.services().create_service<Req, Res>(service_name, std::move(handler));
     services_.push_back(server);
     return server;
@@ -83,6 +103,7 @@ class Node {
 
   template <class Req, class Res>
   Res call_service(const std::string& service_name, const Req& request) {
+    record_interface("client", service_name, msgs::message_type_name<Req>());
     return context_.services().call<Req, Res>(service_name, request);
   }
 
@@ -133,6 +154,8 @@ class Node {
 
  private:
   void create_parameter_services();
+  void restart_diagnostics(double period);
+  void publish_diagnostics();
   [[nodiscard]] std::shared_ptr<Strand> strand_for(CallbackGroup group) const {
     return group == CallbackGroup::MutuallyExclusive ? strand_ : nullptr;
   }
@@ -145,6 +168,10 @@ class Node {
   std::vector<std::shared_ptr<detail::SubscriptionBase>> subscriptions_;
   std::vector<Timer> timers_;
   std::vector<ServiceServer> services_;
+  mutable std::mutex interfaces_mutex_;
+  std::vector<Interface> interfaces_;
+  Parameter<double> diagnostics_period_;
+  Timer diagnostics_timer_;
 };
 
 }  // namespace srf_engine

@@ -31,7 +31,7 @@ flowchart LR
 |---|---|---|---|
 | Output | `joint_states` (fixed) | `sensor_msgs/JointState` | `QOS_DEFAULT` |
 
-### Parameters (after `<name>.`, declared on the ControllerManager node)
+### Parameters (after `<name>.`, declared on the ControllerManagerNode node)
 
 | Name | Type | Default | Description |
 |---|---|---|---|
