@@ -307,8 +307,13 @@ struct Peer : public std::enable_shared_from_this<Peer> {
   std::size_t queued_bytes = 0;
   std::unordered_map<std::string, std::size_t> queued_per_topic;  // KEEP_LAST 토픽별 대기 프레임 수
   std::uint64_t dropped = 0;
-  std::atomic<std::uint64_t> tx_bytes{0};  // 보내기로 받은 바이트 (버린 것 빼고) — srf graph
+  std::atomic<std::uint64_t> tx_bytes{0};  // 보내려고 큐에 넣은 바이트 (뒤에 KEEP_LAST 로 밀려 버린 것도 셈 — dropped 참고) — srf graph
   std::atomic<std::uint64_t> rx_bytes{0};  // 받은 바이트
+  // srf/apps: 2 초마다 잰다 (reap 스레드가 쓰고 아무 스레드나 읽는다). rtt 는 데이터와 같은 큐를 탄다 — 밀려 있으면 그만큼 크다
+  std::atomic<double> rtt_ms{-1.0};       // 왕복 지연 (EWMA, -1 = 아직 모름)
+  std::atomic<double> rtt_last_ms{-1.0};  // 마지막 한 번
+  std::atomic<double> tx_rate{0.0}, rx_rate{0.0};  // 바이트/초 (지난 구간)
+  std::uint64_t tx_seen = 0, rx_seen = 0;           // 지난 구간 끝의 누적 (reap 스레드만)
   bool warned_backpressure = false;
   bool writing = false;                 // 누군가(발행 스레드 또는 쓰기 스레드) 소켓에 쓰는 중
   std::chrono::steady_clock::time_point last_direct_write{};
@@ -455,6 +460,10 @@ struct PeerNetwork::Impl {
         link["endpoint"] = peer->endpoint;
         link["dir"] = peer->inbound ? "in" : "out";
         link["ready"] = peer->ready.load();
+        link["rtt_ms"] = peer->rtt_ms.load();
+        link["rtt_last_ms"] = peer->rtt_last_ms.load();
+        link["tx_rate"] = peer->tx_rate.load();
+        link["rx_rate"] = peer->rx_rate.load();
         link["tx_bytes"] = static_cast<double>(peer->tx_bytes.load(std::memory_order_relaxed));
         link["rx_bytes"] = static_cast<double>(peer->rx_bytes.load(std::memory_order_relaxed));
         {
@@ -835,6 +844,7 @@ struct PeerNetwork::Impl {
         expire_relayed_rpcs();
         forget_idle_origins();
         if (now - last_apps >= kAppsEvery && !stopping.load()) {
+          measure_links(std::chrono::duration<double>(now - last_apps).count());
           last_apps = now;  // 구독한 peer 에게만 간다 — 아무도 안 받으면 JSON 한 번 만드는 값뿐
           context.topics().publish(kAppsTopic, msgs::String{graph_json(false)});
         }
@@ -901,6 +911,27 @@ struct PeerNetwork::Impl {
         if (it->second < best_hops && to.matches(it->first.second)) best = peer, best_owner = it->first.second, best_hops = it->second;
     }
     return {best, best_owner};
+  }
+
+  // 연결마다 지난 구간의 속도를 정하고 ping 을 보낸다 (pong 이 오면 on_frame 이 rtt 를 적는다)
+  void measure_links(double seconds) {
+    std::vector<std::shared_ptr<Peer>> snapshot;
+    {
+      std::lock_guard<std::mutex> lock(peers_mutex);
+      snapshot = peers;
+    }
+    const auto now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    for (const auto& peer : snapshot) {
+      if (!peer || !peer->usable()) continue;
+      const std::uint64_t tx = peer->tx_bytes.load(std::memory_order_relaxed), rx = peer->rx_bytes.load(std::memory_order_relaxed);
+      if (seconds > 0.0 && seconds < 3600.0 && (peer->tx_seen | peer->rx_seen) != 0) {
+        peer->tx_rate = static_cast<double>(tx - peer->tx_seen) / seconds;
+        peer->rx_rate = static_cast<double>(rx - peer->rx_seen) / seconds;
+      }
+      peer->tx_seen = tx;
+      peer->rx_seen = rx;
+      send_control(*peer, "__ping", std::to_string(now_ns));
+    }
   }
 
   void send_control(Peer& peer, const std::string& topic, const std::string& text) {
@@ -1677,6 +1708,18 @@ struct PeerNetwork::Impl {
             std::lock_guard<std::mutex> lock(latched_mutex);
             remote_topics[name] = tab == std::string::npos ? std::string{} : line.substr(tab + 1);
           }
+        }
+      } else if (frame.topic == "__ping") {
+        send_control(peer, "__pong", std::string(frame.payload.begin(), frame.payload.end()));  // 받은 그대로 돌려준다
+      } else if (frame.topic == "__pong") {
+        const std::string text(frame.payload.begin(), frame.payload.end());
+        const long long sent = std::atoll(text.c_str());
+        const long long now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (sent > 0 && now_ns >= sent && now_ns - sent < 60'000'000'000LL) {  // 내가 보낸 시각 (같은 steady 시계) — 이상한 값은 버린다
+          const double rtt = static_cast<double>(now_ns - sent) / 1e6;
+          const double previous = peer.rtt_ms.load();
+          peer.rtt_last_ms = rtt;
+          peer.rtt_ms = previous < 0.0 ? rtt : previous * 0.7 + rtt * 0.3;
         }
       } else if (frame.topic == "__apps") {
         // 새로 안 이름만 기억하고 다른 peer 들에게 잇는다 (이미 아는 것은 멈춘다 — 고리에서도 끝난다)

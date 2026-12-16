@@ -1189,6 +1189,9 @@ SRF_TEST(net_peer_filters_subscriptions_and_calls_by_app) {
     CHECK_EQ(std::size_t{1}, (*graph)["links"].as_array().size());
     CHECK_EQ(std::string("flt_b"), (*graph)["links"].as_array()[0]["app"].as_string());
     CHECK_EQ(std::string("in"), (*graph)["links"].as_array()[0]["dir"].as_string());
+    // 2 초마다 잰 왕복 지연 (loopback 이라 작다) — srf/apps 를 한 번 들었으면 한 번은 쟀다
+    const double rtt = (*graph)["links"].as_array()[0]["rtt_ms"].as_double(-1.0);
+    CHECK(rtt >= 0.0 && rtt < 1000.0);
     bool publishes = false;
     for (const auto& topic : (*graph)["publishes"].as_array()) publishes |= topic.as_string() == "flt/dup";
     CHECK(publishes);
