@@ -857,7 +857,13 @@ SRF_TEST(net_peer_relay_chain_and_ring_deliver_once) {
     a.topics().subscribe<srf_engine::msgs::String>("chatter", [&](const srf_engine::msgs::String&) { ++got_a; }, srf_engine::QOS_KEEP_ALL);
     b.topics().subscribe<srf_engine::msgs::String>("chatter", [&](const srf_engine::msgs::String&) { ++got_b; }, srf_engine::QOS_KEEP_ALL);
     c.topics().subscribe<srf_engine::msgs::String>("chatter", [&](const srf_engine::msgs::String&) { ++got_c; }, srf_engine::QOS_KEEP_ALL);
-    std::this_thread::sleep_for(1500ms);  // 연결·구독 목록이 오가게
+    // 연결이 다 서고 (고리면 셋 다 peer 둘) 구독 목록이 오가게 — 고정 1.5 s 는 바쁠 때 고리의 한 변이 아직 없어 중복이 0 으로 나왔다
+    const std::size_t links = ring ? 2 : 1;
+    const auto deadline_links = std::chrono::steady_clock::now() + 5s;
+    while ((a.peer_network()->peer_endpoints().size() < links || b.peer_network()->peer_endpoints().size() < 2 ||
+            c.peer_network()->peer_endpoints().size() < links) && std::chrono::steady_clock::now() < deadline_links)
+      std::this_thread::sleep_for(20ms);
+    std::this_thread::sleep_for(500ms);
     const auto duplicates = [&] {
       return a.peer_network()->duplicates_dropped() + b.peer_network()->duplicates_dropped() +
              c.peer_network()->duplicates_dropped();
@@ -893,6 +899,119 @@ SRF_TEST(net_peer_relay_chain_and_ring_deliver_once) {
     b.shutdown();
     a.shutdown();
   }
+}
+
+namespace {
+srf_engine::Context::Options relay_options(const std::string& name, std::vector<std::uint16_t> servers = {}) {
+  srf_engine::Context::Options options;
+  options.network.name = name;
+  options.network.host = "127.0.0.1";
+  options.network.port = 0;
+  options.network.announce = false;
+  options.network.rpc_timeout_sec = 2.0;
+  for (const auto port : servers) options.network.servers.push_back("127.0.0.1:" + std::to_string(port));
+  return options;
+}
+template <typename F>
+bool eventually(F done, std::chrono::milliseconds limit = 5000ms) {
+  const auto deadline = std::chrono::steady_clock::now() + limit;
+  while (!done() && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(20ms);
+  return done();
+}
+}  // namespace
+
+// A ← B ← C: 가운데 B 에 구독자 · 서비스가 없어도 C 의 구독은 A 까지, 서비스 · 액션은 양쪽으로 B 를 거쳐 닿는다
+SRF_TEST(net_peer_relays_subscriptions_services_and_actions_through_a_middle_peer) {
+  register_test_action_codec();
+  srf_engine::Context a(relay_options("relay_a"));
+  srf_engine::Context b(relay_options("relay_b", {a.peer_network()->port()}));
+  srf_engine::Context c(relay_options("relay_c", {b.peer_network()->port()}));
+  std::atomic<int> c_got{0}, a_got{0};
+  auto c_sub = c.topics().subscribe<srf_engine::msgs::String>("down", [&](const srf_engine::msgs::String&) { ++c_got; }, srf_engine::QOS_KEEP_ALL);
+  auto a_sub = a.topics().subscribe<srf_engine::msgs::String>("up", [&](const srf_engine::msgs::String&) { ++a_got; }, srf_engine::QOS_KEEP_ALL);
+  auto a_service = a.services().create_service<srf_engine::msgs::SetBoolRequest, srf_engine::msgs::SetBoolResponse>(
+      "a/echo", [](const srf_engine::msgs::SetBoolRequest& r) { return srf_engine::msgs::SetBoolResponse{r.data, "from a"}; });
+  auto c_service = c.services().create_service<srf_engine::msgs::SetBoolRequest, srf_engine::msgs::SetBoolResponse>(
+      "c/echo", [](const srf_engine::msgs::SetBoolRequest& r) { return srf_engine::msgs::SetBoolResponse{r.data, "from c"}; });
+  srf_engine::ActionServer<int, int, int> action_server(a, "test_action", [](srf_engine::ServerGoalHandle<int, int>& handle) {
+    handle.publish_feedback(handle.goal() * 2);
+    return handle.goal() + 1;
+  });
+  srf_engine::ActionClient<int, int, int> action_client(c, "test_action");  // 코덱은 A · C 만 안다 — B 는 디코드 없이 넘긴다
+  // 구독 · 서비스 광고가 두 단계로 퍼질 때까지
+  CHECK(eventually([&] {
+    const auto at_c = c.peer_network()->remote_services(), at_a = a.peer_network()->remote_services();
+    return std::count(at_c.begin(), at_c.end(), "a/echo") == 1 && std::count(at_a.begin(), at_a.end(), "c/echo") == 1;
+  }));
+  CHECK(eventually([&] {
+    a.topics().publish("down", srf_engine::msgs::String{"x"}, srf_engine::QOS_KEEP_ALL);
+    c.topics().publish("up", srf_engine::msgs::String{"y"}, srf_engine::QOS_KEEP_ALL);
+    std::this_thread::sleep_for(30ms);
+    return c_got.load() > 0 && a_got.load() > 0;
+  }));
+  // 한 번 발행은 한 번 (중계가 되풀이하지 않는다)
+  const int before = c_got.load();
+  a.topics().publish("down", srf_engine::msgs::String{"once"}, srf_engine::QOS_KEEP_ALL);
+  std::this_thread::sleep_for(300ms);
+  CHECK_EQ(before + 1, c_got.load());
+  const auto from_a = c.services().call<srf_engine::msgs::SetBoolRequest, srf_engine::msgs::SetBoolResponse>("a/echo", {true});
+  CHECK_EQ(std::string("from a"), from_a.message);
+  const auto from_c = a.services().call<srf_engine::msgs::SetBoolRequest, srf_engine::msgs::SetBoolResponse>("c/echo", {false});
+  CHECK_EQ(std::string("from c"), from_c.message);
+  CHECK(!from_c.success);
+  std::atomic<int> feedback{0};
+  auto handle = action_client.send_goal(7, [&](const int& value) { feedback.store(value); });
+  const auto result = handle->result(3.0);
+  CHECK(result.status == srf_engine::GoalStatus::Succeeded);
+  CHECK(result.result.has_value() && std::any_cast<int>(result.result) == 8);
+  CHECK_EQ(14, feedback.load());
+  action_client.shutdown();
+  action_server.shutdown();
+  c.shutdown();
+  b.shutdown();
+  a.shutdown();
+}
+
+// 고리 (A–B–C–A) 에서 서비스는 가장 가까운 길 하나로 한 번만 불린다, latched 는 늦게 붙은 쪽도 가운데를 거쳐 받는다
+SRF_TEST(net_peer_relay_ring_calls_service_once_and_late_subscriber_gets_latched) {
+  srf_engine::Context a(relay_options("ring_a"));
+  srf_engine::Context b(relay_options("ring_b", {a.peer_network()->port()}));
+  srf_engine::Context c(relay_options("ring_c", {b.peer_network()->port(), a.peer_network()->port()}));
+  std::atomic<int> calls{0};
+  auto service = c.services().create_service<srf_engine::msgs::SetBoolRequest, srf_engine::msgs::SetBoolResponse>(
+      "c/count", [&](const srf_engine::msgs::SetBoolRequest&) {
+        ++calls;
+        return srf_engine::msgs::SetBoolResponse{true, ""};
+      });
+  CHECK(eventually([&] {
+    const auto at_b = b.peer_network()->remote_services();
+    return std::count(at_b.begin(), at_b.end(), "c/count") == 1;
+  }));
+  std::this_thread::sleep_for(200ms);  // A 의 중계 광고도 B 에 닿게 (그래도 C 직접이 가깝다)
+  for (int i = 0; i < 5; ++i) (void)b.services().call<srf_engine::msgs::SetBoolRequest, srf_engine::msgs::SetBoolResponse>("c/count", {true});
+  std::this_thread::sleep_for(200ms);
+  CHECK_EQ(5, calls.load());
+  c.shutdown();
+  b.shutdown();
+  a.shutdown();
+
+  // latched: A 가 먼저 발행, 한참 뒤 C 가 B 를 거쳐 구독
+  srf_engine::Context la(relay_options("late_a"));
+  srf_engine::Context lb(relay_options("late_b", {la.peer_network()->port()}));
+  srf_engine::Context lc(relay_options("late_c", {lb.peer_network()->port()}));
+  CHECK(eventually([&] { return !lc.peer_network()->peer_endpoints().empty() && lb.peer_network()->peer_endpoints().size() == 2; }));
+  la.topics().publish("latched_map", srf_engine::msgs::String{"map"}, srf_engine::QOS_LATCHED);
+  std::this_thread::sleep_for(200ms);
+  std::atomic<int> got{0};
+  auto sub = lc.topics().subscribe<srf_engine::msgs::String>("latched_map", [&](const srf_engine::msgs::String& m) {
+    if (m.data == "map") ++got;
+  }, srf_engine::QOS_LATCHED);
+  CHECK(eventually([&] { return got.load() > 0; }));
+  std::this_thread::sleep_for(200ms);
+  CHECK_EQ(1, got.load());
+  lc.shutdown();
+  lb.shutdown();
+  la.shutdown();
 }
 
 SRF_TEST(net_message_origin_names_the_sending_app) {
