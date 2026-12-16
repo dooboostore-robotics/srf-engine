@@ -38,6 +38,9 @@
 #include "srf_engine/net/rpc.hpp"
 #include "srf_engine/net/rpc_codec.hpp"
 #include "srf_engine/net/origin.hpp"
+#include "srf_engine/msgs.hpp"
+#include "srf_engine/service.hpp"
+#include "srf_engine/util/json.hpp"
 
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
@@ -62,10 +65,14 @@ constexpr std::uint8_t kPeerControl = kFramePeerControl;
 // v4: 피어 토픽에 origin·seq (중계 고리에서 중복·무한 순환을 막는다)
 // v5: 중계 — 구독을 다른 peer 에게 이어 알리고 (A ← B ← C 에서 C 의 구독이 A 까지), 서비스 광고에 거리, 액션 이벤트에 origin·seq
 // v6: 토큰 응답에 역할 (accept/connect — 같은 nonce 를 되돌려 보내는 반사 공격 막기), 구독 광고에 거리, RPC 봉투에 거친 수
-constexpr int kPeerProtocolVersion = 6;
+constexpr int kPeerProtocolVersion = 7;
 constexpr int kMaxHops = 8;  // 이보다 먼 구독 · 서비스는 광고하지 않고, RPC 는 이만큼 넘게 중계하지 않는다 (고리에서 사라진 것이 계속 돌지 않게)
 constexpr std::size_t kMaxPendingPerHost = 4;  // 한 주소에서 핸드셰이크 중인 연결 상한 (한 곳이 전체 상한을 다 쥐지 않게)
-constexpr auto kSeenIdle = std::chrono::seconds(60);  // 이만큼 조용한 origin 의 중복 기록은 지운다 (앱을 다시 켜면 새 origin)
+constexpr auto kSeenIdle = std::chrono::seconds(60);
+constexpr std::size_t kMaxKnownApps = 4096;  // 이름표 상한 (인증된 peer 라도 끝없이 늘리지 못하게)
+constexpr const char* kGraphServicePrefix = "srf/apps/";  // + 앱 id (16 진수, 이름은 겹칠 수 있다) — srf graph 가 부르는 App 몫 (전부)
+constexpr const char* kAppsTopic = "srf/apps";           // App 마다 kAppsEvery 마다 내는 자기 소개 (가볍게: 토픽 · 서비스 목록 빼고) — 살아 있는지
+constexpr auto kAppsEvery = std::chrono::seconds(2);  // 이만큼 조용한 origin 의 중복 기록은 지운다 (앱을 다시 켜면 새 origin)
 // 피어 하나의 보내기 큐 상한. 넘치면 KEEP_LAST 토픽 프레임부터 버리고,
 // 버릴 수 없는 프레임(KEEP_ALL 토픽, RPC, 제어)은 자리가 날 때까지 발행자를 잠깐 기다리게 한다.
 constexpr std::size_t kMaxQueue = 4096;
@@ -300,6 +307,8 @@ struct Peer : public std::enable_shared_from_this<Peer> {
   std::size_t queued_bytes = 0;
   std::unordered_map<std::string, std::size_t> queued_per_topic;  // KEEP_LAST 토픽별 대기 프레임 수
   std::uint64_t dropped = 0;
+  std::atomic<std::uint64_t> tx_bytes{0};  // 보내기로 받은 바이트 (버린 것 빼고) — srf graph
+  std::atomic<std::uint64_t> rx_bytes{0};  // 받은 바이트
   bool warned_backpressure = false;
   bool writing = false;                 // 누군가(발행 스레드 또는 쓰기 스레드) 소켓에 쓰는 중
   std::chrono::steady_clock::time_point last_direct_write{};
@@ -320,7 +329,7 @@ struct Peer : public std::enable_shared_from_this<Peer> {
   std::map<std::string, int> subscription_hops;    // 같은 것 + 거리 (0 = 그 peer 안의 구독자) — 다른 peer 에게 이어 알릴 때
   std::string advertised_subscriptions;  // 이 peer 에게 마지막으로 보낸 __subscribe (subscription_mutex) — 바뀔 때만 다시 보낸다
   std::mutex services_mutex;
-  std::map<std::string, int> services;   // 이 peer 로 닿는 서비스 → 거리 (0 = 그 peer 의 것, 1 = 그 peer 가 중계)
+  std::map<std::pair<std::string, std::uint64_t>, int> services;   // 이 peer 로 닿는 (서비스, 주인 App id) → 거리 (0 = 그 peer 의 것, 1 = 그 peer 가 중계)
   std::string advertised_services;       // 이 peer 에게 마지막으로 보낸 __services (services_mutex)
   bool discovered = false;
 
@@ -414,6 +423,71 @@ struct PeerNetwork::Impl {
     std::chrono::steady_clock::time_point deadline;
   };
   std::unordered_map<std::uint32_t, RelayedRpc> rpc_relayed;
+  std::optional<ServiceServer> graph_service;
+  std::mutex published_mutex;
+  std::unordered_set<std::string> published;
+
+  static std::string hex_id(std::uint64_t id) {
+    char text[17];
+    std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(id));
+    return text;
+  }
+
+  // srf graph 한 앱 몫: 앱 · 직접 연결 (방향 · 바이트 · 큐) · 내는 토픽 · 구독 · 서비스 (full=false: srf/apps 토픽 — 목록들 빼고)
+  std::string graph_json(bool full = true) {
+    Json out = Json::object();
+    out["app"] = options.name;
+    out["id"] = hex_id(origin_id);
+    out["protocol"] = kPeerProtocolVersion;
+    out["listen"] = options.listen_enabled() ? static_cast<int>(bound_port) : 0;
+    out["token"] = !options.token.empty();
+    Json servers = Json::array();
+    for (const auto& server : options.servers) servers.push(server);
+    out["servers"] = servers;
+    Json links = Json::array();
+    {
+      std::lock_guard<std::mutex> lock(peers_mutex);
+      for (const auto& peer : peers) {
+        if (!peer || !peer->alive.load()) continue;
+        Json link = Json::object();
+        link["app"] = peer->remote_name;
+        link["id"] = hex_id(peer->remote_id);
+        link["endpoint"] = peer->endpoint;
+        link["dir"] = peer->inbound ? "in" : "out";
+        link["ready"] = peer->ready.load();
+        link["tx_bytes"] = static_cast<double>(peer->tx_bytes.load(std::memory_order_relaxed));
+        link["rx_bytes"] = static_cast<double>(peer->rx_bytes.load(std::memory_order_relaxed));
+        {
+          std::lock_guard<std::mutex> queue_lock(peer->queue_mutex);
+          link["queued"] = static_cast<double>(peer->queue.size() + peer->bulk.size());
+          link["queued_bytes"] = static_cast<double>(peer->queued_bytes);
+          link["dropped"] = static_cast<double>(peer->dropped);
+        }
+        links.push(link);
+      }
+    }
+    out["links"] = links;
+    if (!full) return out.dump();
+    const auto list = [](const auto& names) {
+      Json array = Json::array();
+      for (const auto& name : names) array.push(std::string(name));
+      return array;
+    };
+    {
+      std::lock_guard<std::mutex> lock(published_mutex);
+      out["publishes"] = list(std::set<std::string>(published.begin(), published.end()));
+    }
+    {
+      std::lock_guard<std::mutex> lock(subscriptions_mutex);
+      out["subscribes"] = list(subscriptions);
+    }
+    std::vector<std::string> services;
+    for (const auto& name : service_names())
+      if (name.rfind(kGraphServicePrefix, 0) != 0) services.push_back(name);
+    out["services"] = list(services);
+    return out.dump();
+  }
+
   // 구독 · 서비스 광고는 계산 → 비교 → 보내기를 한 번에 (두 스레드가 겹쳐 오래된 목록이 나중에 나가지 않게)
   std::mutex advertise_mutex;
   struct RpcTask {
@@ -458,11 +532,14 @@ struct PeerNetwork::Impl {
     update_subscriptions();
     context.services().set_remote_call(
         [this](const std::string& name, std::type_index request_type, const void* request,
-               std::type_index response_type) {
-          return remote_call(name, request_type, request, response_type);
+               std::type_index response_type, const AppFilter& to) {
+          return remote_call(name, request_type, request, response_type, to);
         });
     context.services().set_change_hook([this] { advertise_services(); });
     rpc_worker = std::thread([this] { rpc_loop(); });
+    // srf graph: 앱마다 자기 연결 · 토픽 · 서비스를 알려 주는 서비스. 이름에 앱 id — 앱마다 다르다 (중계로 어느 앱에서든 다 부를 수 있다)
+    graph_service.emplace(context.services().create_service<msgs::Empty, msgs::String>(
+        std::string(kGraphServicePrefix) + hex_id(origin_id), [this](const msgs::Empty&) { return msgs::String{graph_json()}; }));
 
     if (options.listen_enabled()) {
       listen_fd = ::socket(AF_INET, SOCK_STREAM, 0);
@@ -524,6 +601,7 @@ struct PeerNetwork::Impl {
     context.topics().set_subscription_hook({});
     context.services().set_remote_call({});
     context.services().set_change_hook({});
+    graph_service.reset();
     {
       std::lock_guard<std::mutex> lock(rpc_mutex);
       for (auto& [id, pending] : rpc_pending) {
@@ -643,7 +721,7 @@ struct PeerNetwork::Impl {
         continue;
       }
       std::lock_guard<std::mutex> service_lock(peer->services_mutex);
-      for (const auto& entry : peer->services) names.insert(entry.first);
+      for (const auto& entry : peer->services) names.insert(entry.first.first);
     }
     return {names.begin(), names.end()};
   }
@@ -748,6 +826,7 @@ struct PeerNetwork::Impl {
 
   void reap_loop() {
     auto last_sweep = std::chrono::steady_clock::now();
+    auto last_apps = last_sweep - kAppsEvery;
     while (true) {
       // 1 s 마다 쓸기 — 끊긴 peer 가 계속 와도 (정리할 것이 늘 있어도) 빠지지 않게
       if (const auto now = std::chrono::steady_clock::now(); now - last_sweep >= std::chrono::seconds(1)) {
@@ -755,6 +834,10 @@ struct PeerNetwork::Impl {
         close_stale_handshakes();
         expire_relayed_rpcs();
         forget_idle_origins();
+        if (now - last_apps >= kAppsEvery && !stopping.load()) {
+          last_apps = now;  // 구독한 peer 에게만 간다 — 아무도 안 받으면 JSON 한 번 만드는 값뿐
+          context.topics().publish(kAppsTopic, msgs::String{graph_json(false)});
+        }
       }
       std::shared_ptr<Peer> peer;
       {
@@ -800,22 +883,24 @@ struct PeerNetwork::Impl {
     for (auto it = rpc_relayed.begin(); it != rpc_relayed.end();) it = it->second.deadline < now ? rpc_relayed.erase(it) : std::next(it);
   }
 
-  // 서비스가 닿는 peer 중 가장 가까운 하나 (except 는 빼고 — 요청을 보낸 쪽으로 되돌리지 않는다)
-  std::shared_ptr<Peer> service_route(const std::string& service, const Peer* except) {
+  // 서비스가 닿는 peer 중 가장 가까운 하나와 그 주인 App (except 는 빼고 — 요청을 보낸 쪽으로 되돌리지 않는다, to: 이 App 의 것만)
+  std::pair<std::shared_ptr<Peer>, std::uint64_t> service_route(const std::string& service, const Peer* except,
+                                                                const AppFilter& to = {}) {
     std::vector<std::shared_ptr<Peer>> snapshot;
     {
       std::lock_guard<std::mutex> lock(peers_mutex);
       snapshot = peers;
     }
     std::shared_ptr<Peer> best;
+    std::uint64_t best_owner = 0;
     int best_hops = kMaxHops + 1;
     for (const auto& peer : snapshot) {
       if (!peer || peer.get() == except || !peer->usable()) continue;
       std::lock_guard<std::mutex> lock(peer->services_mutex);
-      const auto found = peer->services.find(service);
-      if (found != peer->services.end() && found->second < best_hops) best = peer, best_hops = found->second;
+      for (auto it = peer->services.lower_bound({service, 0}); it != peer->services.end() && it->first.first == service; ++it)
+        if (it->second < best_hops && to.matches(it->first.second)) best = peer, best_owner = it->first.second, best_hops = it->second;
     }
-    return best;
+    return {best, best_owner};
   }
 
   void send_control(Peer& peer, const std::string& topic, const std::string& text) {
@@ -878,6 +963,21 @@ struct PeerNetwork::Impl {
     send_discover(peer);
     send_subscribe(peer, true);
     send_services(peer, true);
+    // 이름표: 아는 App 이름을 모두 주고, 새로 붙은 이 peer 의 이름은 다른 peer 들에게 (중계로 온 먼 App 도 이름으로 거를 수 있게)
+    std::string apps;
+    for (const auto& [id, name] : detail::known_apps()) apps += hex_id(id) + "\t" + name + "\n";
+    send_control(peer, "__apps", apps);
+    share_apps(hex_id(peer.remote_id) + "\t" + peer.remote_name + "\n", &peer);
+  }
+
+  void share_apps(const std::string& text, const Peer* except) {
+    std::vector<std::shared_ptr<Peer>> snapshot;
+    {
+      std::lock_guard<std::mutex> lock(peers_mutex);
+      snapshot = peers;
+    }
+    for (const auto& other : snapshot)
+      if (other && other.get() != except && other->usable()) send_control(*other, "__apps", text);
   }
 
   void handshake(Peer& peer, const Frame& frame) {
@@ -1001,8 +1101,8 @@ struct PeerNetwork::Impl {
   //   지난번과 같으면 보내지 않는다 (force: 처음 연결)
   void send_services(Peer& peer, bool force = false) {
     std::lock_guard<std::mutex> advertise_lock(advertise_mutex);
-    std::map<std::string, int> best;
-    for (const auto& name : service_names()) best[name] = 0;
+    std::map<std::pair<std::string, std::uint64_t>, int> best;  // (서비스, 주인) → 거리 — 같은 이름을 여러 App 이 내도 따로
+    for (const auto& name : service_names()) best[{name, origin_id}] = 0;
     std::vector<std::shared_ptr<Peer>> snapshot;
     {
       std::lock_guard<std::mutex> lock(peers_mutex);
@@ -1011,14 +1111,14 @@ struct PeerNetwork::Impl {
     for (const auto& other : snapshot) {
       if (!other || other.get() == &peer || !other->usable()) continue;
       std::lock_guard<std::mutex> lock(other->services_mutex);
-      for (const auto& [name, hops] : other->services) {
+      for (const auto& [key, hops] : other->services) {
         if (hops + 1 > kMaxHops) continue;
-        const auto found = best.find(name);
-        if (found == best.end() || found->second > hops + 1) best[name] = hops + 1;
+        const auto found = best.find(key);
+        if (found == best.end() || found->second > hops + 1) best[key] = hops + 1;
       }
     }
-    std::string text;
-    for (const auto& [name, hops] : best) text += name + "\t" + std::to_string(hops) + "\n";
+    std::string text;  // 서비스 \t 거리 \t 주인 id (16 진수)
+    for (const auto& [key, hops] : best) text += key.first + "\t" + std::to_string(hops) + "\t" + hex_id(key.second) + "\n";
     {
       std::lock_guard<std::mutex> lock(peer.services_mutex);
       if (!force && text == peer.advertised_services) return;
@@ -1166,7 +1266,7 @@ struct PeerNetwork::Impl {
   }
 
   std::any remote_call(const std::string& service, std::type_index request_type,
-                       const void* request, std::type_index response_type) {
+                       const void* request, std::type_index response_type, const AppFilter& to) {
     if (stopping.load()) {
       throw std::runtime_error("PeerNetwork가 종료됐다");
     }
@@ -1213,13 +1313,16 @@ struct PeerNetwork::Impl {
       if (!advertised) unknown.push_back(peer);
     }
     // 광고한 peer 중 가장 가까운 하나에만 (중계로 여러 길이 있어도 한 번만 불린다). 광고 전이면 광고 안 한 모두에게
-    if (auto route = service_route(service, nullptr)) {
+    //   App 을 골랐으면 그 App 의 것으로만 (target 을 실어 중계하는 App 들도 그쪽으로만 보낸다). 이름으로 골랐는데 아직 광고 전이면 못 찾는다
+    std::uint64_t target = to.id;
+    if (auto [route, owner] = service_route(service, nullptr, to); route) {
       targets.push_back(std::move(route));
-    } else {
+      if (!to.any()) target = owner;
+    } else if (to.name.empty()) {
       targets = std::move(unknown);
     }
     if (targets.empty()) {
-      throw ServiceNotFoundError("no peer serves '" + service + "'");
+      throw ServiceNotFoundError("no peer serves '" + service + "'" + (to.any() ? "" : " (app " + (to.name.empty() ? hex_id(to.id) : to.name) + ")"));
     }
 
     const std::uint32_t request_id = next_rpc_id.fetch_add(1);
@@ -1233,6 +1336,7 @@ struct PeerNetwork::Impl {
     envelope.request_type = request_name;
     envelope.response_type = *response_name;
     envelope.payload = std::move(payload);
+    envelope.target = target;
     Frame frame;
     frame.type = kFrameRpcRequest;
     frame.topic = service;
@@ -1344,6 +1448,10 @@ struct PeerNetwork::Impl {
     }
     if (t_origin_peer != nullptr && t_origin_topic == topic) {
       return;  // 받은 프레임을 로컬로 다시 발행한 것: 다른 peer 에게는 on_frame 이 받은 그대로 이미 넘겼다 (forward)
+    }
+    {  // 이 앱이 내는 토픽 (srf graph — 같은 토픽을 여러 앱이 내는지)
+      std::lock_guard<std::mutex> lock(published_mutex);
+      if (published.find(topic) == published.end()) published.insert(topic);
     }
     if (type == std::type_index(typeid(ActionEvent))) {
       // 액션 이벤트는 피드백/결과 타입이 action 이름마다 다르다. 코덱이 없으면 로컬 전용.
@@ -1497,10 +1605,11 @@ struct PeerNetwork::Impl {
       if (!envelope || envelope->status != kRpcRequest) {
         return;
       }
-      if (!context.services().service_types(frame.topic)) {
-        // 내 서비스가 아니다: 닿는 peer 가 있으면 중계 (새 id 로 — 응답을 요청한 peer 에게 되돌린다), 없으면 무시 (광고 전 broadcast 요청)
+      const bool mine = (envelope->target == 0 || envelope->target == origin_id) && context.services().service_types(frame.topic);
+      if (!mine) {
+        // 내 서비스가 아니다 (또는 다른 App 을 골랐다): 닿는 peer 가 있으면 중계 (새 id 로 — 응답을 요청한 peer 에게 되돌린다), 없으면 무시 (광고 전 broadcast 요청)
         if (envelope->hops >= kMaxHops) return;  // 고리에서 도는 요청 (광고가 아직 맞춰지는 중)
-        const auto route = service_route(frame.topic, &peer);
+        const auto route = service_route(frame.topic, &peer, envelope->target != 0 ? app_id(envelope->target) : AppFilter{}).first;
         if (!route) return;
         ++envelope->hops;
         const std::uint32_t id = next_rpc_id.fetch_add(1);
@@ -1569,15 +1678,31 @@ struct PeerNetwork::Impl {
             remote_topics[name] = tab == std::string::npos ? std::string{} : line.substr(tab + 1);
           }
         }
+      } else if (frame.topic == "__apps") {
+        // 새로 안 이름만 기억하고 다른 peer 들에게 잇는다 (이미 아는 것은 멈춘다 — 고리에서도 끝난다)
+        std::string fresh;
+        std::size_t known = detail::known_apps().size();
+        for (const auto& line : split_lines(std::string(frame.payload.begin(), frame.payload.end()))) {
+          const std::size_t tab = line.find('\t');
+          if (tab == std::string::npos || known >= kMaxKnownApps) continue;
+          const std::uint64_t id = std::strtoull(line.c_str(), nullptr, 16);
+          const std::string name = line.substr(tab + 1);
+          if (id == 0 || app_name(id) == name) continue;
+          detail::remember_app(id, name);
+          ++known;
+          fresh += line + "\n";
+        }
+        if (!fresh.empty()) share_apps(fresh, &peer);
       } else if (frame.topic == "__discover_request") {
         send_discover(peer);  // 상대가 최신 토픽 목록을 달라고 했다
       } else if (frame.topic == "__services") {
         const std::string text(frame.payload.begin(), frame.payload.end());
-        std::map<std::string, int> services;
+        std::map<std::pair<std::string, std::uint64_t>, int> services;
         for (const auto& line : split_lines(text)) {
-          if (line.empty()) continue;
           const std::size_t tab = line.find('\t');
-          services[line.substr(0, tab)] = tab == std::string::npos ? 0 : std::atoi(line.c_str() + tab + 1);
+          const std::size_t tab2 = tab == std::string::npos ? tab : line.find('\t', tab + 1);
+          if (line.empty() || tab2 == std::string::npos) continue;
+          services[{line.substr(0, tab), std::strtoull(line.c_str() + tab2 + 1, nullptr, 16)}] = std::atoi(line.c_str() + tab + 1);
         }
         {
           std::lock_guard<std::mutex> lock(peer.services_mutex);
@@ -1787,6 +1912,7 @@ void Peer::send(std::shared_ptr<const Frame> frame, bool wait) {
         return;
       }
     }
+    tx_bytes.fetch_add(frame->payload.size() + frame->topic.size(), std::memory_order_relaxed);
     const auto now = std::chrono::steady_clock::now();
     if (!has_work_locked() && !writing && frame->payload.size() <= kDirectWriteMax &&
         now - last_direct_write >= kDirectWriteGap) {
@@ -1831,6 +1957,7 @@ void Peer::read_loop() {
     if (!reader.read(frame, ready.load() ? kMaxFrame : kMaxHandshakeFrame)) {
       break;
     }
+    rx_bytes.fetch_add(frame.payload.size() + frame.topic.size(), std::memory_order_relaxed);
     owner.on_frame(*this, frame);
   }
   close();

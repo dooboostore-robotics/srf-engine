@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "srf_engine/msgs.hpp"
+#include "srf_engine/net/origin.hpp"
 
 namespace srf_engine {
 
@@ -47,13 +48,14 @@ struct ServiceBase {
 
 using RemoteServiceCall = std::function<std::any(
     const std::string& name, std::type_index request_type, const void* request,
-    std::type_index response_type)>;
+    std::type_index response_type, const net::AppFilter& to)>;
 
 struct ServiceState {
   mutable std::mutex mutex;
   std::unordered_map<std::string, std::shared_ptr<ServiceBase>> services;
   RemoteServiceCall remote_call;
   std::function<void()> change_hook;
+  std::uint64_t self_id = 0;  // 이 App (Context::id) — call(…, to) 가 이 App 을 고르면 로컬 서비스로
   bool stopping = false;
 };
 
@@ -129,12 +131,20 @@ class ServiceRegistry {
 
   template <class Req, class Res>
   Res call(const std::string& name, const Req& request) {
+    return call<Req, Res>(name, request, net::AppFilter{});
+  }
+  // 이 App 이 주인인 것만 부른다 (to: net::app_named · net::app_id). 같은 이름의 서비스를 여러 App 이 낼 때.
+  template <class Req, class Res>
+  Res call(const std::string& name, const Req& request, const net::AppFilter& to) {
     auto state = state_;
     std::shared_ptr<detail::ServiceBase> service;
     detail::RemoteServiceCall remote;
     {
       std::lock_guard<std::mutex> lock(state->mutex);
       auto it = state->services.find(name);
+      if (it != state->services.end() && !to.matches(state->self_id)) {
+        it = state->services.end();  // 내 것이 있어도 고른 App 이 아니다
+      }
       if (it == state->services.end()) {
         remote = state->remote_call;
       } else {
@@ -144,7 +154,7 @@ class ServiceRegistry {
     if (!service) {
       if (remote) {
         std::any response = remote(name, std::type_index(typeid(Req)), &request,
-                                   std::type_index(typeid(Res)));
+                                   std::type_index(typeid(Res)), to);
         if (!response.has_value()) {
           throw ServiceNotFoundError("no server for service '" + name + "'");
         }
@@ -183,6 +193,8 @@ class ServiceRegistry {
   void set_remote_call(detail::RemoteServiceCall hook);
   // 서비스 생성/삭제 시 discovery 갱신용.
   void set_change_hook(std::function<void()> hook);
+  // 이 App 의 id (Context 가 정한다) — call(…, to) 가 로컬 서비스를 고를지 볼 때
+  void set_self(std::uint64_t id);
 
   void shutdown();
 

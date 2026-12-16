@@ -25,6 +25,10 @@ void remember_app(std::uint64_t id, std::string name) {
   std::lock_guard<std::mutex> lock(g_names_mutex);
   g_names[id] = std::move(name);
 }
+std::vector<std::pair<std::uint64_t, std::string>> known_apps() {
+  std::lock_guard<std::mutex> lock(g_names_mutex);
+  return {g_names.begin(), g_names.end()};
+}
 }  // namespace detail
 
 std::string app_name(std::uint64_t id) {

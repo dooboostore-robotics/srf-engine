@@ -75,12 +75,15 @@ class SubscriptionImpl final : public SubscriptionBase {
  public:
   SubscriptionImpl(std::string topic, QoS qos, Executor& executor, std::shared_ptr<Strand> strand,
                    std::weak_ptr<TopicState> state, std::weak_ptr<ChannelBase> channel,
-                   std::function<void(const T&)> callback)
+                   std::function<void(const T&)> callback, std::function<bool(const T&, std::uint64_t)> filter = {})
       : SubscriptionBase(std::move(topic), qos, executor, std::move(strand), std::move(state), std::move(channel)),
-        callback_(std::move(callback)) {}
+        callback_(std::move(callback)), filter_(std::move(filter)) {}
 
   void push(const std::shared_ptr<const void>& message) override {
     auto typed = std::shared_ptr<const T>(message, static_cast<const T*>(message.get()));
+    if (filter_ && !filter_(*typed, net::detail::receiving_origin())) {
+      return;  // 큐에 넣기 전에 거른다: 걸러질 메시지가 KEEP_LAST 자리를 밀어내지 않게
+    }
     bool post = false;
     {
       std::lock_guard<std::mutex> lock(mutex_);
@@ -141,6 +144,7 @@ class SubscriptionImpl final : public SubscriptionBase {
   }
 
   std::function<void(const T&)> callback_;
+  std::function<bool(const T&, std::uint64_t)> filter_;  // 메시지, 보낸 App id → 받을지 (발행하는 스레드에서 돈다)
   std::deque<std::pair<std::shared_ptr<const T>, std::uint64_t>> queue_;  // 메시지, 보낸 App id (0 = 이 App)
 };
 
@@ -159,7 +163,7 @@ struct ChannelBase {
 
 template <class T>
 struct Channel final : ChannelBase {
-  std::deque<std::shared_ptr<const T>> history;
+  std::deque<std::pair<std::shared_ptr<const T>, std::uint64_t>> history;  // latched 기록, 보낸 App id (늦은 구독도 App 으로 거른다)
 };
 
 using PublishHook = std::function<void(const std::string&, std::type_index,
@@ -194,7 +198,7 @@ void publish_to(TopicState& state, Channel<T>& channel, const std::string& topic
     channel.messages.fetch_add(1, std::memory_order_relaxed);
     if (qos.latched()) {
       const std::size_t depth = qos.depth.value_or(1);
-      channel.history.push_back(message);
+      channel.history.emplace_back(message, net::detail::receiving_origin());
       while (channel.history.size() > depth) {
         channel.history.pop_front();
       }
@@ -284,6 +288,26 @@ class TopicRegistry {
   template <class T>
   Subscription<T> subscribe(const std::string& topic, std::function<void(const T&)> callback, QoS qos = QOS_DEFAULT,
                             std::shared_ptr<Strand> strand = nullptr) {
+    return subscribe<T>(topic, std::move(callback), qos, net::AppFilter{}, {}, std::move(strand));
+  }
+  // 거르는 구독: 내용으로 (where) — 받은 쪽에서 거른다 (네트워크로는 이미 왔다). 가볍게: 발행하는 스레드에서 돈다
+  template <class T>
+  Subscription<T> subscribe(const std::string& topic, std::function<void(const T&)> callback, QoS qos,
+                            std::function<bool(const T&)> where, std::shared_ptr<Strand> strand = nullptr) {
+    return subscribe<T>(topic, std::move(callback), qos, net::AppFilter{}, std::move(where), std::move(strand));
+  }
+  // 보낸 App 으로 (from: net::app_named · net::app_id) + 내용으로 (where, 없어도 된다)
+  //   shortcut: 받는 쪽에서만 거른다 — 다른 App 의 것도 Wi-Fi 는 탄다. 대역폭이 문제면 구독 광고에 실어 보내는 쪽에서 거른다
+  template <class T>
+  Subscription<T> subscribe(const std::string& topic, std::function<void(const T&)> callback, QoS qos,
+                            net::AppFilter from, std::function<bool(const T&)> where = {},
+                            std::shared_ptr<Strand> strand = nullptr) {
+    std::function<bool(const T&, std::uint64_t)> filter;
+    if (!from.any() || where) {
+      filter = [from = std::move(from), where = std::move(where)](const T& message, std::uint64_t origin) {
+        return from.matches(origin) && (!where || where(message));
+      };
+    }
     auto state = state_;
     std::shared_ptr<detail::SubscriptionImpl<T>> impl;
     detail::SubscriptionHook subscription_hook;
@@ -294,7 +318,7 @@ class TopicRegistry {
       }
       auto channel = get_or_create_channel_locked<T>(state, topic);
       impl = std::make_shared<detail::SubscriptionImpl<T>>(topic, qos, executor_, std::move(strand), state, channel,
-                                                           std::move(callback));
+                                                           std::move(callback), std::move(filter));
       std::lock_guard<std::mutex> channel_lock(channel->mutex);
       {
         auto subscribers = std::make_shared<detail::SubscriberList>(*channel->subscribers);
@@ -304,9 +328,13 @@ class TopicRegistry {
       if (qos.latched()) {
         const std::size_t depth = qos.depth.value_or(1);
         const std::size_t begin = channel->history.size() > depth ? channel->history.size() - depth : 0;
+        std::uint64_t& origin = net::detail::receiving_origin();
+        const std::uint64_t saved = origin;
         for (std::size_t i = begin; i < channel->history.size(); ++i) {
-          impl->push(channel->history[i]);  // paused 상태라 큐에만 쌓인다
+          origin = channel->history[i].second;
+          impl->push(channel->history[i].first);  // paused 상태라 큐에만 쌓인다
         }
+        origin = saved;
       }
       subscription_hook = state->subscription_hook;
     }

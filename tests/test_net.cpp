@@ -25,6 +25,8 @@
 #include "srf_engine/parameter_rpc.hpp"
 #include "srf_engine/net/rpc.hpp"
 #include "srf_engine/qos.hpp"
+#include "srf_engine/util/json.hpp"
+#include <algorithm>
 
 #include "test_framework.hpp"
 
@@ -1045,13 +1047,13 @@ SRF_TEST(net_peer_token_resists_reflection_and_repeated_hello) {
   CHECK(at != std::string::npos);
   const std::string nonce_two = hello_two.substr(at + 6, 32);
   (void)read_control(reader_one, "__hello");
-  CHECK(control(one, "__hello", "srf\nversion=6\nnonce=" + nonce_two + "\nauth=1\nname=evil\nid=1"));
+  CHECK(control(one, "__hello", "srf\nversion=7\nnonce=" + nonce_two + "\nauth=1\nname=evil\nid=1"));
   const std::string reflected = read_control(reader_one, "__auth");  // 서버가 nonce_two 에 대해 낸 응답
   CHECK(!reflected.empty());
-  CHECK(control(two, "__hello", "srf\nversion=6\nnonce=00\nauth=1\nname=evil\nid=1"));
+  CHECK(control(two, "__hello", "srf\nversion=7\nnonce=00\nauth=1\nname=evil\nid=1"));
   CHECK(control(two, "__auth", reflected));
   CHECK(closed_within(two, 2));  // 토큰이 맞지 않는다 → 끊는다
-  CHECK(control(one, "__hello", "srf\nversion=6\nnonce=01\nauth=1\nname=evil\nid=2"));
+  CHECK(control(one, "__hello", "srf\nversion=7\nnonce=01\nauth=1\nname=evil\nid=2"));
   CHECK(closed_within(one, 2));  // hello 두 번 → 끊는다
   CHECK(server.peer_network()->peer_endpoints().empty());
   ::close(one);
@@ -1080,6 +1082,117 @@ SRF_TEST(net_peer_ring_subscription_fades_after_unsubscribe) {
   for (int i = 0; i < 20; ++i) a.topics().publish("fade", srf_engine::msgs::String{"y"}, srf_engine::QOS_KEEP_ALL);
   std::this_thread::sleep_for(500ms);
   CHECK_EQ(before, traffic());
+  c.shutdown();
+  b.shutdown();
+  a.shutdown();
+}
+
+// 같은 토픽을 두 App 이 내도 App (이름 · id) 으로 · 내용으로 골라 받는다 (중계를 거쳐도, 늦은 latched 구독도).
+//   같은 이름의 서비스를 두 App 이 내도 골라 부른다. srf graph 의 srf/apps/<id> 가 App 몫을 준다
+SRF_TEST(net_peer_filters_subscriptions_and_calls_by_app) {
+  using srf_engine::msgs::String;
+  srf_engine::Context a(relay_options("flt_a"));
+  srf_engine::Context b(relay_options("flt_b", {a.peer_network()->port()}));
+  srf_engine::Context c(relay_options("flt_c", {b.peer_network()->port()}));
+  auto who_a = a.services().create_service<String, String>("flt/who", [](const String&) { return String{"a"}; });
+  auto who_c = c.services().create_service<String, String>("flt/who", [](const String&) { return String{"c"}; });
+  std::mutex mutex;
+  std::vector<std::string> from_a, kept, from_b;
+  const auto into = [&](std::vector<std::string>& list) {
+    return [&mutex, &list](const String& message) {
+      std::lock_guard<std::mutex> lock(mutex);
+      list.push_back(message.data);
+    };
+  };
+  auto s1 = c.topics().subscribe<String>("flt/dup", into(from_a), srf_engine::QOS_KEEP_ALL, srf_engine::net::app_named("flt_a"));
+  auto s2 = c.topics().subscribe<String>("flt/dup", into(kept), srf_engine::QOS_KEEP_ALL,
+                                         [](const String& message) { return message.data.rfind("keep", 0) == 0; });
+  auto s3 = c.topics().subscribe<String>("flt/dup", into(from_b), srf_engine::QOS_KEEP_ALL, srf_engine::net::app_id(b.id()));
+  const auto count = [&](std::vector<std::string>& list) {
+    std::lock_guard<std::mutex> lock(mutex);
+    return list.size();
+  };
+  CHECK(eventually([&] {
+    a.topics().publish("flt/dup", String{"warm"}, srf_engine::QOS_KEEP_ALL);
+    b.topics().publish("flt/dup", String{"warm"}, srf_engine::QOS_KEEP_ALL);
+    std::this_thread::sleep_for(30ms);
+    return count(from_a) > 0 && count(from_b) > 0;
+  }));
+  std::this_thread::sleep_for(200ms);
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    CHECK_EQ(std::size_t{0}, kept.size());  // warm 은 내용 필터에 걸린다
+    from_a.clear();
+    from_b.clear();
+  }
+  for (const char* text : {"keep-a", "x-a"}) a.topics().publish("flt/dup", String{text}, srf_engine::QOS_KEEP_ALL);
+  for (const char* text : {"keep-b", "x-b"}) b.topics().publish("flt/dup", String{text}, srf_engine::QOS_KEEP_ALL);
+  CHECK(eventually([&] { return count(from_a) == 2 && count(kept) == 2 && count(from_b) == 2; }));
+  std::this_thread::sleep_for(200ms);
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    std::sort(kept.begin(), kept.end());
+    CHECK(from_a == (std::vector<std::string>{"keep-a", "x-a"}));
+    CHECK(from_b == (std::vector<std::string>{"keep-b", "x-b"}));
+    CHECK(kept == (std::vector<std::string>{"keep-a", "keep-b"}));
+  }
+
+  // latched: 처음 구독이 받아 둔 기록에서 늦은 구독이 App 으로 고른다 (기록이 보낸 App 을 기억한다)
+  a.topics().publish("flt/map", String{"map-a"}, srf_engine::QOS_LATCHED);
+  std::atomic<int> first{0};
+  auto l1 = c.topics().subscribe<String>("flt/map", [&](const String&) { ++first; }, srf_engine::QOS_LATCHED);
+  CHECK(eventually([&] { return first.load() > 0; }));
+  std::atomic<int> late_a{0}, late_b{0};
+  auto l2 = c.topics().subscribe<String>("flt/map", [&](const String&) { ++late_a; }, srf_engine::QOS_LATCHED, srf_engine::net::app_named("flt_a"));
+  auto l3 = c.topics().subscribe<String>("flt/map", [&](const String&) { ++late_b; }, srf_engine::QOS_LATCHED, srf_engine::net::app_named("flt_b"));
+  CHECK(eventually([&] { return late_a.load() == 1; }));
+  CHECK_EQ(0, late_b.load());
+
+  // 같은 이름 서비스: 고른 App 으로 (중계를 거쳐도, 내 것이 있어도)
+  const auto call = [](srf_engine::Context& from, const srf_engine::net::AppFilter& to) {
+    return from.services().call<String, String>("flt/who", String{}, to).data;
+  };
+  CHECK(eventually([&] {
+    try {
+      return call(b, srf_engine::net::app_named("flt_c")) == "c" && call(c, srf_engine::net::app_named("flt_a")) == "a";
+    } catch (const std::exception&) {
+      return false;
+    }
+  }));
+  CHECK_EQ(std::string("a"), call(b, srf_engine::net::app_id(a.id())));
+  CHECK_EQ(std::string("c"), call(a, srf_engine::net::app_id(c.id())));
+  CHECK_EQ(std::string("c"), call(c, {}));  // 고르지 않으면 내 것
+  bool missing = false;
+  try {
+    (void)call(c, srf_engine::net::app_named("flt_nobody"));
+  } catch (const srf_engine::ServiceNotFoundError&) {
+    missing = true;
+  }
+  CHECK(missing);
+
+  // srf/apps 토픽: 각 App 이 자기 소개를 낸다 (중계로 c 에 a 의 것도)
+  std::atomic<bool> heard_a{false};
+  auto apps = c.topics().subscribe<String>("srf/apps", [&](const String& message) {
+    const auto json = srf_engine::Json::parse(message.data);
+    if (json && (*json)["app"].as_string() == "flt_a" && (*json)["links"].is_array()) heard_a = true;
+  });
+  CHECK(eventually([&] { return heard_a.load(); }));
+
+  // srf graph: c 에서 a 의 몫을 (b 를 거쳐) 부른다
+  char id[17];
+  std::snprintf(id, sizeof(id), "%016llx", static_cast<unsigned long long>(a.id()));
+  const auto graph = srf_engine::Json::parse(
+      c.services().call<srf_engine::msgs::Empty, String>(std::string("srf/apps/") + id, {}).data);
+  CHECK(graph.has_value());
+  if (graph) {
+    CHECK_EQ(std::string("flt_a"), (*graph)["app"].as_string());
+    CHECK_EQ(std::size_t{1}, (*graph)["links"].as_array().size());
+    CHECK_EQ(std::string("flt_b"), (*graph)["links"].as_array()[0]["app"].as_string());
+    CHECK_EQ(std::string("in"), (*graph)["links"].as_array()[0]["dir"].as_string());
+    bool publishes = false;
+    for (const auto& topic : (*graph)["publishes"].as_array()) publishes |= topic.as_string() == "flt/dup";
+    CHECK(publishes);
+  }
   c.shutdown();
   b.shutdown();
   a.shutdown();

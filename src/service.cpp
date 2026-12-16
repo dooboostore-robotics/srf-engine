@@ -45,6 +45,11 @@ void ServiceRegistry::set_remote_call(detail::RemoteServiceCall hook) {
   state_->remote_call = std::move(hook);
 }
 
+void ServiceRegistry::set_self(std::uint64_t id) {
+  std::lock_guard<std::mutex> lock(state_->mutex);
+  state_->self_id = id;
+}
+
 void ServiceRegistry::set_change_hook(std::function<void()> hook) {
   std::lock_guard<std::mutex> lock(state_->mutex);
   state_->change_hook = std::move(hook);

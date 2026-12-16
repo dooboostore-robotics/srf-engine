@@ -66,6 +66,22 @@ class Node {
     subscriptions_.push_back(subscription.base());
     return subscription;
   }
+  // 거르는 구독 (TopicRegistry::subscribe 와 같다): 내용으로 · 보낸 App 으로
+  template <class T>
+  Subscription<T> subscribe(const std::string& topic, std::function<void(const T&)> callback, QoS qos,
+                            std::function<bool(const T&)> where, CallbackGroup group = CallbackGroup::MutuallyExclusive) {
+    return subscribe<T>(topic, std::move(callback), qos, net::AppFilter{}, std::move(where), group);
+  }
+  template <class T>
+  Subscription<T> subscribe(const std::string& topic, std::function<void(const T&)> callback, QoS qos,
+                            net::AppFilter from, std::function<bool(const T&)> where = {},
+                            CallbackGroup group = CallbackGroup::MutuallyExclusive) {
+    record_interface("subscriber", topic, msgs::message_type_name<T>());
+    auto subscription =
+        context_.topics().subscribe<T>(topic, std::move(callback), qos, std::move(from), std::move(where), strand_for(group));
+    subscriptions_.push_back(subscription.base());
+    return subscription;
+  }
 
   // 같은 토픽을 자주 발행하면 손잡이를 만들어 두고 쓴다 (publish마다 이름 조회가 없다).
   template <class T>

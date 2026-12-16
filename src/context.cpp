@@ -48,6 +48,8 @@ Context::Context(Options options, std::uint64_t id)
       sensors_(std::make_unique<sensor::SensorManager>()),
       controls_(std::make_unique<control::ControlManager>()) {
   sensors_->set_time_source(time_source_.get());
+  services_->set_self(id_);
+  net::detail::remember_app(id_, name_);  // 내 이름도 이름표에 (peer 들에게 알릴 때 · 필터가 이 App 을 고를 때)
   controls_->set_time_source(time_source_.get());
   if (options.network.enabled()) {
     peer_network_ = std::make_unique<net::PeerNetwork>(*this, std::move(options.network));
