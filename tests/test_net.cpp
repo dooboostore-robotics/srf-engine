@@ -1014,6 +1014,77 @@ SRF_TEST(net_peer_relay_ring_calls_service_once_and_late_subscriber_gets_latched
   la.shutdown();
 }
 
+// 받은 hello 의 nonce 로 다른 연결에서 토큰 응답을 받아 되돌려도 (반사) 인증되지 않는다, hello 를 두 번 보내면 끊는다
+SRF_TEST(net_peer_token_resists_reflection_and_repeated_hello) {
+  auto server_options = relay_options("reflect_robot");
+  server_options.network.token = "s3cret";
+  srf_engine::Context server(server_options);
+  const auto port = server.peer_network()->port();
+  const auto read_control = [](srf_engine::net::FrameReader& reader, const std::string& topic) {
+    srf_engine::net::Frame frame;
+    for (int i = 0; i < 8 && reader.read(frame); ++i)
+      if (frame.topic == topic) return std::string(frame.payload.begin(), frame.payload.end());
+    return std::string();
+  };
+  const auto control = [](int fd, const std::string& topic, const std::string& text) {
+    auto frame = std::make_shared<srf_engine::net::Frame>();
+    frame->type = srf_engine::net::kFramePeerControl;
+    frame->topic = topic;
+    frame->kind = srf_engine::net::Kind::String;
+    frame->payload.assign(text.begin(), text.end());
+    return srf_engine::net::write_frames(fd, {frame});
+  };
+  const int one = raw_connect(port), two = raw_connect(port);
+  CHECK(one >= 0 && two >= 0);
+  timeval timeout{2, 0};
+  ::setsockopt(one, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+  ::setsockopt(two, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+  srf_engine::net::FrameReader reader_one(one), reader_two(two);
+  const std::string hello_two = read_control(reader_two, "__hello");
+  const std::size_t at = hello_two.find("nonce=");
+  CHECK(at != std::string::npos);
+  const std::string nonce_two = hello_two.substr(at + 6, 32);
+  (void)read_control(reader_one, "__hello");
+  CHECK(control(one, "__hello", "srf\nversion=6\nnonce=" + nonce_two + "\nauth=1\nname=evil\nid=1"));
+  const std::string reflected = read_control(reader_one, "__auth");  // 서버가 nonce_two 에 대해 낸 응답
+  CHECK(!reflected.empty());
+  CHECK(control(two, "__hello", "srf\nversion=6\nnonce=00\nauth=1\nname=evil\nid=1"));
+  CHECK(control(two, "__auth", reflected));
+  CHECK(closed_within(two, 2));  // 토큰이 맞지 않는다 → 끊는다
+  CHECK(control(one, "__hello", "srf\nversion=6\nnonce=01\nauth=1\nname=evil\nid=2"));
+  CHECK(closed_within(one, 2));  // hello 두 번 → 끊는다
+  CHECK(server.peer_network()->peer_endpoints().empty());
+  ::close(one);
+  ::close(two);
+  server.shutdown();
+}
+
+// 고리에서 구독을 끊으면 서로의 광고가 받쳐 남지 않고 사라진다 (그 뒤 발행은 아무 데로도 안 간다)
+SRF_TEST(net_peer_ring_subscription_fades_after_unsubscribe) {
+  srf_engine::Context a(relay_options("fade_a"));
+  srf_engine::Context b(relay_options("fade_b", {a.peer_network()->port()}));
+  srf_engine::Context c(relay_options("fade_c", {b.peer_network()->port(), a.peer_network()->port()}));
+  std::atomic<int> got{0};
+  {
+    auto sub = c.topics().subscribe<srf_engine::msgs::String>("fade", [&](const srf_engine::msgs::String&) { ++got; }, srf_engine::QOS_KEEP_ALL);
+    CHECK(eventually([&] {
+      a.topics().publish("fade", srf_engine::msgs::String{"x"}, srf_engine::QOS_KEEP_ALL);
+      std::this_thread::sleep_for(30ms);
+      return got.load() > 0;
+    }));
+    sub.cancel();  // 손잡이는 소멸해도 구독을 끊지 않는다 (명시적으로)
+  }
+  std::this_thread::sleep_for(1000ms);
+  const auto traffic = [&] { return a.peer_network()->duplicates_dropped() + b.peer_network()->duplicates_dropped() + c.peer_network()->duplicates_dropped(); };
+  const auto before = traffic();
+  for (int i = 0; i < 20; ++i) a.topics().publish("fade", srf_engine::msgs::String{"y"}, srf_engine::QOS_KEEP_ALL);
+  std::this_thread::sleep_for(500ms);
+  CHECK_EQ(before, traffic());
+  c.shutdown();
+  b.shutdown();
+  a.shutdown();
+}
+
 SRF_TEST(net_message_origin_names_the_sending_app) {
   srf_engine::Context server(peer_server_options("origin_robot"));
   srf_engine::Context client(peer_client_options("origin_viz", server.peer_network()->port()));

@@ -34,6 +34,7 @@ struct RpcEnvelope {
   std::string response_type;
   std::vector<std::uint8_t> payload;
   std::string error;
+  std::uint8_t hops = 0;  // 중계한 수 (고리에서 도는 요청을 끊는다)
 };
 
 [[nodiscard]] std::vector<std::uint8_t> encode_rpc_envelope(const RpcEnvelope& envelope);

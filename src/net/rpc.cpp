@@ -82,6 +82,7 @@ std::vector<std::uint8_t> encode_rpc_envelope(const RpcEnvelope& envelope) {
   writer.u32(static_cast<std::uint32_t>(envelope.payload.size()));
   writer.bytes(envelope.payload);
   writer.str(envelope.error);
+  writer.u8(envelope.hops);
   return std::move(writer.data);
 }
 
@@ -102,6 +103,7 @@ std::optional<RpcEnvelope> decode_rpc_envelope(const std::vector<std::uint8_t>& 
   if (!reader.ok()) {
     return std::nullopt;
   }
+  if (reader.remaining() > 0) envelope.hops = reader.u8();
   return envelope;
 }
 

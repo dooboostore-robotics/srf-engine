@@ -61,8 +61,11 @@ constexpr std::uint8_t kPeerControl = kFramePeerControl;
 // v3: 토큰 인증을 HMAC-SHA256(토큰, nonce) + 상수 시간 비교로 (v2: SHA-256(토큰+nonce), 문자열 비교)
 // v4: 피어 토픽에 origin·seq (중계 고리에서 중복·무한 순환을 막는다)
 // v5: 중계 — 구독을 다른 peer 에게 이어 알리고 (A ← B ← C 에서 C 의 구독이 A 까지), 서비스 광고에 거리, 액션 이벤트에 origin·seq
-constexpr int kPeerProtocolVersion = 5;
-constexpr int kMaxServiceHops = 8;  // 이보다 먼 서비스는 광고하지 않는다 (고리에서 사라진 서비스의 광고가 계속 돌지 않게)
+// v6: 토큰 응답에 역할 (accept/connect — 같은 nonce 를 되돌려 보내는 반사 공격 막기), 구독 광고에 거리, RPC 봉투에 거친 수
+constexpr int kPeerProtocolVersion = 6;
+constexpr int kMaxHops = 8;  // 이보다 먼 구독 · 서비스는 광고하지 않고, RPC 는 이만큼 넘게 중계하지 않는다 (고리에서 사라진 것이 계속 돌지 않게)
+constexpr std::size_t kMaxPendingPerHost = 4;  // 한 주소에서 핸드셰이크 중인 연결 상한 (한 곳이 전체 상한을 다 쥐지 않게)
+constexpr auto kSeenIdle = std::chrono::seconds(60);  // 이만큼 조용한 origin 의 중복 기록은 지운다 (앱을 다시 켜면 새 origin)
 // 피어 하나의 보내기 큐 상한. 넘치면 KEEP_LAST 토픽 프레임부터 버리고,
 // 버릴 수 없는 프레임(KEEP_ALL 토픽, RPC, 제어)은 자리가 날 때까지 발행자를 잠깐 기다리게 한다.
 constexpr std::size_t kMaxQueue = 4096;
@@ -266,7 +269,7 @@ struct Peer : public std::enable_shared_from_this<Peer> {
   void start();
   void join_threads();  // 읽기·쓰기 스레드를 기다린다 (start와 겹쳐도 안전)
   void send(const Frame& frame);
-  void send(std::shared_ptr<const Frame> frame);
+  void send(std::shared_ptr<const Frame> frame, bool wait = true);  // wait: 큐가 버릴 수 없는 프레임으로 가득일 때 자리를 기다린다 (false 면 버린다)
   void close();
   void read_loop();
   void write_loop();
@@ -313,7 +316,8 @@ struct Peer : public std::enable_shared_from_this<Peer> {
     return !queue.empty() || !bulk.empty() || !pending.empty() || sending != nullptr;
   }
   std::mutex subscription_mutex;
-  std::set<std::string> subscriptions;
+  std::set<std::string> subscriptions;              // 이 peer 가 원하는 토픽 (보낼지 볼 때)
+  std::map<std::string, int> subscription_hops;    // 같은 것 + 거리 (0 = 그 peer 안의 구독자) — 다른 peer 에게 이어 알릴 때
   std::string advertised_subscriptions;  // 이 peer 에게 마지막으로 보낸 __subscribe (subscription_mutex) — 바뀔 때만 다시 보낸다
   std::mutex services_mutex;
   std::map<std::string, int> services;   // 이 peer 로 닿는 서비스 → 거리 (0 = 그 peer 의 것, 1 = 그 peer 가 중계)
@@ -322,7 +326,8 @@ struct Peer : public std::enable_shared_from_this<Peer> {
 
   // 핸드셰이크 (읽기 스레드만 쓴다). ready가 되기 전에는 토픽·구독·서비스를 주고받지 않는다.
   std::atomic<bool> ready{false};
-  std::string nonce;        // 이쪽이 보낸 챌린지
+  std::string nonce = srf_engine::hash::random_hex(16);  // 이쪽이 보낸 챌린지 (128 비트, 스레드가 뜨기 전에 정한다)
+  bool inbound = false;     // 상대가 붙어 왔다 (accept) — 토큰 응답의 역할
   bool hello_ok = false;    // 상대 hello를 받았고 버전이 맞다
   bool auth_ok = false;     // 상대가 토큰을 안다 (토큰을 쓸 때)
   // 상대 App (hello 로 받는다, ready 전에 쓰고 ready 뒤에는 읽기만)
@@ -368,6 +373,7 @@ struct PeerNetwork::Impl {
   struct Seen {
     std::unordered_set<std::uint32_t> set;
     std::deque<std::uint32_t> order;
+    std::chrono::steady_clock::time_point last;
   };
   std::unordered_map<std::uint64_t, Seen> seen;
   std::atomic<std::uint64_t> duplicates{0};
@@ -376,6 +382,7 @@ struct PeerNetwork::Impl {
     if (origin == origin_id) return false;
     std::lock_guard<std::mutex> lock(seen_mutex);
     auto& entry = seen[origin];
+    entry.last = std::chrono::steady_clock::now();
     if (!entry.set.insert(seq).second) return false;
     entry.order.push_back(seq);
     if (entry.order.size() > kSeenPerOrigin) {
@@ -407,6 +414,8 @@ struct PeerNetwork::Impl {
     std::chrono::steady_clock::time_point deadline;
   };
   std::unordered_map<std::uint32_t, RelayedRpc> rpc_relayed;
+  // 구독 · 서비스 광고는 계산 → 비교 → 보내기를 한 번에 (두 스레드가 겹쳐 오래된 목록이 나중에 나가지 않게)
+  std::mutex advertise_mutex;
   struct RpcTask {
     std::shared_ptr<Peer> peer;
     std::uint32_t request_id = 0;
@@ -662,9 +671,12 @@ struct PeerNetwork::Impl {
       }
       {
         std::lock_guard<std::mutex> lock(peers_mutex);
-        const auto pending = std::count_if(peers.begin(), peers.end(), [](const auto& p) { return p && p->alive.load() && !p->ready.load(); });
-        if (static_cast<std::size_t>(pending) >= kMaxPendingPeers) {
-          ::close(fd);  // 핸드셰이크 중인 연결이 이미 가득: 받지 않는다
+        const std::string host = std::string(::inet_ntoa(address.sin_addr)) + ":";
+        std::size_t pending = 0, from_host = 0;
+        for (const auto& p : peers)
+          if (p && p->alive.load() && !p->ready.load()) ++pending, from_host += p->endpoint.rfind(host, 0) == 0;
+        if (pending >= kMaxPendingPeers || from_host >= kMaxPendingPerHost) {
+          ::close(fd);  // 핸드셰이크 중인 연결이 이미 가득 (전체 · 이 주소): 받지 않는다
           continue;
         }
       }
@@ -674,6 +686,7 @@ struct PeerNetwork::Impl {
         (void)::setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &send_buffer, sizeof(send_buffer));
       }
       auto peer = std::make_shared<Peer>(*this, fd, endpoint_text(::inet_ntoa(address.sin_addr), ntohs(address.sin_port)));
+      peer->inbound = true;
       add_peer(peer);
       peer->start();
       send_hello(*peer);
@@ -734,7 +747,15 @@ struct PeerNetwork::Impl {
   }
 
   void reap_loop() {
+    auto last_sweep = std::chrono::steady_clock::now();
     while (true) {
+      // 1 s 마다 쓸기 — 끊긴 peer 가 계속 와도 (정리할 것이 늘 있어도) 빠지지 않게
+      if (const auto now = std::chrono::steady_clock::now(); now - last_sweep >= std::chrono::seconds(1)) {
+        last_sweep = now;
+        close_stale_handshakes();
+        expire_relayed_rpcs();
+        forget_idle_origins();
+      }
       std::shared_ptr<Peer> peer;
       {
         std::unique_lock<std::mutex> lock(retired_mutex);
@@ -747,8 +768,6 @@ struct PeerNetwork::Impl {
         }
       }
       if (!peer) {
-        close_stale_handshakes();
-        expire_relayed_rpcs();
         continue;
       }
       peer->join_threads();
@@ -769,6 +788,12 @@ struct PeerNetwork::Impl {
       }
   }
 
+  void forget_idle_origins() {
+    const auto now = std::chrono::steady_clock::now();
+    std::lock_guard<std::mutex> lock(seen_mutex);
+    for (auto it = seen.begin(); it != seen.end();) it = now - it->second.last > kSeenIdle ? seen.erase(it) : std::next(it);
+  }
+
   void expire_relayed_rpcs() {
     const auto now = std::chrono::steady_clock::now();
     std::lock_guard<std::mutex> lock(rpc_mutex);
@@ -783,7 +808,7 @@ struct PeerNetwork::Impl {
       snapshot = peers;
     }
     std::shared_ptr<Peer> best;
-    int best_hops = kMaxServiceHops + 1;
+    int best_hops = kMaxHops + 1;
     for (const auto& peer : snapshot) {
       if (!peer || peer.get() == except || !peer->usable()) continue;
       std::lock_guard<std::mutex> lock(peer->services_mutex);
@@ -829,12 +854,13 @@ struct PeerNetwork::Impl {
 
   // ---- 핸드셰이크: hello(버전, nonce, 인증 여부) → (토큰을 쓰면) auth → ready ----
   void send_hello(Peer& peer) {
-    peer.nonce = srf_engine::hash::random_hex(16);  // 128비트 챌린지
     send_control(peer, "__hello",
                  "srf\nversion=" + std::to_string(kPeerProtocolVersion) + "\nnonce=" + peer.nonce +
                      "\nauth=" + (options.token.empty() ? "0" : "1") + "\nname=" + options.name +
                      "\nid=" + std::to_string(origin_id));
   }
+
+  static std::string auth_role(bool accepted) { return accepted ? "accept\n" : "connect\n"; }
 
   void reject(Peer& peer, const std::string& reason) {
     system_log(LogLevel::Error, "srf.net", "%s 연결 거절: %s", peer.endpoint.c_str(), reason.c_str());
@@ -846,6 +872,7 @@ struct PeerNetwork::Impl {
       return;
     }
     peer.ready = true;
+    detail::remember_app(peer.remote_id, peer.remote_name);  // 인증이 끝난 뒤에만 (인증 전 hello 로 이름표를 덮거나 늘리지 못하게)
     system_log(LogLevel::Info, "srf.net", "%s 연결됨%s", peer.endpoint.c_str(),
                options.token.empty() ? "" : " (토큰 인증)");
     send_discover(peer);
@@ -861,6 +888,10 @@ struct PeerNetwork::Impl {
     }
     const std::string text(frame.payload.begin(), frame.payload.end());
     if (frame.topic == "__hello") {
+      if (peer.hello_ok) {
+        reject(peer, "hello 를 두 번 보냈다");
+        return;
+      }
       std::map<std::string, std::string> fields;
       for (const auto& line : split_lines(text)) {
         if (const auto eq = line.find('='); eq != std::string::npos) {
@@ -884,11 +915,11 @@ struct PeerNetwork::Impl {
       }
       peer.remote_name = fields["name"];
       peer.remote_id = std::strtoull(fields["id"].c_str(), nullptr, 10);  // 없으면 0 (= 모름)
-      detail::remember_app(peer.remote_id, peer.remote_name);
       peer.hello_ok = true;
       if (!options.token.empty()) {
-        // 토큰 자체는 보내지 않는다: HMAC-SHA256(토큰, 상대 nonce)로 안다는 것만 보인다.
-        send_control(peer, "__auth", srf_engine::hash::hex(srf_engine::hash::hmac_sha256(options.token, fields["nonce"])));
+        // 토큰 자체는 보내지 않는다: HMAC-SHA256(토큰, 역할 + 상대 nonce)로 안다는 것만 보인다. 역할을 넣어, 우리 nonce 를 다른 연결의
+        //   hello 로 보내 받은 응답을 그대로 되돌려 인증하는 반사 공격이 안 된다 (받는 쪽은 반대 역할로 맞춰 본다)
+        send_control(peer, "__auth", srf_engine::hash::hex(srf_engine::hash::hmac_sha256(options.token, auth_role(peer.inbound) + fields["nonce"])));
       }
       become_ready(peer);
       return;
@@ -897,7 +928,7 @@ struct PeerNetwork::Impl {
       reject(peer, "예상하지 못한 인증 응답");
       return;
     }
-    if (!srf_engine::hash::equal(text, srf_engine::hash::hex(srf_engine::hash::hmac_sha256(options.token, peer.nonce)))) {
+    if (!srf_engine::hash::equal(text, srf_engine::hash::hex(srf_engine::hash::hmac_sha256(options.token, auth_role(!peer.inbound) + peer.nonce)))) {
       reject(peer, "토큰이 맞지 않는다");
       return;
     }
@@ -924,6 +955,8 @@ struct PeerNetwork::Impl {
       return;
     }
     if (offset == 0) {
+      if (fragment.payload[12] == kPeerFragment) return;  // 조각 안의 조각: 되부름으로 스택 · 메모리를 먹는다
+      peer.assembling.clear();  // 보내는 쪽은 큰 프레임을 한 번에 하나만 조각낸다: 앞의 것은 끝났거나 버려졌다 (새 id 로 4 MiB 씩 잡아 두지 못하게)
       Peer::Assembly assembly;
       assembly.frame.type = fragment.payload[12];
       assembly.frame.topic = fragment.topic;
@@ -967,6 +1000,7 @@ struct PeerNetwork::Impl {
   // 이 peer 에게 알릴 서비스: 내 것 (거리 0) + 다른 peer 로 닿는 것 (그 거리 + 1, kMaxServiceHops 까지). 그 peer 자신에게서 들은 것은 빼고 (되돌려 알리지 않는다).
   //   지난번과 같으면 보내지 않는다 (force: 처음 연결)
   void send_services(Peer& peer, bool force = false) {
+    std::lock_guard<std::mutex> advertise_lock(advertise_mutex);
     std::map<std::string, int> best;
     for (const auto& name : service_names()) best[name] = 0;
     std::vector<std::shared_ptr<Peer>> snapshot;
@@ -978,7 +1012,7 @@ struct PeerNetwork::Impl {
       if (!other || other.get() == &peer || !other->usable()) continue;
       std::lock_guard<std::mutex> lock(other->services_mutex);
       for (const auto& [name, hops] : other->services) {
-        if (hops + 1 > kMaxServiceHops) continue;
+        if (hops + 1 > kMaxHops) continue;
         const auto found = best.find(name);
         if (found == best.end() || found->second > hops + 1) best[name] = hops + 1;
       }
@@ -1010,12 +1044,14 @@ struct PeerNetwork::Impl {
   }
 
   // 이 peer 에게 달라고 할 토픽: 내 구독 + 다른 peer 들의 구독 (그 peer 자신의 구독은 빼고 — 중계, split horizon). 지난번과 같으면 보내지 않는다.
-  // shortcut: 고리 (A–B–C–A) 에서는 구독을 끊어도 서로의 광고로 잠깐 남을 수 있다 — 데이터는 중복 제거로 한 번씩만, 트래픽만 잠깐 남는다. 큰 고리를 쓰면 구독에 거리를 붙인다
+  //   토픽마다 거리 (0 = 내 구독자, 다른 peer 것은 그 거리 + 1, kMaxHops 까지): 고리 (A–B–C–A) 에서 구독을 끊으면 서로의 광고가 한 바퀴마다 1 씩 멀어져
+  //   kMaxHops 를 넘으면 사라진다 (거리가 없으면 서로를 받쳐 영영 남았다)
   void send_subscribe(Peer& peer, bool force = false) {
-    std::set<std::string> topics;
+    std::lock_guard<std::mutex> advertise_lock(advertise_mutex);
+    std::map<std::string, int> best;
     {
       std::lock_guard<std::mutex> lock(subscriptions_mutex);
-      topics.insert(subscriptions.begin(), subscriptions.end());
+      for (const auto& topic : subscriptions) best[topic] = 0;
     }
     std::vector<std::shared_ptr<Peer>> snapshot;
     {
@@ -1025,9 +1061,14 @@ struct PeerNetwork::Impl {
     for (const auto& other : snapshot) {
       if (!other || other.get() == &peer || !other->usable()) continue;
       std::lock_guard<std::mutex> lock(other->subscription_mutex);
-      topics.insert(other->subscriptions.begin(), other->subscriptions.end());
+      for (const auto& [topic, hops] : other->subscription_hops) {
+        if (hops + 1 > kMaxHops) continue;
+        const auto found = best.find(topic);
+        if (found == best.end() || found->second > hops + 1) best[topic] = hops + 1;
+      }
     }
-    const std::string text = join_lines(std::vector<std::string>(topics.begin(), topics.end()));
+    std::string text;
+    for (const auto& [topic, hops] : best) text += topic + "\t" + std::to_string(hops) + "\n";
     {
       std::lock_guard<std::mutex> lock(peer.subscription_mutex);
       if (!force && text == peer.advertised_subscriptions) return;
@@ -1074,7 +1115,7 @@ struct PeerNetwork::Impl {
         std::lock_guard<std::mutex> lock(peer->subscription_mutex);
         wanted = !peer->discovered || peer->subscriptions.count(frame->topic) != 0;
       }
-      if (wanted) peer->send(frame);
+      if (wanted) peer->send(frame, false);  // 중계는 기다리지 않는다: 이 peer 가 느려도 받은 쪽 읽기 스레드 (다른 peer 들) 를 막지 않게 — 큐가 가득이면 버린다
     }
   }
 
@@ -1412,10 +1453,12 @@ struct PeerNetwork::Impl {
       return;
     }
     if (frame.type == kFrameRpcResponse) {
-      const auto envelope = decode_rpc_envelope(frame.payload);
+      auto envelope = decode_rpc_envelope(frame.payload);
       if (!envelope) {
         return;
       }
+      std::shared_ptr<Peer> relay_to;  // 중계한 요청의 응답: 잠금을 놓은 뒤 요청한 peer 에게 (보내다 기다려도 다른 RPC 를 막지 않게)
+      std::uint32_t relay_id = 0;
       {
         std::lock_guard<std::mutex> lock(rpc_mutex);
         const auto found = rpc_pending.find(envelope->request_id);
@@ -1423,27 +1466,30 @@ struct PeerNetwork::Impl {
           // 중계한 요청의 응답이면 요청한 peer 에게 그쪽 id 로 되돌린다
           const auto relayed = rpc_relayed.find(envelope->request_id);
           if (relayed == rpc_relayed.end()) return;  // 늦게 온 응답
-          const auto requester = relayed->second.requester.lock();
-          auto back = *envelope;
-          back.request_id = relayed->second.request_id;
+          relay_to = relayed->second.requester.lock();
+          relay_id = relayed->second.request_id;
           rpc_relayed.erase(relayed);
-          if (requester && requester->usable()) {
-            Frame out;
-            out.type = kFrameRpcResponse;
-            out.kind = Kind::Rpc;
-            out.payload = encode_rpc_envelope(back);
-            requester->send(out);
-          }
-          return;
+        } else {
+          PendingRpc& pending = found->second;
+          pending.done = true;
+          pending.ok = envelope->status == kRpcOk;
+          pending.response_type = envelope->response_type;
+          pending.payload = std::move(envelope->payload);
+          pending.error = envelope->error;
         }
-        PendingRpc& pending = found->second;
-        pending.done = true;
-        pending.ok = envelope->status == kRpcOk;
-        pending.response_type = envelope->response_type;
-        pending.payload = envelope->payload;
-        pending.error = envelope->error;
       }
-      rpc_cv.notify_all();
+      if (relay_id == 0) {
+        rpc_cv.notify_all();
+        return;
+      }
+      if (relay_to && relay_to->usable()) {
+        envelope->request_id = relay_id;
+        Frame out;
+        out.type = kFrameRpcResponse;
+        out.kind = Kind::Rpc;
+        out.payload = encode_rpc_envelope(*envelope);
+        relay_to->send(out);
+      }
       return;
     }
     if (frame.type == kFrameRpcRequest) {
@@ -1453,8 +1499,10 @@ struct PeerNetwork::Impl {
       }
       if (!context.services().service_types(frame.topic)) {
         // 내 서비스가 아니다: 닿는 peer 가 있으면 중계 (새 id 로 — 응답을 요청한 peer 에게 되돌린다), 없으면 무시 (광고 전 broadcast 요청)
+        if (envelope->hops >= kMaxHops) return;  // 고리에서 도는 요청 (광고가 아직 맞춰지는 중)
         const auto route = service_route(frame.topic, &peer);
         if (!route) return;
+        ++envelope->hops;
         const std::uint32_t id = next_rpc_id.fetch_add(1);
         const double timeout = options.rpc_timeout_sec > 0.0 ? options.rpc_timeout_sec : 5.0;
         {
@@ -1540,8 +1588,13 @@ struct PeerNetwork::Impl {
       } else if (frame.topic == "__subscribe") {
         const std::string text(frame.payload.begin(), frame.payload.end());
         std::set<std::string> requested;
+        std::map<std::string, int> hops;
         for (const auto& line : split_lines(text)) {
-          requested.insert(line);
+          if (line.empty()) continue;
+          const std::size_t tab = line.find('\t');
+          const std::string topic = line.substr(0, tab);
+          requested.insert(topic);
+          hops[topic] = tab == std::string::npos ? 0 : std::atoi(line.c_str() + tab + 1);
         }
         std::set<std::string> added;
         {
@@ -1552,22 +1605,20 @@ struct PeerNetwork::Impl {
             }
           }
           peer.subscriptions = std::move(requested);
+          peer.subscription_hops = std::move(hops);
         }
         if (peer_debug()) {
           system_log(LogLevel::Debug, "srf.net", "got __subscribe: %s", text.c_str());
         }
+        std::vector<std::shared_ptr<const Frame>> replay;  // 잠금 밖에서 보낸다 (보내다 기다리면 다른 peer 의 forward 가 latched_mutex 에 막힌다)
         {
           std::lock_guard<std::mutex> lock(latched_mutex);
           for (const auto& topic : added) {
             const auto found = latched.find(topic);
-            if (found == latched.end()) {
-              continue;
-            }
-            for (const auto& entry : found->second) {
-              peer.send(entry);
-            }
+            if (found != latched.end()) replay.insert(replay.end(), found->second.begin(), found->second.end());
           }
         }
+        for (const auto& entry : replay) peer.send(entry);
         propagate_subscriptions();  // 이 peer 의 구독을 다른 peer 들에게 이어 알린다 (바뀐 쪽에만 나간다)
       }
       return;
@@ -1684,7 +1735,7 @@ void Peer::erase_locked(std::deque<std::shared_ptr<const Frame>>& from,
   from.erase(it);
 }
 
-void Peer::send(std::shared_ptr<const Frame> frame) {
+void Peer::send(std::shared_ptr<const Frame> frame, bool wait) {
   if (!frame || !alive.load()) {
     return;
   }
@@ -1720,8 +1771,8 @@ void Peer::send(std::shared_ptr<const Frame> frame) {
       if (victim != lane->end()) {
         erase_locked(*lane, victim);
         ++dropped;
-      } else if (keep > 0) {
-        ++dropped;  // 큐가 버릴 수 없는 프레임으로만 찼다: 새 KEEP_LAST 프레임을 버린다
+      } else if (keep > 0 || !wait) {
+        ++dropped;  // 큐가 버릴 수 없는 프레임으로만 찼다: 새 KEEP_LAST 프레임 · 기다리지 않는 (중계) 프레임을 버린다
         return;
       } else if (!space_cv.wait_for(lock, kBackpressureTimeout, [&] { return !alive.load() || !full_locked(); })) {
         // ROS의 reliable KEEP_ALL처럼 발행자를 기다리게 했지만 상대가 너무 느리다.

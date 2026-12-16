@@ -129,6 +129,7 @@ void encode(Writer& w, const msgs::PointCloud2& message) {
   w.u8(message.is_bigendian ? 1 : 0);
   w.u32(message.point_step);
   w.u32(message.row_step);
+  w.data.reserve(w.data.size() + 5 + message.data.size());  // 1 MB 를 쓴 뒤 1 바이트 (is_dense) 에 버퍼가 두 배로 다시 잡혀 한 번 더 복사됐다 (Pi)
   w.u32(static_cast<std::uint32_t>(message.data.size()));
   w.bytes(message.data);
   w.u8(message.is_dense ? 1 : 0);
