@@ -754,6 +754,51 @@ SRF_TEST(net_peer_rejects_peer_without_hello) {
   server.shutdown();
 }
 
+namespace {
+int raw_connect(std::uint16_t port) {
+  const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+  sockaddr_in address{};
+  address.sin_family = AF_INET;
+  address.sin_port = htons(port);
+  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  return ::connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0 ? fd : (::close(fd), -1);
+}
+// 서버가 seconds 안에 끊었나 (hello 는 읽고 버린다)
+bool closed_within(int fd, int seconds) {
+  timeval timeout{seconds, 0};
+  ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+  char buffer[512];
+  ssize_t received = 1;
+  while (received > 0) received = ::recv(fd, buffer, sizeof(buffer), 0);
+  return received == 0 || (errno != EAGAIN && errno != EWOULDBLOCK);
+}
+}  // namespace
+
+SRF_TEST(net_peer_limits_unauthenticated_connections) {
+  srf_engine::Context server(peer_server_options("guarded_robot"));
+  const auto port = server.peer_network()->port();
+  {  // 인증 전 큰 프레임 (1 MB 라고 적은 머리) → 바로 끊는다 (메모리를 먼저 잡지 않는다)
+    const int fd = raw_connect(port);
+    CHECK(fd >= 0);
+    const std::uint8_t header[7] = {0x40, 0x42, 0x0F, 0x00, 0x01, 0x00, 0x00};
+    CHECK(::send(fd, header, sizeof(header), 0) == static_cast<ssize_t>(sizeof(header)));
+    CHECK(closed_within(fd, 2));
+    ::close(fd);
+  }
+  {  // 핸드셰이크 중인 연결 16 개가 차 있으면 17 번째는 바로 닫는다, 그리고 5 초 안에 핸드셰이크를 안 하면 끊는다
+    std::vector<int> idle;
+    for (int i = 0; i < 16; ++i) idle.push_back(raw_connect(port));
+    std::this_thread::sleep_for(300ms);
+    const int extra = raw_connect(port);
+    CHECK(closed_within(extra, 1));
+    ::close(extra);
+    CHECK(closed_within(idle.front(), 8));
+    for (const int fd : idle) ::close(fd);
+  }
+  CHECK(token_pair_delivers("", "", 5.0));  // 토큰 없는 보통 연결은 그대로
+  server.shutdown();
+}
+
 SRF_TEST(net_peer_large_frames_are_fragmented_and_reassembled) {
   // 조각을 켜면(fragment_threshold) 128 KiB를 넘는 프레임은 64 KiB 조각으로 나가고 받는 쪽에서 원래대로 합쳐진다.
   auto server_options = peer_server_options("frag_robot");

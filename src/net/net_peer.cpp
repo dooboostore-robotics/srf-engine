@@ -65,6 +65,10 @@ constexpr int kPeerProtocolVersion = 4;
 // 버릴 수 없는 프레임(KEEP_ALL 토픽, RPC, 제어)은 자리가 날 때까지 발행자를 잠깐 기다리게 한다.
 constexpr std::size_t kMaxQueue = 4096;
 constexpr std::size_t kMaxQueueBytes = 64u * 1024u * 1024u;
+// 핸드셰이크 전 연결 막기 (토큰 없이 붙어 놓고 아무것도 안 하는 연결이 스레드 · 메모리를 쥐지 않게). 토큰 없는 개발 모드는 hello 한 번에 ready 라 걸리지 않는다
+constexpr std::uint32_t kMaxHandshakeFrame = 4096;            // 인증 전 프레임 상한 (hello · auth 는 수백 바이트)
+constexpr auto kHandshakeTimeout = std::chrono::seconds(5);   // 이 안에 ready 가 안 되면 끊는다
+constexpr std::size_t kMaxPendingPeers = 16;                  // 핸드셰이크 중인 들어온 연결 수 상한
 constexpr auto kBackpressureTimeout = std::chrono::seconds(2);
 constexpr std::size_t kWriteBatch = 256;
 // 큰 프레임(PeerNetworkOptions::fragment_threshold 초과)은 64 KiB 조각으로 나눠, 루프마다 "작은 프레임 전부 → 조각 하나" 순서로 보낸다.
@@ -320,6 +324,7 @@ struct Peer : public std::enable_shared_from_this<Peer> {
   // 상대 App (hello 로 받는다, ready 전에 쓰고 ready 뒤에는 읽기만)
   std::string remote_name;
   std::uint64_t remote_id = 0;
+  const std::chrono::steady_clock::time_point created = std::chrono::steady_clock::now();
   [[nodiscard]] bool usable() const { return alive.load() && ready.load(); }
 };
 
@@ -644,6 +649,14 @@ struct PeerNetwork::Impl {
         ::close(fd);
         return;
       }
+      {
+        std::lock_guard<std::mutex> lock(peers_mutex);
+        const auto pending = std::count_if(peers.begin(), peers.end(), [](const auto& p) { return p && p->alive.load() && !p->ready.load(); });
+        if (static_cast<std::size_t>(pending) >= kMaxPendingPeers) {
+          ::close(fd);  // 핸드셰이크 중인 연결이 이미 가득: 받지 않는다
+          continue;
+        }
+      }
       configure_socket(fd);
       if (options.socket_send_buffer > 0) {
         const int send_buffer = static_cast<int>(options.socket_send_buffer);
@@ -709,20 +722,34 @@ struct PeerNetwork::Impl {
       std::shared_ptr<Peer> peer;
       {
         std::unique_lock<std::mutex> lock(retired_mutex);
-        retired_cv.wait(lock, [this] { return stopping.load() || !retired.empty(); });
-        if (retired.empty()) {
-          if (stopping.load()) {
-            return;
-          }
-          continue;
+        retired_cv.wait_for(lock, std::chrono::seconds(1), [this] { return stopping.load() || !retired.empty(); });
+        if (!retired.empty()) {
+          peer = retired.front();
+          retired.pop_front();
+        } else if (stopping.load()) {
+          return;
         }
-        peer = retired.front();
-        retired.pop_front();
+      }
+      if (!peer) {
+        close_stale_handshakes();
+        continue;
       }
       peer->join_threads();
       std::lock_guard<std::mutex> lock(peers_mutex);
       peers.erase(std::remove(peers.begin(), peers.end(), peer), peers.end());
     }
+  }
+
+  // kHandshakeTimeout 안에 ready 가 안 된 연결을 끊는다 (읽기 스레드가 깨어나 retire 한다)
+  void close_stale_handshakes() {
+    const auto now = std::chrono::steady_clock::now();
+    std::lock_guard<std::mutex> lock(peers_mutex);
+    for (const auto& peer : peers)
+      if (peer && peer->alive.load() && !peer->ready.load() && now - peer->created > kHandshakeTimeout) {
+        system_log(LogLevel::Warn, "srf.net", "%s 연결 끊음: %lld 초 안에 핸드셰이크를 끝내지 않았다", peer->endpoint.c_str(),
+                   static_cast<long long>(kHandshakeTimeout.count()));
+        peer->close();
+      }
   }
 
   void send_control(Peer& peer, const std::string& topic, const std::string& text) {
@@ -1568,7 +1595,7 @@ void Peer::read_loop() {
   FrameReader reader(fd);
   Frame frame;
   while (alive.load()) {
-    if (!reader.read(frame)) {
+    if (!reader.read(frame, ready.load() ? kMaxFrame : kMaxHandshakeFrame)) {
       break;
     }
     owner.on_frame(*this, frame);

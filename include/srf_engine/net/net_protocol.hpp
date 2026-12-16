@@ -84,7 +84,7 @@ enum class TryWrite { Sent, Partial, Error };
 class FrameReader {
  public:
   explicit FrameReader(int fd, std::size_t buffer_size = 64 * 1024);
-  [[nodiscard]] bool read(Frame& frame);
+  [[nodiscard]] bool read(Frame& frame, std::uint32_t max_length = kMaxFrame);  // max_length 넘는 프레임: false (연결을 끊는다)
 
  private:
   bool fill();

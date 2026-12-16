@@ -129,7 +129,7 @@ bool FrameReader::take(std::uint8_t* out, std::size_t size) {
   return true;
 }
 
-bool FrameReader::read(Frame& frame) {
+bool FrameReader::read(Frame& frame, std::uint32_t max_length) {
   std::uint8_t header[7];  // [u32 length][u8 type][u16 topic_len]
   if (!take(header, sizeof(header))) {
     return false;
@@ -138,7 +138,7 @@ bool FrameReader::read(Frame& frame) {
                                (static_cast<std::uint32_t>(header[2]) << 16) |
                                (static_cast<std::uint32_t>(header[3]) << 24);
   const std::size_t topic_size = static_cast<std::size_t>(header[5]) | (static_cast<std::size_t>(header[6]) << 8);
-  if (length > kMaxFrame || length < 4 + topic_size) {
+  if (length > std::min(max_length, kMaxFrame) || length < 4 + topic_size) {
     return false;
   }
   frame.type = header[4];
