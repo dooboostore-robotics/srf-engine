@@ -358,6 +358,28 @@ speed.set(0.7);
 - An `int` literal as in `declare_parameter("n", 3)` is declared as `int64`; `"text"` is declared as `string`.
 - Declaring the same name twice throws `ParameterAlreadyDeclaredError`.
 
+### Live values and read-only wiring
+
+A parameter set through `<node>/set_parameters` must take effect, or be refused. Two kinds:
+
+- **Tuning values** (rates, thresholds, limits, gains, flags): read `.value()` where you use it, or apply the change in `on_change`. A period that drives a timer is applied by rebuilding the timer:
+
+```cpp
+period_ = declare_parameter<double>("period", 1.0, [](double v) { return v > 0.0; }, [this](double period) {
+  timer_.cancel();
+  timer_ = create_timer(period, [this] { tick(); });
+});
+```
+
+- **Wiring fixed at startup** (topic and frame names used to create subscriptions, plugin selectors, file paths, one-shot boot choices): declare it read-only, as in ROS 2. Its value still comes from the defaults and initial values below; after that `set_parameters` and the node's own `set_parameter` refuse it with a reason, and `describe_parameters` reports `read_only`.
+
+```cpp
+const std::string topic = declare_parameter<std::string>("scan_topic", "scan",
+    msgs::rcl_interfaces::ParameterDescriptor{.description = "input scan", .read_only = true});
+```
+
+Passing a literal `{}` as the third argument is ambiguous (validator or descriptor): pass `nullptr` for "no validator" when you also give `on_change`.
+
 ### Initial values and precedence
 
 ```mermaid
@@ -378,7 +400,7 @@ flowchart LR
 
 ### Changing
 
-`set` order: declared? → same type? (`ParameterTypeError`) → validator (`ParameterRejectedError`) → store value → call `on_change` → publish `parameter_events`.
+`set` order: declared? → read-only? (`ParameterRejectedError`, "읽기 전용") → same type? (`ParameterTypeError`) → validator (`ParameterRejectedError`) → store value → call `on_change` → publish `parameter_events`.
 
 - **`on_change` is called even if the value is unchanged** (no event is published).
 - `on_change` runs on the thread that called `set` ([outside the queue](#what-runs-outside-the-queue-may-need-locks)).
@@ -393,7 +415,7 @@ Every node automatically gets 5 services with the same names as ROS 2 (`srf_engi
 | `<node>/set_parameters` | `SetParametersRequest{parameters}` → `SetParametersResponse{results}` (one by one, failure `reason`) |
 | `<node>/set_parameters_atomically` | Same. If any fails, earlier changes are rolled back (`on_change` may be called again then) |
 | `<node>/list_parameters` | `ListParametersRequest{prefixes, depth}` → `ListParametersResponse{result}` |
-| `<node>/describe_parameters` | `DescribeParametersRequest{names}` → `DescribeParametersResponse{descriptors}` (name, type) |
+| `<node>/describe_parameters` | `DescribeParametersRequest{names}` → `DescribeParametersResponse{descriptors}` (name, type, read_only, description) |
 
 ```cpp
 #include "srf_engine/parameter_rpc.hpp"

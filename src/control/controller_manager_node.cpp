@@ -29,17 +29,26 @@ std::string state_name(ControllerManagerNode::State state) {
 
 }  // namespace
 
+// update_rate 를 서비스로 바꾸면 갱신 타이머를 새 주기로 다시 만든다 (read/write 의 dt 와 실제 박자가 같게). 바깥 하드웨어면 타이머가 없다
+void ControllerManagerNode::on_update_rate(double rate) {
+  if (external_hardware_) return;
+  update_timer_.cancel();
+  update_timer_ = create_timer(1.0 / rate, [this] { update(); });
+  logger().info("controller_manager: update_rate → %.1f Hz", rate);
+}
+
 ControllerManagerNode::ControllerManagerNode(Context& context, std::string name,
                                      std::map<std::string, ParamValue> parameters,
                                      const ControlRegistry& hardware_registry,
                                      ControllerRegistry controllers)
     : Node(context, std::move(name), std::move(parameters)),
-      update_rate_(declare_parameter<double>("update_rate", 50.0,
-                                             [](double value) { return value > 0.0; })),
-      hardware_plugin_(declare_parameter<std::string>("hardware.plugin", "")),
-      hardware_name_(declare_parameter<std::string>("hardware.name", "controller_manager_hardware")),
-      controller_plugins_(declare_parameter<std::vector<std::string>>("controller_plugins",
-                                                                      std::vector<std::string>{})),
+      update_rate_(declare_parameter<double>("update_rate", 50.0, [](double value) { return value > 0.0; },
+                                             [this](double rate) { on_update_rate(rate); })),
+      hardware_plugin_(declare_parameter<std::string>("hardware.plugin", "", msgs::rcl_interfaces::ParameterDescriptor{.read_only = true})),
+      hardware_name_(declare_parameter<std::string>("hardware.name", "controller_manager_hardware",
+                                                    msgs::rcl_interfaces::ParameterDescriptor{.read_only = true})),
+      controller_plugins_(declare_parameter<std::vector<std::string>>("controller_plugins", std::vector<std::string>{},
+                                                                      msgs::rcl_interfaces::ParameterDescriptor{.read_only = true})),
       registry_(std::move(controllers)) {
   if (hardware_plugin_.value().empty()) {
     logger().error("controller_manager: hardware.plugin이 비어 있다");
@@ -80,12 +89,13 @@ ControllerManagerNode::ControllerManagerNode(Context& context, std::string name,
                                      Control& hardware,
                                      ControllerRegistry controllers)
     : Node(context, std::move(name), std::move(parameters)),
-      update_rate_(declare_parameter<double>("update_rate", 50.0,
-                                             [](double value) { return value > 0.0; })),
-      hardware_plugin_(declare_parameter<std::string>("hardware.plugin", "")),
-      hardware_name_(declare_parameter<std::string>("hardware.name", "controller_manager_hardware")),
-      controller_plugins_(declare_parameter<std::vector<std::string>>("controller_plugins",
-                                                                      std::vector<std::string>{})),
+      update_rate_(declare_parameter<double>("update_rate", 50.0, [](double value) { return value > 0.0; },
+                                             [this](double rate) { on_update_rate(rate); })),
+      hardware_plugin_(declare_parameter<std::string>("hardware.plugin", "", msgs::rcl_interfaces::ParameterDescriptor{.read_only = true})),
+      hardware_name_(declare_parameter<std::string>("hardware.name", "controller_manager_hardware",
+                                                    msgs::rcl_interfaces::ParameterDescriptor{.read_only = true})),
+      controller_plugins_(declare_parameter<std::vector<std::string>>("controller_plugins", std::vector<std::string>{},
+                                                                      msgs::rcl_interfaces::ParameterDescriptor{.read_only = true})),
       registry_(std::move(controllers)) {
   hardware_ = &hardware;
   external_hardware_ = true;
@@ -109,7 +119,7 @@ void ControllerManagerNode::configure_controllers() {
     }
     auto* entry = find(controller_name);
     const bool auto_activate =
-        declare_parameter<bool>(controller_name + ".auto_activate", true).value();
+        declare_parameter<bool>(controller_name + ".auto_activate", true, msgs::rcl_interfaces::ParameterDescriptor{.read_only = true}).value();  // 켤 때 한 번
     if (entry != nullptr) {
       entry->auto_activate = auto_activate;
     }
@@ -212,7 +222,7 @@ bool ControllerManagerNode::load_controller(const std::string& controller_name) 
   try {
     type = get_parameter_as<std::string>(controller_name + ".type");
   } catch (const std::exception&) {
-    type = declare_parameter<std::string>(controller_name + ".type", "").value();
+    type = declare_parameter<std::string>(controller_name + ".type", "", msgs::rcl_interfaces::ParameterDescriptor{.read_only = true}).value();
   }
   if (type.empty() || !registry_.contains(type)) {
     logger().error("controller_manager: controller plugin not found: %s", type.c_str());

@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Read-only parameters (ROS 2 `ParameterDescriptor.read_only`): `Node::declare_parameter(name, default, descriptor, validator, on_change)` takes a `msgs::rcl_interfaces::ParameterDescriptor`. A read-only parameter is fixed once declared: `<node>/set_parameters` (and the node's own `set_parameter`) reject it with a reason, and `<node>/describe_parameters` now reports `read_only` and `description`. Use it for wiring set at startup (topic and frame names, plugin selectors, file paths); every other parameter should take effect when it is set.
 - `msgs::PointCloud2` and `msgs::PointField` (`sensor_msgs/PointCloud2`), a wire topic type (Kind 21).
 - Every `Node` publishes its own status on `diagnostics` (`node/<name>`: publishers, subscribers, services, clients, actions, parameter values) every `node_diagnostics_period` seconds (default 5, 0 = off); `Node::interfaces()`, `Node::diagnostic_status()`, `Node::record_interface()`. `ActionServer` / `ActionClient` take a `Node&` to show up there.
 - `srf_engine::nodes::DiagnosticAggregator`: `diagnostics` → `diagnostics_agg` and `diagnostics_toplevel_state` (groups by name prefix, STALE after `stale_timeout`). `DiagnosticStatus` is a wire topic type (Kind 20).
@@ -18,6 +19,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `benchmarks/` (`srf_perf`, the ROS 2 comparison and its results), `docs/benchmarks.md` and the `SRF_BUILD_BENCH` option. Benchmarks come back once the engine is further along.
 
 ### Changed
+
+- Built-in nodes apply parameter changes at runtime: the command muxes read `<input>.timeout` / `.priority` and `<lock>.timeout` / `.priority` when they decide; `controller_manager` `update_rate` and `diagnostic_aggregator` `period` rebuild their timers. Their topic lists, topic names, `hardware.*`, `controller_plugins`, `<controller>.type` / `.auto_activate`, and the controllers' joint lists, wheel joints, topic and action names are read-only.
+- Passing a literal `{}` as the third argument of `declare_parameter` is now ambiguous (validator or descriptor); pass `nullptr` for "no validator".
 
 - Node classes and their files end in `Node`: `TwistMux` → `TwistMuxNode`, `JointStateMux` → `JointStateMuxNode`, `Mux` → `MuxNode`, `DiagnosticAggregator` → `DiagnosticAggregatorNode`, `control::ControllerManager` → `control::ControllerManagerNode` (`nodes/twist_mux.hpp` → `nodes/twist_mux_node.hpp`, `control/controller_manager.hpp` → `control/controller_manager_node.hpp`, …). Node names, topics, services and parameters are unchanged.
 - TF moved to [srf-tf](https://github.com/dooboostore-robotics/srf-tf) (`srf_tf::Buffer`, `TransformListener`, `TransformBroadcaster`, `StaticTransformBroadcaster`, `RobotStatePublisher`, `TfEcho`; were `srf_engine/tf/` and `srf_engine::nodes::`). `DiffDriveOdometry` and `Ekf` moved to [srf-localization](https://github.com/dooboostore-robotics/srf-localization). The math stays: `srf_engine/tf/math.hpp` → `srf_engine/math.hpp`, `srf_engine::tfmath` → `srf_engine::math`. `JOINT_STATES_TOPIC_NAME` and `ROBOT_DESCRIPTION_TOPIC_NAME` moved to `msgs.hpp`. `DiffDriveController` publishes its `tf` message directly. Topic names and wire formats are unchanged.

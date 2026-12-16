@@ -27,7 +27,10 @@ const char* level_text(std::int8_t level) {
 DiagnosticAggregatorNode::DiagnosticAggregatorNode(Context& context, std::string name,
                                            std::map<std::string, ParamValue> parameters)
     : Node(context, std::move(name), std::move(parameters)) {
-  period_ = declare_parameter<double>("period", 1.0, [](const double& value) { return value > 0.0; });
+  period_ = declare_parameter<double>("period", 1.0, [](const double& value) { return value > 0.0; }, [this](const double& period) {
+    timer_.cancel();  // 서비스로 바꾸면 그 주기로 다시
+    timer_ = create_timer(period, [this] { publish_aggregate(); });
+  });
   stale_timeout_ = declare_parameter<double>("stale_timeout", 15.0, [](const double& value) { return value > 0.0; });
   analyzers_ = declare_parameter<std::vector<std::string>>(
       "analyzers", std::vector<std::string>{"Nodes=node/"}, [](const std::vector<std::string>& entries) {

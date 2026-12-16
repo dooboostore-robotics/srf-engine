@@ -22,7 +22,7 @@ bool JointTrajectoryController::on_init(ControllerContext& context) {
     return false;
   }
   joints_ = context.node->declare_parameter<std::vector<std::string>>(
-      context.name + ".joints", std::vector<std::string>{});
+      context.name + ".joints", std::vector<std::string>{}, msgs::rcl_interfaces::ParameterDescriptor{.read_only = true});
   if (joints_.empty()) {
     context.node->logger().error("joint_trajectory_controller: %s.joints가 비어 있다",
                                  context.name.c_str());
@@ -40,10 +40,10 @@ bool JointTrajectoryController::on_init(ControllerContext& context) {
     states_.push_back(std::move(state));
   }
   action_name_ = context.node->declare_parameter<std::string>(context.name + ".action_name",
-                                                              "follow_joint_trajectory");
+                                                              "follow_joint_trajectory", msgs::rcl_interfaces::ParameterDescriptor{.read_only = true});
   state_topic_ = context.node->declare_parameter<std::string>(context.name + ".state_topic",
                                                               context.name + "/state");
-  command_topic_ = context.node->declare_parameter<std::string>(context.name + ".command_topic", "");
+  command_topic_ = context.node->declare_parameter<std::string>(context.name + ".command_topic", "", msgs::rcl_interfaces::ParameterDescriptor{.read_only = true});
   goal_time_tolerance_ = context.node->declare_parameter<double>(
       context.name + ".goal_time_tolerance", 0.5, [](double value) { return value >= 0.0; });
   std::string action_name = action_name_.value();

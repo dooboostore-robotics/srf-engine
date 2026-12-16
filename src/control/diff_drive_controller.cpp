@@ -40,11 +40,11 @@ bool DiffDriveController::on_init(ControllerContext& context) {
     return false;
   }
   left_wheel_ = context.node->declare_parameter<std::string>(context.name + ".left_wheel",
-                                                             "wheel_left_joint");
+                                                             "wheel_left_joint", msgs::rcl_interfaces::ParameterDescriptor{.read_only = true});
   right_wheel_ = context.node->declare_parameter<std::string>(context.name + ".right_wheel",
-                                                              "wheel_right_joint");
+                                                              "wheel_right_joint", msgs::rcl_interfaces::ParameterDescriptor{.read_only = true});
   cmd_vel_topic_ = context.node->declare_parameter<std::string>(context.name + ".cmd_vel_topic",
-                                                                "cmd_vel");
+                                                                "cmd_vel", msgs::rcl_interfaces::ParameterDescriptor{.read_only = true});
   odom_topic_ = context.node->declare_parameter<std::string>(context.name + ".odom_topic", "odom");
   odom_frame_ = context.node->declare_parameter<std::string>(context.name + ".odom_frame", "odom");
   base_frame_ = context.node->declare_parameter<std::string>(context.name + ".base_frame",

@@ -107,6 +107,16 @@ ParameterManager::Entry ParameterManager::find_entry(const std::string& node, co
   throw ParameterNotDeclaredError(node + "." + name + "는 선언되지 않았다");
 }
 
+bool ParameterManager::read_only(const std::string& node, const std::string& name) const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return find_entry(node, name).read_only;
+}
+
+std::string ParameterManager::description(const std::string& node, const std::string& name) const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return find_entry(node, name).description;
+}
+
 ParamValue ParameterManager::get(const std::string& node, const std::string& name) const {
   std::lock_guard<std::mutex> lock(mutex_);
   return find_entry(node, name).value;
@@ -127,6 +137,9 @@ void ParameterManager::set(const std::string& node, const std::string& name, con
       throw ParameterNotDeclaredError(node + "." + name + "는 선언되지 않았다");
     }
     Entry& entry = value_it->second;
+    if (entry.read_only) {
+      throw ParameterRejectedError(node + "." + name + "는 읽기 전용이다 (켤 때만 정한다 — 바꾸려면 다시 켠다)");
+    }
     if (entry.value.index() != value.index()) {
       throw ParameterTypeError(node + "." + name + "는 " + param_type_name(entry.value) + " 타입으로 선언됐다: " +
                                param_to_string(value) + " (" + param_type_name(value) + ")");

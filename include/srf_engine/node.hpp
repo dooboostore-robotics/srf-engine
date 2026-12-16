@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "srf_engine/msgs/rcl_interfaces.hpp"
 #include "srf_engine/context.hpp"
 #include "srf_engine/log/log.hpp"
 #include "srf_engine/msgs.hpp"
@@ -129,6 +130,30 @@ class Node {
                                  std::function<void(const T&)> on_change = {}) {
     return context_.parameters().declare<T>(name_, parameter_name, std::move(default_value), std::move(validator),
                                             std::move(on_change));
+  }
+
+  // ROS 2 declare_parameter(name, default, descriptor) 와 같다: descriptor.read_only · description 을 쓴다
+  template <class T>
+  Parameter<T> declare_parameter(const std::string& parameter_name, T default_value, const msgs::rcl_interfaces::ParameterDescriptor& descriptor,
+                                 std::function<bool(const T&)> validator = {}, std::function<void(const T&)> on_change = {}) {
+    return context_.parameters().declare<T>(name_, parameter_name, std::move(default_value), std::move(validator), std::move(on_change),
+                                            descriptor.read_only, descriptor.description);
+  }
+
+  Parameter<std::string> declare_parameter(const std::string& parameter_name, const char* default_value,
+                                           const msgs::rcl_interfaces::ParameterDescriptor& descriptor,
+                                           std::function<bool(const std::string&)> validator = {},
+                                           std::function<void(const std::string&)> on_change = {}) {
+    return declare_parameter<std::string>(parameter_name, std::string(default_value == nullptr ? "" : default_value), descriptor,
+                                          std::move(validator), std::move(on_change));
+  }
+
+  Parameter<std::int64_t> declare_parameter(const std::string& parameter_name, int default_value,
+                                            const msgs::rcl_interfaces::ParameterDescriptor& descriptor,
+                                            std::function<bool(const std::int64_t&)> validator = {},
+                                            std::function<void(const std::int64_t&)> on_change = {}) {
+    return declare_parameter<std::int64_t>(parameter_name, static_cast<std::int64_t>(default_value), descriptor, std::move(validator),
+                                           std::move(on_change));
   }
 
   Parameter<std::string> declare_parameter(const std::string& parameter_name, const char* default_value,

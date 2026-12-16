@@ -12,7 +12,7 @@ bool ForwardCommandController::on_init(ControllerContext& context) {
     return false;
   }
   const auto configured = context.node->declare_parameter<std::vector<std::string>>(
-      context.name + ".joints", std::vector<std::string>{});
+      context.name + ".joints", std::vector<std::string>{}, msgs::rcl_interfaces::ParameterDescriptor{.read_only = true});
   if (configured.value().empty()) {
     context.node->logger().error("forward_command_controller: %s.joints가 비어 있다",
                                  context.name.c_str());
@@ -28,7 +28,7 @@ bool ForwardCommandController::on_init(ControllerContext& context) {
     joints_.push_back(Joint{joint, std::move(command)});
   }
   command_topic_ = context.node->declare_parameter<std::string>(
-      context.name + ".command_topic", "arm_joint_command");
+      context.name + ".command_topic", "arm_joint_command", msgs::rcl_interfaces::ParameterDescriptor{.read_only = true});
   subscription_ = context.node->subscribe<msgs::JointState>(
       command_topic_.value(), [this](const msgs::JointState& message) { on_command(message); },
       QOS_DEFAULT);

@@ -218,6 +218,8 @@ void Node::create_parameter_services() {
           descriptor.name = name;
           try {
             descriptor.type = parameter_type_id(context_.parameters().get(name_, name));
+            descriptor.read_only = context_.parameters().read_only(name_, name);
+            descriptor.description = context_.parameters().description(name_, name);
           } catch (const std::exception&) {
           }
           response.descriptors.push_back(std::move(descriptor));

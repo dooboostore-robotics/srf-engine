@@ -31,7 +31,8 @@ class MuxNode : public Node {
     int level = -1;
     for (const auto& [name, lock] : lock_inputs_) {
       (void)name;
-      if (lock.state || (lock.timeout > 0.0 && current - lock.last > lock.timeout)) level = std::max(level, lock.priority);
+      const double timeout = lock.timeout.value();
+      if (lock.state || (timeout > 0.0 && current - lock.last > timeout)) level = std::max(level, static_cast<int>(lock.priority.value()));
     }
     return level;
   }
@@ -41,8 +42,9 @@ class MuxNode : public Node {
     const int blocked = lock_priority();
     std::optional<std::pair<int, std::string>> winner;
     for (const auto& [name, input] : inputs_) {
-      if (!input.received || current - input.last > input.timeout || input.priority <= blocked) continue;
-      const std::pair<int, std::string> candidate{input.priority, name};
+      const int priority = static_cast<int>(input.priority.value());  // timeout · priority 는 서비스로 바꾸면 바로 (매번 읽는다)
+      if (!input.received || current - input.last > input.timeout.value() || priority <= blocked) continue;
+      const std::pair<int, std::string> candidate{priority, name};
       if (!winner || candidate > *winner) winner = candidate;
     }
     return winner ? winner->second : std::string{};
@@ -54,8 +56,8 @@ class MuxNode : public Node {
       const std::string& default_out, const std::vector<std::string>& default_topics, const Defaults& defaults)
       : Node(context, std::move(name), std::move(parameters)),
         out_(declare_parameter<std::string>(out_param, default_out)),
-        topics_(declare_parameter<std::vector<std::string>>("topics", default_topics)),
-        locks_(declare_parameter<std::vector<std::string>>("locks", std::vector<std::string>{})) {
+        topics_(declare_parameter<std::vector<std::string>>("topics", default_topics, msgs::rcl_interfaces::ParameterDescriptor{.read_only = true})),
+        locks_(declare_parameter<std::vector<std::string>>("locks", std::vector<std::string>{}, msgs::rcl_interfaces::ParameterDescriptor{.read_only = true})) {
     started_ = now();
     for (const auto& input_name : topics_.value()) {
       std::string default_topic = input_name;
@@ -63,20 +65,17 @@ class MuxNode : public Node {
       std::int64_t default_priority = 50;
       if (auto it = defaults.find(input_name); it != defaults.end()) std::tie(default_topic, default_timeout, default_priority) = it->second;
       Input input;
-      input.topic = declare_parameter<std::string>(input_name + ".topic", default_topic).value();
-      input.timeout = declare_parameter<double>(input_name + ".timeout", default_timeout, [](double value) { return value > 0.0; }).value();
-      input.priority = static_cast<int>(
-          declare_parameter<std::int64_t>(input_name + ".priority", default_priority, [](std::int64_t value) { return value >= 0 && value <= 255; })
-              .value());
+      input.topic = declare_parameter<std::string>(input_name + ".topic", default_topic, msgs::rcl_interfaces::ParameterDescriptor{.read_only = true}).value();
+      input.timeout = declare_parameter<double>(input_name + ".timeout", default_timeout, [](double value) { return value > 0.0; });
+      input.priority = declare_parameter<std::int64_t>(input_name + ".priority", default_priority, [](std::int64_t value) { return value >= 0 && value <= 255; });
       inputs_[input_name] = input;
       subscriptions_.push_back(subscribe<Msg>(input.topic, [this, input_name](const Msg& message) { on_input(input_name, message); }, QOS_COMMAND));
     }
     for (const auto& lock_name : locks_.value()) {
       Lock lock;
-      lock.topic = declare_parameter<std::string>(lock_name + ".topic", lock_name).value();
-      lock.timeout = declare_parameter<double>(lock_name + ".timeout", 0.0, [](double value) { return value >= 0.0; }).value();
-      lock.priority = static_cast<int>(
-          declare_parameter<std::int64_t>(lock_name + ".priority", 255, [](std::int64_t value) { return value >= 0 && value <= 255; }).value());
+      lock.topic = declare_parameter<std::string>(lock_name + ".topic", lock_name, msgs::rcl_interfaces::ParameterDescriptor{.read_only = true}).value();
+      lock.timeout = declare_parameter<double>(lock_name + ".timeout", 0.0, [](double value) { return value >= 0.0; });
+      lock.priority = declare_parameter<std::int64_t>(lock_name + ".priority", 255, [](std::int64_t value) { return value >= 0 && value <= 255; });
       lock.last = started_;
       lock_inputs_[lock_name] = lock;
       lock_subscriptions_.push_back(subscribe<msgs::Bool>(lock.topic, [this, lock_name](const msgs::Bool& flag) {
@@ -89,17 +88,18 @@ class MuxNode : public Node {
   }
 
  private:
+  // 토픽 이름은 켤 때 구독을 정해 읽기 전용 (ROS 2 read_only), timeout · priority 는 손잡이 그대로 (쓸 때 읽는다)
   struct Input {
     std::string topic;
-    double timeout = 0.5;
-    int priority = 0;
+    Parameter<double> timeout;
+    Parameter<std::int64_t> priority;
     double last = -1e18;
     bool received = false;
   };
   struct Lock {
     std::string topic;
-    double timeout = 0.0;
-    int priority = 255;
+    Parameter<double> timeout;
+    Parameter<std::int64_t> priority;
     double last = 0.0;
     bool state = false;
   };

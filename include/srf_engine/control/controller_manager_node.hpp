@@ -94,6 +94,7 @@ class ControllerManagerNode final : public Node {
   }
 
  private:
+  void on_update_rate(double rate);
   struct Entry {
     std::string name;
     std::string type;

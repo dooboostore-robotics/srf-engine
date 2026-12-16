@@ -377,3 +377,64 @@ SRF_TEST(diagnostic_aggregator_publishes_agg_and_toplevel) {
   CHECK(agg_count >= 1);
   CHECK_EQ(2, toplevel_level);
 }
+
+SRF_TEST(node_read_only_parameter_rejects_set_parameters_and_describes_itself) {  // ROS 2 ParameterDescriptor.read_only
+  namespace rcl = srf_engine::msgs::rcl_interfaces;
+  srf_engine::Context context;
+  srf_engine::Node node(context, "read_only_node");
+  srf_engine::Node client(context, "read_only_client");
+  rcl::ParameterDescriptor wiring;
+  wiring.read_only = true;
+  wiring.description = "input topic";
+  auto topic = node.declare_parameter<std::string>("topic", "scan", wiring);
+  auto gain = node.declare_parameter("gain", 3);
+  rcl::SetParametersRequest request;
+  rcl::Parameter p;
+  p.name = "topic";
+  p.value.type = static_cast<std::uint8_t>(rcl::ParameterType::String);
+  p.value.string_value = "other";
+  request.parameters.push_back(p);
+  p = {};
+  p.name = "gain";
+  p.value.type = static_cast<std::uint8_t>(rcl::ParameterType::Integer);
+  p.value.integer_value = 9;
+  request.parameters.push_back(p);
+  const auto response = client.call_service<rcl::SetParametersRequest, rcl::SetParametersResponse>("read_only_node/set_parameters", request);
+  CHECK_EQ(2U, response.results.size());
+  if (response.results.size() == 2) {
+    CHECK(!response.results[0].successful);
+    CHECK(response.results[0].reason.find("읽기 전용") != std::string::npos);
+    CHECK(response.results[1].successful);
+  }
+  CHECK_EQ(std::string("scan"), topic.value());
+  CHECK_EQ(std::int64_t{9}, gain.value());
+  CHECK_THROWS_AS(node.set_parameter("topic", std::string("x")), srf_engine::ParameterRejectedError);
+  rcl::DescribeParametersRequest describe;
+  describe.names = {"topic", "gain"};
+  const auto described = client.call_service<rcl::DescribeParametersRequest, rcl::DescribeParametersResponse>("read_only_node/describe_parameters", describe);
+  CHECK_EQ(2U, described.descriptors.size());
+  if (described.descriptors.size() == 2) {
+    CHECK(described.descriptors[0].read_only);
+    CHECK_EQ(std::string("input topic"), described.descriptors[0].description);
+    CHECK(!described.descriptors[1].read_only);
+  }
+}
+
+SRF_TEST(diagnostic_aggregator_period_changes_take_effect) {  // a period set through the parameter service rebuilds the timer
+  namespace rcl = srf_engine::msgs::rcl_interfaces;
+  srf_engine::Context context;
+  srf_engine::nodes::DiagnosticAggregatorNode aggregator(context);
+  srf_engine::Node client(context, "period_client");
+  rcl::SetParametersRequest request;
+  rcl::Parameter p;
+  p.name = "period";
+  p.value.type = static_cast<std::uint8_t>(rcl::ParameterType::Double);
+  p.value.double_value = 0.25;
+  request.parameters.push_back(p);
+  const auto response = client.call_service<rcl::SetParametersRequest, rcl::SetParametersResponse>(aggregator.name() + "/set_parameters", request);
+  CHECK(!response.results.empty() && response.results[0].successful);
+  bool found = false;
+  for (const auto& timer : context.timers().stats())
+    if (!found && std::abs(timer.period - 0.25) < 1e-9) found = true;
+  CHECK(found);
+}

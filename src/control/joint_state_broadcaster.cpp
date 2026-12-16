@@ -14,7 +14,7 @@ bool JointStateBroadcaster::on_init(ControllerContext& context) {
     return false;
   }
   joints_parameter_ = context.node->declare_parameter<std::vector<std::string>>(
-      context.name + ".joints", std::vector<std::string>{});
+      context.name + ".joints", std::vector<std::string>{}, msgs::rcl_interfaces::ParameterDescriptor{.read_only = true});
   const auto configured = joints_parameter_.value();
   if (!configured.empty()) {
     for (const auto& joint : configured) {

@@ -81,10 +81,11 @@ class ParameterManager {
   void set_event_callback(std::function<void(const ParameterEvent&)> callback);
   void set_node_overrides(const std::string& node, std::map<std::string, ParamValue> values);
 
+  // read_only: ROS 2 ParameterDescriptor.read_only — 선언 뒤에는 서비스로도 코드로도 못 바꾼다 (토픽 · 프레임 이름처럼 켤 때 연결을 정하는 값)
   template <class T>
   Parameter<T> declare(const std::string& node, const std::string& name, T default_value,
                        std::function<bool(const T&)> validator = {},
-                       std::function<void(const T&)> on_change = {}) {
+                       std::function<void(const T&)> on_change = {}, bool read_only = false, std::string description = {}) {
     ParamValue default_param{std::move(default_value)};
     std::function<bool(const ParamValue&)> erased_validator;
     if (validator) {
@@ -127,6 +128,8 @@ class ParameterManager {
     entry.value = declared_value;
     entry.validator = std::move(erased_validator);
     entry.on_change = std::move(erased_change);
+    entry.read_only = read_only;
+    entry.description = std::move(description);
 
     if (entry.validator && !entry.validator(declared_value)) {
       throw ParameterRejectedError(node + "." + name + "가 값 " + param_to_string(declared_value) + "를 거절했다");
@@ -170,6 +173,8 @@ class ParameterManager {
   }
 
   [[nodiscard]] std::map<std::string, ParamValue> declared(const std::string& node) const;
+  [[nodiscard]] bool read_only(const std::string& node, const std::string& name) const;
+  [[nodiscard]] std::string description(const std::string& node, const std::string& name) const;
   [[nodiscard]] std::vector<std::string> unused_overrides() const;
 
  private:
@@ -177,6 +182,8 @@ class ParameterManager {
     ParamValue value;
     std::function<bool(const ParamValue&)> validator;
     std::function<void(const ParamValue&)> on_change;
+    bool read_only = false;
+    std::string description;
   };
 
   void publish_event(const ParameterEvent& event) const;
