@@ -378,6 +378,9 @@ struct PeerNetwork::Impl {
   // TransientLocal 토픽의 마지막 프레임들 (발행자 depth만큼). 나중에 구독한 피어에게 다시 보낸다.
   // tf_static처럼 발행자마다 메시지가 따로인 토픽도 depth 안에서 모두 남는다.
   std::map<std::string, std::deque<std::shared_ptr<const Frame>>> latched;
+  // 다른 peer 에게서 받아 중계한 latched 프레임: 보낸 peer 마다 따로 둔다 — 그 peer 가 끊기면 (retire) 버린다.
+  //   한데 두면 끊긴 로봇의 옛 값 (slam_status · tf_static …) 을 나중에 붙은 새 로봇에게 다시 보낸다 (latched_mutex)
+  std::map<const Peer*, std::map<std::string, std::deque<std::shared_ptr<const Frame>>>> relayed;
   std::set<std::string> missing_codecs;  // 코덱 없는 타입 경고는 한 번만
   std::map<std::string, std::string> remote_topics;  // 원격이 알린 토픽 → 타입 이름 (latched_mutex)
   // 중계 고리 막기: 이 프로세스의 ID·순번, origin 마다 최근에 본 순번 (seen_mutex)
@@ -822,6 +825,10 @@ struct PeerNetwork::Impl {
       return;
     }
     {
+      std::lock_guard<std::mutex> lock(latched_mutex);
+      relayed.erase(peer.get());  // 이 peer 가 보낸 latched 값은 더 이상 참이 아니다
+    }
+    {
       std::lock_guard<std::mutex> lock(retired_mutex);
       retired.push_back(peer);
     }
@@ -1230,7 +1237,7 @@ struct PeerNetwork::Impl {
     if (qos.latched()) {
       const std::size_t keep = qos.depth.value_or(kMaxQueue);
       std::lock_guard<std::mutex> lock(latched_mutex);
-      auto& entries = latched[frame->topic];
+      auto& entries = relayed[&from][frame->topic];
       entries.push_back(frame);
       while (entries.size() > keep) entries.pop_front();
     }
@@ -1784,6 +1791,11 @@ struct PeerNetwork::Impl {
           for (const auto& topic : added) {
             const auto found = latched.find(topic);
             if (found != latched.end()) replay.insert(replay.end(), found->second.begin(), found->second.end());
+            for (const auto& [origin, topics] : relayed) {
+              if (origin == &peer) continue;  // 보낸 쪽에 되돌려 보내지 않는다
+              const auto from = topics.find(topic);
+              if (from != topics.end()) replay.insert(replay.end(), from->second.begin(), from->second.end());
+            }
           }
         }
         for (const auto& entry : replay) peer.send(entry);

@@ -359,6 +359,12 @@ namespace srf_engine {
 // 여러 라이브러리가 같이 쓰는 토픽 이름 (robot_state_publisher · 오도메트리 · 뷰어 · 시뮬레이터).
 inline constexpr const char* JOINT_STATES_TOPIC_NAME = "joint_states";
 inline constexpr const char* ROBOT_DESCRIPTION_TOPIC_NAME = "robot_description";
+// points: 지금 본 점 (PointCloud2, 센서 좌표 — 자기 몸은 뺀 것. 카메라의 scan 인 셈) · map_surface: 쌓아 만든 3D 지도 표면 (PointCloud2, map 좌표)
+inline constexpr const char* POINTS_TOPIC_NAME = "points";
+inline constexpr const char* MAP_SURFACE_TOPIC_NAME = "map_surface";
+// map_surface_loaded: 불러온 지도의 3D 표면 (PointCloud2, map 좌표, latch) — map_server 가 load 때 surface.ply 를 읽어 내고 unload 때 빈 것을 낸다.
+//   3D 지도를 쌓는 쪽 (point-cloud-reconstruction) 이 받아 바탕으로 깔고 map_surface 에 합쳐 낸다 (map_surface 는 내는 곳이 하나)
+inline constexpr const char* MAP_SURFACE_LOADED_TOPIC_NAME = "map_surface_loaded";
 inline constexpr const char* DIAGNOSTICS_TOPIC_NAME = "diagnostics";
 inline constexpr const char* DIAGNOSTICS_AGG_TOPIC_NAME = "diagnostics_agg";
 inline constexpr const char* DIAGNOSTICS_TOPLEVEL_STATE_TOPIC_NAME = "diagnostics_toplevel_state";

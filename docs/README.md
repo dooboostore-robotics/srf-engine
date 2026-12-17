@@ -470,7 +470,7 @@ sequenceDiagram
 - One service name has **one** server only (a second registration throws).
 - If the request/response types differ from the server's, `ServiceTypeError`.
 - Calls are synchronous and the handler runs on **the calling thread**, so use an [action](#actions) for long-running work.
-- A service handler may call other services (it is not queued, so there is no deadlock — [map_catalog](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/map_catalog.md) does this).
+- A service handler may call other services (it is not queued, so there is no deadlock — [map_catalog](https://github.com/dooboostore-robotics/srf-map/blob/main/docs/map_catalog.md) does this).
 
 ---
 
@@ -607,7 +607,7 @@ SRF messages are plain C++ value types (`struct`s with defaults) that use **the 
 | std_srvs | `SetBoolRequest/Response`, `TriggerRequest/Response` |
 | SRF-specific | `MapMarker`, `MapZone`, `MapMarkers` ([map_marker](https://github.com/dooboostore-robotics/srf-map/blob/main/docs/map_marker.md)) |
 | control_msgs | [`msgs/control_msgs.hpp`](../include/srf_engine/msgs/control_msgs.hpp) (`follow_joint_trajectory`) |
-| nav2 / moveit | not in the engine: [srf-nav](https://github.com/dooboostore-robotics/srf-nav) (`srf_nav/msgs.hpp`, `srf_nav/map_srv.hpp`) and [srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation) (`srf_manipulation/msgs.hpp`) own them and register their wire codecs |
+| nav2 / moveit | not in the engine: [srf-nav](https://github.com/dooboostore-robotics/srf-nav) (`srf_nav/msgs.hpp`, `srf_map/map_srv.hpp`) and [srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation) (`srf_manipulation/msgs.hpp`) own them and register their wire codecs |
 
 ### Type names (`message_type_name`)
 

@@ -411,6 +411,51 @@ SRF_TEST(net_peer_topic_mesh_and_latched) {
   server.shutdown();
 }
 
+SRF_TEST(net_peer_relay_forgets_latched_of_a_gone_peer) {
+  // viz 같은 오래 사는 중계 peer 가, 끊긴 로봇의 latched 값 (slam_status) 을 나중에 붙은 새 로봇에게 다시 보내면 안 된다
+  srf_engine::Context::Options relay_options;
+  relay_options.network.name = "relay";
+  relay_options.network.host = "127.0.0.1";
+  relay_options.network.port = 0;
+  srf_engine::Context relay(relay_options);
+  relay.topics().subscribe<srf_engine::msgs::String>("slam_status", [](const srf_engine::msgs::String&) {}, srf_engine::QOS_LATCHED);
+  srf_engine::Context::Options robot_options;
+  robot_options.network.servers = {"127.0.0.1:" + std::to_string(relay.peer_network()->port())};
+  std::mutex mutex;
+  std::condition_variable cv;
+  const auto wait_for = [&](std::chrono::milliseconds limit, const std::function<bool()>& done) {
+    std::unique_lock<std::mutex> lock(mutex);
+    return cv.wait_for(lock, limit, done);
+  };
+  {
+    robot_options.network.name = "old_robot";
+    srf_engine::Context old_robot(robot_options);
+    old_robot.topics().publish("slam_status", srf_engine::msgs::String{"old"}, srf_engine::QOS_LATCHED);
+    robot_options.network.name = "watcher";
+    srf_engine::Context watcher(robot_options);
+    std::atomic<bool> seen{false};
+    watcher.topics().subscribe<srf_engine::msgs::String>("slam_status", [&](const srf_engine::msgs::String& m) {
+      if (m.data == "old") seen.store(true);
+      cv.notify_all();
+    }, srf_engine::QOS_LATCHED);
+    CHECK(wait_for(5s, [&] { return seen.load(); }));  // 살아 있는 동안은 중계된다
+    watcher.shutdown();
+    old_robot.shutdown();
+  }
+  CHECK(wait_for(5s, [&] { return relay.peer_network()->peer_endpoints().empty(); }));
+  robot_options.network.name = "new_robot";
+  srf_engine::Context new_robot(robot_options);
+  std::atomic<bool> stale{false};
+  new_robot.topics().subscribe<srf_engine::msgs::String>("slam_status", [&](const srf_engine::msgs::String& m) {
+    if (m.data == "old") stale.store(true);
+  }, srf_engine::QOS_LATCHED);
+  CHECK(wait_for(5s, [&] { return !new_robot.peer_network()->peer_endpoints().empty(); }));
+  std::this_thread::sleep_for(800ms);
+  CHECK(!stale.load());
+  new_robot.shutdown();
+  relay.shutdown();
+}
+
 SRF_TEST(net_peer_replays_latched_published_before_connect) {
   // 로봇이 먼저 뜨고 Viz가 나중에 붙는 실제 순서. map/robot_description은 연결 전에
   // 한 번만 발행되므로, 새 peer가 구독할 때 latched 캐시에서 재전송되어야 한다.

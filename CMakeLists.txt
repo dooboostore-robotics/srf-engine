@@ -27,6 +27,7 @@ find_package(Threads REQUIRED)
 find_package(ZLIB REQUIRED)  # topic_codec: depth(16UC1) 이미지를 선 위에서 압축
 
 add_library(srf_engine STATIC
+  src/cloud_io.cpp
   src/context.cpp
   src/executor.cpp
   src/app.cpp
@@ -87,6 +88,7 @@ if(SRF_BUILD_TESTS)
   add_executable(srf_engine_tests
     tests/test_main.cpp
     tests/test_topics.cpp
+    tests/test_cloud_io.cpp
     tests/test_timers.cpp
     tests/test_parameters.cpp
     tests/test_urdf.cpp
