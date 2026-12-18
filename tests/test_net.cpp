@@ -1410,6 +1410,26 @@ SRF_TEST(net_relay_false_keeps_robots_from_hearing_each_other_through_the_hub) {
   CHECK_EQ(0, robot_b_hears_robot_a(false));
 }
 
+// PublishTargetScope 안의 서비스 호출은 (대상을 따로 안 줘도) 그 App 의 서비스로 간다 — 같은 이름을 로봇 둘이 제공해도
+SRF_TEST(net_service_call_in_target_scope_reaches_the_chosen_app) {
+  using srf_engine::msgs::String;
+  srf_engine::Context hub(relay_options("callscope_hub"));
+  const auto port = hub.peer_network()->port();
+  srf_engine::Context a(relay_options("callscope_a", {port}));
+  srf_engine::Context b(relay_options("callscope_b", {port}));
+  auto sa = a.services().create_service<String, String>("callscope/who", [](const String&) { return String{"a"}; });
+  auto sb = b.services().create_service<String, String>("callscope/who", [](const String&) { return String{"b"}; });
+  const auto who = [&](const std::string& app) {
+    const srf_engine::net::detail::PublishTargetScope scope(srf_engine::net::app_named(app));
+    return hub.services().call<String, String>("callscope/who", String{}).data;
+  };
+  CHECK(eventually([&] { try { return who("callscope_b") == "b"; } catch (const std::exception&) { return false; } }));
+  for (int i = 0; i < 5; ++i) {
+    CHECK_EQ(std::string("a"), who("callscope_a"));
+    CHECK_EQ(std::string("b"), who("callscope_b"));
+  }
+}
+
 SRF_TEST(net_publish_to_reaches_only_the_chosen_app) {
   using srf_engine::msgs::String;
   srf_engine::Context r1(relay_options("pubto_r1"));

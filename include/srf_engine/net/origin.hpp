@@ -44,7 +44,8 @@ std::uint64_t& receiving_origin();
 // 콜백 · 핸들러가 도는 동안 message_origin() 이 돌려줄 값 (thread_local)
 std::uint64_t& handling_origin();
 void remember_app(std::uint64_t id, std::string name);
-// publish(..., to) 가 발행하는 동안만 거는 대상 (thread_local). PeerNetwork 의 발행 훅이 읽어 맞는 peer 에게만 보낸다
+// publish(..., to) 가 발행하는 동안만 거는 대상 (thread_local). PeerNetwork 의 발행 훅이 읽어 맞는 peer 에게만 보낸다.
+// 원격 서비스 · 액션 호출도 대상을 따로 안 주면 이 값을 쓴다 (웹 viz 가 "보는 로봇" 에게만 부를 때)
 AppFilter& publish_target();
 std::vector<std::pair<std::uint64_t, std::string>> known_apps();
 

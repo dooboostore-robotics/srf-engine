@@ -1310,7 +1310,9 @@ struct PeerNetwork::Impl {
   }
 
   std::any remote_call(const std::string& service, std::type_index request_type,
-                       const void* request, std::type_index response_type, const AppFilter& to) {
+                       const void* request, std::type_index response_type, const AppFilter& chosen) {
+    // 대상을 안 줬으면 지금 스레드의 대상 (PublishTargetScope — 웹 viz 가 "보는 로봇" 에게 보낼 때) 을 쓴다
+    const AppFilter to = chosen.any() ? detail::publish_target() : chosen;
     if (stopping.load()) {
       throw std::runtime_error("PeerNetwork가 종료됐다");
     }
