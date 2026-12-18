@@ -179,6 +179,43 @@ Only Active controllers receive `update(time, period)`. `time` is the node clock
 | `forward_command_controller/ForwardCommandController` | `ForwardCommandController` | `<joint>/position` for each joint |
 | `diff_drive_controller/DiffDriveController` | `DiffDriveController` | `<left>/velocity`, `<right>/velocity` |
 
+### Controller parameters
+
+All names are prefixed with the controller name (`<name>.`). (ro) = read-only after start.
+
+**DiffDriveController**
+
+| Name | Default | Description |
+|---|---|---|
+| `left_wheel`, `right_wheel` (ro) | `wheel_left_joint`, `wheel_right_joint` | Wheel joints (`position` state, `velocity` command) |
+| `cmd_vel_topic` (ro) | `cmd_vel` | Velocity command |
+| `odom_topic`, `odom_frame`, `base_frame` | `odom`, `odom`, `base_footprint` | Published odometry |
+| `wheel_separation`, `wheel_radius` | `0.288`, `0.033` (m, > 0) | Geometry |
+| `command_timeout` | `0.5` (s, > 0) | Older commands are treated as zero velocity |
+| `jump_threshold` | `1.0` (rad, > 0) | A larger wheel position change in one cycle is not integrated |
+| `odom_publish_rate` | `20.0` (Hz, > 0) | |
+| `publish_tf` | `false` | Also publish `odom` → base TF |
+| `pose_covariance_diagonal`, `twist_covariance_diagonal` | `[0.001, 0.001, 1e6, 1e6, 1e6, 0.01]` | 6 non-negative values |
+
+**JointTrajectoryController**
+
+| Name | Default | Description |
+|---|---|---|
+| `joints` (ro) | `[]` (required) | Controlled joints |
+| `action_name` (ro) | `follow_joint_trajectory` | Without a `/`, prefixed with `<name>/` |
+| `state_topic` | `<name>/state` | Desired / actual / error, about 10 Hz |
+| `command_topic` (ro) | `""` | If set, commands are published there as `JointState` (`QOS_COMMAND`) and no command interface is claimed, e.g. to feed a ForwardCommandController |
+| `goal_time_tolerance` | `0.5` (s, ≥ 0) | Extra time after the trajectory before it counts as finished |
+
+**ForwardCommandController**
+
+| Name | Default | Description |
+|---|---|---|
+| `joints` (ro) | `[]` (required) | Commanded joints |
+| `command_topic` (ro) | `arm_joint_command` | `JointState`; matched by `name`, or by order when `name` is empty |
+
+A message updates only the joints it contains; the others keep their last command. A joint that has had no command since activation is not written (a 4-joint arm command does not move the gripper to 0).
+
 ## Usage examples
 
 ### ① Owned mode (tests · simulator)

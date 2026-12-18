@@ -549,7 +549,7 @@ stateDiagram-v2
 
 ### Behavior you must know
 
-- **A server runs one goal at a time**, in order, on a dedicated worker thread. A new goal does not stop the current one; it waits at the back of the queue (no preemption).
+- **A server runs one goal at a time**, in order, on a dedicated worker thread. A new goal does not stop the current one; it waits at the back of the queue (no preemption). `ActionServer::pending()` is the number of accepted goals not started yet, so a running `execute` can see that a newer goal is waiting.
 - **Cancellation is cooperative.** `cancel_goal` only sets a flag; `execute` must check `is_cancel_requested()` and finish on its own. Canceling a goal that has not started yet ends it as `Canceled` without running it. Canceling a goal that does not exist (already finished) returns `false`.
 - If a cancel was requested, the status is `Canceled` even if `execute` returns a normal value; the returned value is included in the result.
 - If `execute` throws, the status is `Aborted` (no result value; the reason goes to stderr).
@@ -569,7 +569,7 @@ TF lives in [srf-tf](https://github.com/dooboostore-robotics/srf-tf): `srf_tf::B
 
 `srf_engine::math` in [`math.hpp`](../include/srf_engine/math.hpp): `from_yaw`, `yaw_of`, `from_rpy`, `to_rpy`, `from_axis_angle`, `multiply`, `rotate`, `normalize`, `conjugate`, `compose(outer, inner)`, `inverse`, `apply(t, point)`, `slerp`, `interpolate`, `kIdentity`.
 
-Topic name constants (`msgs.hpp`): `JOINT_STATES_TOPIC_NAME` (`joint_states`), `ROBOT_DESCRIPTION_TOPIC_NAME` (`robot_description`). `TF_TOPIC_NAME` and `TF_STATIC_TOPIC_NAME` are in srf-tf.
+Topic name constants (`msgs.hpp`): `JOINT_STATES_TOPIC_NAME` (`joint_states`), `ROBOT_DESCRIPTION_TOPIC_NAME` (`robot_description`), `POINTS_TOPIC_NAME` (`points`: the points seen now, `PointCloud2` in the sensor frame, the robot's own body removed), `MAP_SURFACE_TOPIC_NAME` (`map_surface`: accumulated 3D map surface, `map` frame), `MAP_SURFACE_LOADED_TOPIC_NAME` (`map_surface_loaded`: latched 3D surface of a loaded map, `map` frame; empty on unload). The engine only defines these names; the nodes that publish them are in other repos. `TF_TOPIC_NAME` and `TF_STATIC_TOPIC_NAME` are in srf-tf.
 
 ---
 
@@ -600,7 +600,7 @@ SRF messages are plain C++ value types (`struct`s with defaults) that use **the 
 | std_msgs | `Header`, `String`, `Bool`, `Empty` |
 | geometry_msgs | `Vector3`, `Point`, `PointStamped`, `Quaternion`, `Pose`, `Pose2D`, `PoseStamped`, `PoseWithCovariance(Stamped)`, `Twist`, `TwistStamped`, `TwistWithCovariance`, `Transform`, `TransformStamped` |
 | nav_msgs | `Odometry`, `Path`, `OccupancyGrid`, `MapMetaData` |
-| sensor_msgs | `LaserScan`, `JointState`, `Imu`, `Image` (`jpeg`, `rgb8`, `bgr8`, `16UC1`) |
+| sensor_msgs | `LaserScan`, `JointState`, `Imu`, `Image` (`jpeg`, `rgb8`, `bgr8`, `16UC1`), `PointCloud2` |
 | tf2_msgs | `TFMessage` |
 | diagnostic_msgs | `DiagnosticArray`, `DiagnosticStatus`, `KeyValue` |
 | rcl_interfaces | `Log`, parameter service messages ([`msgs/rcl_interfaces.hpp`](../include/srf_engine/msgs/rcl_interfaces.hpp)) |
@@ -608,6 +608,12 @@ SRF messages are plain C++ value types (`struct`s with defaults) that use **the 
 | SRF-specific | `MapMarker`, `MapZone`, `MapMarkers` ([map_marker](https://github.com/dooboostore-robotics/srf-map/blob/main/docs/map_marker.md)) |
 | control_msgs | [`msgs/control_msgs.hpp`](../include/srf_engine/msgs/control_msgs.hpp) (`follow_joint_trajectory`) |
 | nav2 / moveit | not in the engine: [srf-nav](https://github.com/dooboostore-robotics/srf-nav) (`srf_nav/msgs.hpp`, `srf_map/map_srv.hpp`) and [srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation) (`srf_manipulation/msgs.hpp`) own them and register their wire codecs |
+
+### Point clouds (`cloud_io.hpp`)
+
+- `read_cloud(cloud, points, colors)` needs `x`/`y`/`z` `FLOAT32` fields, little endian and enough data, else `false`. Without an `rgb` field the points are grey.
+- `make_cloud(points, colors, frame_id, stamp)` builds an unorganized cloud (`height` 1, `point_step` 16).
+- `write_ply(path, cloud)` writes binary little-endian PLY (`x y z` float, `red green blue` uchar) to a temporary file, then renames it. `read_ply` reads only that exact layout.
 
 ### Type names (`message_type_name`)
 

@@ -191,7 +191,7 @@ flowchart LR
 | Recovering the token from comparison timing (timing attack) | Constant-time comparison (`srf_engine::hash::equal`) |
 | Only one side sets a token and silently connects unauthenticated | Mismatched token settings are **rejected** ("상대가 토큰을 요구한다" — peer requires a token / "상대에 토큰이 설정되어 있지 않다" — peer has no token set) |
 | A different version misinterprets frames | Protocol version in hello; on mismatch, disconnect with a clear message |
-| Blowing up memory with a huge length | Frame length ≤ 4 MiB (`kMaxFrame`); fragment reassembly has the same cap |
+| Blowing up memory with a huge length | Frame length ≤ 32 MiB (`kMaxFrame`); fragment reassembly has the same cap |
 | A slow peer blocks the publisher forever | Send-queue cap (4096 frames · 64 MiB) + frames that can't be dropped wait at most 2 s ([section 8](#8-send-scheduling--two-queues-per-peer)) |
 
 ```mermaid
@@ -224,7 +224,7 @@ All integers are **little-endian**. Only **frames** flow over TCP.
 │ u32 length   │ u8 type  │ u16 topic_len│ topic (UTF-8) │ u8 kind  │ payload             │
 │ (bytes after)│          │              │               │          │ (varies by type)    │
 └──────────────┴──────────┴──────────────┴───────────────┴──────────┴─────────────────────┘
-  length ≤ 4 MiB (kMaxFrame)          topic: topic name · service name · control name (__hello …)
+  length ≤ 32 MiB (kMaxFrame)         topic: topic name · service name · control name (__hello …)
 ```
 
 | type | Name | Used for | payload |
@@ -336,6 +336,7 @@ flowchart TD
 - **Peers whose list hasn't arrived yet** (before `__discover`) get it anyway — so values sent right after connecting aren't missed.
 - **Latched (TransientLocal)**: values that must reach late joiners, like the map, robot model and `tf_static`. The last frames, up to the publisher's depth,
   are remembered and resent **the moment a peer newly subscribes** to that topic. Topics where each publisher sends a different message, like `tf_static`, all stay within the depth.
+  A latched frame **relayed** from another peer is kept per sending peer and discarded when that peer disconnects, so a later subscriber never receives stale values of a robot that is gone. It is not replayed back to the peer that sent it.
 - **receive_remap**: the remote `cmd_vel` is received locally as `cmd_vel_teleop` (when subscribing, it asks for the original name).
 
 ## 8. Send scheduling — two queues per peer
@@ -582,7 +583,8 @@ Inter-process round-trip (64 B) measured on the same machine in the same contain
 ## 17. Limitations
 
 - **No encryption** — the token is only access control. On public networks, run over a VPN or SSH tunnel.
-- **One message ≤ 4 MiB** (`kMaxFrame`; fragments have the same cap). Split larger data (raw point clouds, etc.) yourself.
+- **One message ≤ 32 MiB** (`kMaxFrame`; fragments have the same cap; sized so a full-density 3D map cloud fits in one frame). The sender drops a larger frame (counted as dropped, one warning per peer) and keeps the connection. Split larger data yourself.
+- **Strings inside messages** are `u16 length + bytes`; from 65535 bytes on, `u16 0xFFFF + u32 length + bytes` (`rpc_codec.hpp`). Peers built before this format cannot read such long strings.
 - **Listens on IPv4** (listen socket is AF_INET). The connecting side can reach IPv6 addresses via `getaddrinfo`.
 - **Beacons are broadcast** — visible only on the same subnet. For other networks, give the address directly.
 - **Services and actions are one hop** — they aren't relayed.

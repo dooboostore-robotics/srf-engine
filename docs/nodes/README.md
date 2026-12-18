@@ -46,9 +46,9 @@ flowchart LR
 
 | Node / module | Default name | Summary |
 |---|---|---|
-| [map_server](https://github.com/dooboostore-robotics/srf-map/blob/main/docs/map_server.md) (srf-nav) | `map_server` | Serves a yaml+PGM map on the `map` topic (latched); `load_map` and `unload_map` services |
-| [map_saver](https://github.com/dooboostore-robotics/srf-map/blob/main/docs/map_saver.md) (srf-nav) | `map_saver` | Saves the `map` topic as yaml+PGM via the `save_map` service |
-| [map_catalog](https://github.com/dooboostore-robotics/srf-map/blob/main/docs/map_catalog.md) (srf-nav) | `map_catalog` | Loads, saves, and deletes maps by name; switches SLAM mode; start marker; persists and restores the last map and pose |
+| [map_server](https://github.com/dooboostore-robotics/srf-map/blob/main/docs/map_server.md) (srf-map) | `map_server` | Serves a yaml+PGM map on the `map` topic (latched); `load_map` and `unload_map` services |
+| [map_saver](https://github.com/dooboostore-robotics/srf-map/blob/main/docs/map_saver.md) (srf-map) | `map_saver` | Saves the `map` topic as yaml+PGM via the `save_map` service |
+| [map_catalog](https://github.com/dooboostore-robotics/srf-map/blob/main/docs/map_catalog.md) (srf-map) | `map_catalog` | Loads, saves, and deletes maps by name; switches SLAM mode; start marker; persists and restores the last map and pose |
 | [map_marker](https://github.com/dooboostore-robotics/srf-map/blob/main/docs/map_marker.md) (srf-map) | `map_marker` | Map markers and zones (keepout, speed, …) in a single message; add/update/delete services; `markers.yaml` |
 | [map_io](https://github.com/dooboostore-robotics/srf-map/blob/main/docs/map_io.md) (srf-map) | (functions) | `load_map` / `save_map` — read and write the nav2 map file format |
 
