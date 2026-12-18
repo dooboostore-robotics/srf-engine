@@ -382,7 +382,7 @@ So it's off by default — turn it on for Wi-Fi robots.
 
 ## 9. Spreading across the fleet — relaying and loop prevention
 
-A received topic is republished locally, and that publish goes out again **to every peer except the one it came from**. So it reaches robots that aren't directly connected.
+A received topic frame is forwarded **as received** (no decode or re-encode) to every peer that subscribes to it, except the one it came from. It is decoded only when a local subscriber exists. So it reaches robots that aren't directly connected.
 
 ```mermaid
 flowchart LR
@@ -397,6 +397,23 @@ flowchart LR
 ```
 
 When robot1 publishes, the hub receives it and relays it to robot2 and robot3 (it doesn't send it back to robot1).
+
+### Subscriptions propagate — the robot sends once
+
+A peer's `__subscribe` to each neighbour lists its own subscriptions **plus every other neighbour's** (split horizon), each with a hop count, and is
+sent again only when it changes. So in a chain `A ← B ← C`, when C subscribes to A's camera, B asks A for it on C's behalf — even if nothing in B
+subscribes — and A sends each frame **once**, to B. B forwards it to C (and D, E, … if they are connected to B).
+
+```mermaid
+flowchart LR
+  A["robot A<br/>(Wi-Fi)"] -->|"camera, once"| B["PC B<br/>(wired)"]
+  B -->|"camera"| C["PC C"]
+  B -->|"camera"| D["PC D"]
+```
+
+This is how to keep a slow link (the robot's Wi-Fi) from carrying the same data once per viewer: **connect only one App to the robot, and
+connect the rest to that App.** If C is connected to both A and B, A sends to C directly too — the duplicate is dropped on arrival, but the
+Wi-Fi bandwidth is already spent.
 
 ### What about loops? — exactly once
 
@@ -425,7 +442,7 @@ sequenceDiagram
 - Only the same topic isn't sent back to the peer it came from — **replies and state** produced by that message do go to the sending peer
   (e.g. a `status` topic published after receiving a remote command).
 
-> What gets relayed is **topics**. Services and actions go **only to directly connected peers (one hop)** — see [section 10](#10-services--actions--parameters-rpc).
+> Services, actions and parameters are routed through middle peers too — see [section 10](#10-services--actions--parameters-rpc).
 
 ### Which App sent it
 
@@ -480,8 +497,15 @@ sequenceDiagram
 - **Actions**: the same `ActionServer` / `ActionClient` API. On the network they travel as the `<action>/send_goal` and `<action>/cancel_goal` **services** +
   `<action>/_action/event` **event frames** (feedback, result). Each action name needs a registered codec (goal · feedback · result) to go remote.
 - **Parameters**: the standard parameter services such as `<node>/get_parameters` and `set_parameters` take the same path (the web viewer's parameter panel).
-- **One hop**: a peer advertises **only its own process's services**, and ignores remote requests it has no local server for. Action events
-  received from the network aren't sent out again either. To use a service, connect directly to the process that hosts it.
+- **Routed through middle peers**: `__services` lists the App's own services (hop 0) **plus every service its other neighbours advertise**
+  (hop + 1), each with the owning App's id. A call goes to the neighbour with the fewest hops. A peer that receives a request for a service it
+  doesn't host relays it toward the owner with a fresh request id, and maps the response back to the caller. So in `A ← B ← C`, C can call A's
+  services, send goals to A's actions and set A's parameters.
+- **Action events** (feedback, result) carry `origin · seq` like topics, go only to subscribers and are relayed and deduplicated the same way.
+- **Hop limit**: subscriptions and services farther than `kMaxHops` (8) aren't advertised, and a request isn't relayed more than 8 times, so
+  nothing circles in a loop while advertisements settle.
+- Test: [`net_peer_relays_subscriptions_services_and_actions_through_a_middle_peer`](../tests/test_net.cpp) (chain `A ← B ← C`) and
+  [`net_peer_relay_ring_calls_service_once_and_late_subscriber_gets_latched`](../tests/test_net.cpp).
 
 ## 11. Handling by message kind at a glance
 
@@ -490,9 +514,9 @@ sequenceDiagram
 | Topic KEEP_LAST (sensors, commands) | subscribed peers | depth per topic, oldest dropped on overflow | yes (latest wins) | yes (once each via origin·seq) | don't get it |
 | Topic KEEP_ALL | subscribed peers | never dropped; when full, publisher waits up to 2 s | if the peer is blocked for over 2 s | yes | don't get it |
 | Latched topic (map, model, tf_static) | subscribed peers | same as KEEP_LAST | yes | yes | **resent** (depth frames) |
-| Service request/response | peers advertising the service | never dropped (2 s wait) | timeout (5 s) | no (one hop) | — |
-| Action goal/cancel | like services | | | no | — |
-| Action feedback/result | all connected peers | never dropped | | no | — |
+| Service request/response | the nearest peer advertising the service | never dropped (2 s wait) | timeout (5 s) | routed (up to 8 hops) | — |
+| Action goal/cancel | like services | | | routed | — |
+| Action feedback/result | subscribed peers | never dropped | | yes (once each via origin·seq) | — |
 | Control (`__hello` …) | that peer | never dropped | | no | sent again on reconnect |
 | Large frame (`> fragment_threshold`) | | large queue, 64 KiB fragments | if KEEP_LAST, large ones dropped first | yes | |
 
@@ -557,7 +581,8 @@ flowchart TB
 | "프로토콜 버전이 다르다" (protocol version differs) | build both sides from the same srf commit |
 | "상대가 토큰을 요구한다" (peer requires a token) / "토큰이 맞지 않는다" (token mismatch) | set the same `SRF_TOKEN` on both sides |
 | Topic doesn't arrive | Is it in `srf topic list --robot …`? Does my process **subscribe** to it? For a user type, is `register_topic_type` called on both sides (same kind)? Look for the "토픽 코덱이 없어" (no topic codec) warning in the log |
-| Service timeout | Are you connected **directly** to the process hosting the server (one hop)? For slow services, `rpc_timeout_sec` / `--timeout` |
+| Service timeout | Does a chain of connected Apps reach the process hosting the server (`srf graph` shows the links)? For slow services, `rpc_timeout_sec` / `--timeout` |
+| Robot Wi-Fi saturates with several viewers | Each directly connected subscriber gets its own copy. Connect one wired App to the robot and the viewers to it ([section 9](#subscriptions-propagate--the-robot-sends-once)) |
 | Commands are slow (together with a camera) | On Wi-Fi, enable `fragment_threshold` + `socket_send_buffer` together |
 | "보내기 큐가 가득 차 KEEP_ALL 프레임을 버린다" (send queue full, dropping KEEP_ALL frame) | the peer hasn't received for over 2 s — check the link and the peer's CPU |
 | Lots of traffic in a loop topology | Normal: the same message arrives by several paths and is dropped (`duplicates_dropped`). Use a star topology to reduce it |
@@ -587,7 +612,8 @@ Inter-process round-trip (64 B) measured on the same machine in the same contain
 - **Strings inside messages** are `u16 length + bytes`; from 65535 bytes on, `u16 0xFFFF + u32 length + bytes` (`rpc_codec.hpp`). Peers built before this format cannot read such long strings.
 - **Listens on IPv4** (listen socket is AF_INET). The connecting side can reach IPv6 addresses via `getaddrinfo`.
 - **Beacons are broadcast** — visible only on the same subnet. For other networks, give the address directly.
-- **Services and actions are one hop** — they aren't relayed.
+- **At most 8 hops** (`kMaxHops`) for subscriptions, services and relayed requests.
+- **No automatic topology** — each App connects where it is told (`servers`, `--robot auto` picks the robot itself). Keeping a slow link to one copy per topic is up to how Apps are connected ([section 9](#subscriptions-propagate--the-robot-sends-once)).
 - **Duplicate-detection window of 4096** — an extremely late copy that hasn't returned while one origin advances 4096 sequence numbers may be received again (this doesn't happen with real-world loop latencies).
 
 ---
