@@ -366,6 +366,14 @@ class TopicRegistry {
     detail::publish_to<T>(*state_, *channel, topic, message, qos);
   }
 
+  // 연결된 App 중 to (net::app_named · net::app_id) 에 맞는 peer 에게만 보낸다. 이 App 안의 구독자는 그대로 받는다.
+  //   shortcut: 직접 연결된 peer 만 맞춘다 (중계로 닿는 App 은 못 고른다) · latched 로 쌓아 두지 않는다 — 나중에 붙는 peer 에게 다시 보내지 않는다
+  template <class T>
+  void publish(const std::string& topic, T message, QoS qos, const net::AppFilter& to) {
+    const net::detail::PublishTargetScope scope(to);
+    publish<T>(topic, std::make_shared<const T>(std::move(message)), qos);
+  }
+
   template <class T>
   Publisher<T> create_publisher(const std::string& topic, QoS qos = QOS_DEFAULT) {
     std::lock_guard<std::mutex> lock(state_->mutex);

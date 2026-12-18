@@ -1360,3 +1360,76 @@ SRF_TEST(net_message_origin_names_the_sending_app) {
   client.shutdown();
   server.shutdown();
 }
+
+// 실제 구성: 로봇들이 가운데 viz (서버) 로 접속한다. 고른 로봇만 받고, viz 가 다른 로봇에게 되넘기지 않는다
+SRF_TEST(net_publish_to_reaches_only_the_chosen_app_when_robots_connect_to_the_server) {
+  using srf_engine::msgs::String;
+  srf_engine::Context v(relay_options("pubsrv_viz"));
+  const auto port = v.peer_network()->port();
+  srf_engine::Context r1(relay_options("pubsrv_r1", {port}));
+  srf_engine::Context r2(relay_options("pubsrv_r2", {port}));
+  std::atomic<int> got1{0}, got2{0};
+  auto s1 = r1.topics().subscribe<String>("pubsrv/cmd", [&](const String&) { ++got1; }, srf_engine::QOS_KEEP_ALL);
+  auto s2 = r2.topics().subscribe<String>("pubsrv/cmd", [&](const String&) { ++got2; }, srf_engine::QOS_KEEP_ALL);
+  CHECK(eventually([&] {
+    v.topics().publish("pubsrv/cmd", String{"warm"}, srf_engine::QOS_KEEP_ALL);
+    std::this_thread::sleep_for(30ms);
+    return got1 > 0 && got2 > 0;
+  }));
+  std::this_thread::sleep_for(200ms);
+  got1 = 0;
+  got2 = 0;
+  for (int i = 0; i < 3; ++i) v.topics().publish("pubsrv/cmd", String{"only-1"}, srf_engine::QOS_KEEP_ALL, srf_engine::net::app_named("pubsrv_r1"));
+  CHECK(eventually([&] { return got1 == 3; }));
+  std::this_thread::sleep_for(300ms);
+  CHECK_EQ(3, got1.load());
+  CHECK_EQ(0, got2.load());
+}
+
+// 가운데 App (viz) 이 relay=false 면 붙은 로봇끼리 토픽이 넘어가지 않는다 (relay=true 면 넘어간다 — 기본)
+static int robot_b_hears_robot_a(bool relay) {
+  using srf_engine::msgs::String;
+  auto hub_options = relay_options("relay_hub");
+  hub_options.network.relay = relay;
+  srf_engine::Context hub(hub_options);
+  const auto port = hub.peer_network()->port();
+  srf_engine::Context a(relay_options("relay_a", {port}));
+  srf_engine::Context b(relay_options("relay_b", {port}));
+  std::atomic<int> got{0};
+  auto sub = b.topics().subscribe<String>("relay/cmd_vel", [&](const String&) { ++got; }, srf_engine::QOS_KEEP_ALL);
+  for (int i = 0; i < 40; ++i) {  // 구독이 퍼질 시간을 준다
+    a.topics().publish("relay/cmd_vel", String{"x"}, srf_engine::QOS_KEEP_ALL);
+    std::this_thread::sleep_for(25ms);
+  }
+  std::this_thread::sleep_for(200ms);
+  return got.load();
+}
+
+SRF_TEST(net_relay_false_keeps_robots_from_hearing_each_other_through_the_hub) {
+  CHECK(robot_b_hears_robot_a(true) > 0);   // 기본: 중계한다
+  CHECK_EQ(0, robot_b_hears_robot_a(false));
+}
+
+SRF_TEST(net_publish_to_reaches_only_the_chosen_app) {
+  using srf_engine::msgs::String;
+  srf_engine::Context r1(relay_options("pubto_r1"));
+  srf_engine::Context r2(relay_options("pubto_r2"));
+  srf_engine::Context v(relay_options("pubto_viz", {r1.peer_network()->port(), r2.peer_network()->port()}));
+  std::atomic<int> got1{0}, got2{0};
+  auto s1 = r1.topics().subscribe<String>("pubto/cmd", [&](const String&) { ++got1; }, srf_engine::QOS_KEEP_ALL);
+  auto s2 = r2.topics().subscribe<String>("pubto/cmd", [&](const String&) { ++got2; }, srf_engine::QOS_KEEP_ALL);
+  CHECK(eventually([&] {  // 둘 다 구독이 알려질 때까지 (대상 없이)
+    v.topics().publish("pubto/cmd", String{"warm"}, srf_engine::QOS_KEEP_ALL);
+    std::this_thread::sleep_for(30ms);
+    return got1 > 0 && got2 > 0;
+  }));
+  std::this_thread::sleep_for(200ms);
+  got1 = 0;
+  got2 = 0;
+  for (int i = 0; i < 3; ++i) v.topics().publish("pubto/cmd", String{"only-1"}, srf_engine::QOS_KEEP_ALL, srf_engine::net::app_named("pubto_r1"));
+  v.topics().publish("pubto/cmd", String{"only-2"}, srf_engine::QOS_KEEP_ALL, srf_engine::net::app_id(r2.id()));
+  CHECK(eventually([&] { return got1 == 3 && got2 == 1; }));
+  std::this_thread::sleep_for(200ms);
+  CHECK_EQ(3, got1.load());
+  CHECK_EQ(1, got2.load());
+}

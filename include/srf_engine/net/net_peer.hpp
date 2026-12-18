@@ -32,6 +32,10 @@ struct PeerNetworkOptions {
   // 원격 서비스 호출 타임아웃 (초).
   double rpc_timeout_sec = 5.0;
 
+  // 받은 토픽을 다른 peer 에게 중계하고 (그쪽의 구독도 이어 알린다) 서로 닿게 하는가. 기본 켬.
+  //   끄면 이 App 은 연결된 peer 와만 직접 주고받는다 — 로봇 여러 대가 한 viz 에 붙을 때 viz 가 로봇끼리 토픽 (cmd_vel 등) 을 넘기지 않게.
+  bool relay = true;
+
   // 접근 토큰 (선택). 비우면 인증 없이 붙는다. 설정하면 같은 토큰을 가진 피어만 붙는다
   // (HMAC-SHA256 챌린지-응답이라 토큰 자체는 네트워크로 나가지 않는다). 통신 내용을 암호화하지는 않는다.
   std::string token;

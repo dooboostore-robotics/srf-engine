@@ -97,6 +97,13 @@ class Node {
     context_.topics().publish<T>(topic, std::move(message), qos);
   }
 
+  // 특정 App 에게만 (net::app_named("robot1") · net::app_id): 연결된 peer 중 맞는 것에게만 나간다
+  template <class T>
+  void publish(const std::string& topic, T message, QoS qos, const net::AppFilter& to) {
+    record_interface("publisher", topic, msgs::message_type_name<T>());
+    context_.topics().publish<T>(topic, std::move(message), qos, to);
+  }
+
   template <class T>
   void publish(const std::string& topic, std::shared_ptr<const T> message, QoS qos = QOS_DEFAULT) {
     record_interface("publisher", topic, msgs::message_type_name<T>());

@@ -1201,6 +1201,7 @@ struct PeerNetwork::Impl {
       snapshot = peers;
     }
     for (const auto& other : snapshot) {
+      if (!options.relay) break;  // 다른 peer 의 구독을 이 peer 에게 이어 알리지 않는다
       if (!other || other.get() == &peer || !other->usable()) continue;
       std::lock_guard<std::mutex> lock(other->subscription_mutex);
       for (const auto& [topic, hops] : other->subscription_hops) {
@@ -1238,6 +1239,7 @@ struct PeerNetwork::Impl {
 
   // 받은 피어 토픽 · 액션 이벤트 프레임을 그대로 (디코드 · 다시 인코드 없이) 원하는 다른 peer 들에게. latched 면 나중에 붙을 peer 를 위해 둔다
   void forward(const Peer& from, const std::shared_ptr<const Frame>& frame, const QoS& qos) {
+    if (!options.relay) return;  // 중계 안 함: 직접 연결된 쪽끼리만
     if (qos.latched()) {
       const std::size_t keep = qos.depth.value_or(kMaxQueue);
       std::lock_guard<std::mutex> lock(latched_mutex);
@@ -1531,7 +1533,8 @@ struct PeerNetwork::Impl {
     }
     // 피어가 없거나 아무도 이 토픽을 구독하지 않으면 직렬화/복사를 하지 않는다.
     // latched는 나중에 붙을 피어를 위해 캐시해야 하므로 항상 인코딩한다.
-    const bool is_latched = qos.latched();
+    const AppFilter& to = detail::publish_target();
+    const bool is_latched = qos.latched() && to.any();
     std::vector<std::shared_ptr<Peer>> snapshot;
     {
       std::lock_guard<std::mutex> lock(peers_mutex);
@@ -1543,6 +1546,9 @@ struct PeerNetwork::Impl {
     for (const auto& peer : snapshot) {
       if (!peer || !peer->usable()) {
         continue;
+      }
+      if (!to.any() && !(to.id != 0 ? peer->remote_id == to.id : peer->remote_name == to.name)) {
+        continue;  // publish(..., to): 고른 App 이 아니다
       }
       bool subscribed = true;
       {
@@ -1589,7 +1595,14 @@ struct PeerNetwork::Impl {
       }
     }
     for (const auto& peer : targets) {
-      peer->send(shared);
+      if (to.any()) {
+        peer->send(shared);
+        continue;
+      }
+      // 대상이 있는 명령: 토픽 이름 뒤에 받을 App 의 id 를 싣는다 — 받는 쪽이 내 것이 아니면 버리고 중계도 하지 않는다 (viz 가 다른 로봇에게 되넘기는 길을 막는다)
+      Frame addressed = *shared;
+      addressed.topic += '\0' + hex_id(peer->remote_id);
+      peer->send(std::make_shared<const Frame>(std::move(addressed)));
     }
   }
 
@@ -1810,6 +1823,12 @@ struct PeerNetwork::Impl {
     if (frame.type != kPeerTopic || frame.payload.size() < kQosHeaderSize) {
       return;
     }
+    bool addressed = false;  // "토픽\0id": 그 id 의 App 만 받는다. 내 것이 아니면 버린다
+    if (const auto nul = frame.topic.find('\0'); nul != std::string::npos) {
+      if (frame.topic.compare(nul + 1, std::string::npos, hex_id(origin_id)) != 0) return;
+      frame.topic.resize(nul);
+      addressed = true;
+    }
     // 고리로 돌아 다시 온 것·내가 보낸 것이 되돌아온 것은 버린다 (다른 길로 먼저 받았다)
     {
       const auto [origin, seq] = read_origin(frame);
@@ -1823,7 +1842,7 @@ struct PeerNetwork::Impl {
     const QoS qos = read_qos(frame);
     const auto [origin, seq] = read_origin(frame);
     const auto shared = std::make_shared<const Frame>(std::move(frame));
-    forward(peer, shared, qos);
+    if (!addressed) forward(peer, shared, qos);  // 특정 App 에게 온 것은 더 넘기지 않는다
     if (!qos.latched() && !locally_subscribed(shared->topic)) {
       return;
     }

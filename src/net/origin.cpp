@@ -20,6 +20,10 @@ std::uint64_t& handling_origin() {
   thread_local std::uint64_t id = 0;
   return id;
 }
+AppFilter& publish_target() {
+  thread_local AppFilter to;
+  return to;
+}
 void remember_app(std::uint64_t id, std::string name) {
   if (id == 0) return;
   std::lock_guard<std::mutex> lock(g_names_mutex);
