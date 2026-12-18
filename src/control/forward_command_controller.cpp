@@ -1,6 +1,8 @@
 #include "srf_engine/control/forward_command_controller.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <utility>
 
 #include "srf_engine/qos.hpp"
@@ -38,12 +40,13 @@ bool ForwardCommandController::on_init(ControllerContext& context) {
 bool ForwardCommandController::on_activate() {
   std::lock_guard<std::mutex> lock(mutex_);
   has_pending_ = false;
-  pending_.assign(joints_.size(), 0.0);
+  pending_.assign(joints_.size(), std::numeric_limits<double>::quiet_NaN());  // NaN = 아직 명령이 없다
   return true;
 }
 
 void ForwardCommandController::on_command(const msgs::JointState& message) {
-  std::vector<double> values(joints_.size(), 0.0);
+  // 메시지에 없는 관절은 그대로 둔다 (NaN). 0 으로 채우면 팔 4 관절만 보낸 명령이 그리퍼를 0 으로 보낸다
+  std::vector<double> values(joints_.size(), std::numeric_limits<double>::quiet_NaN());
   bool any = false;
   if (message.name.empty()) {
     for (std::size_t i = 0; i < std::min(joints_.size(), message.position.size()); ++i) {
@@ -65,7 +68,10 @@ void ForwardCommandController::on_command(const msgs::JointState& message) {
     return;
   }
   std::lock_guard<std::mutex> lock(mutex_);
-  pending_ = std::move(values);
+  pending_.resize(joints_.size(), std::numeric_limits<double>::quiet_NaN());
+  for (std::size_t i = 0; i < values.size(); ++i) {
+    if (!std::isnan(values[i])) pending_[i] = values[i];
+  }
   has_pending_ = true;
 }
 
@@ -82,7 +88,7 @@ void ForwardCommandController::update(double time, double period) {
     has_pending_ = false;
   }
   for (std::size_t i = 0; i < joints_.size() && i < values.size(); ++i) {
-    joints_[i].command->set(values[i]);
+    if (!std::isnan(values[i])) joints_[i].command->set(values[i]);
   }
 }
 

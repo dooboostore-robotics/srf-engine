@@ -125,9 +125,9 @@ bool ControlManager::start(bool run_loop) {
 
 void ControlManager::stop() {
   if (hook_) {
-    std::lock_guard<std::mutex> lock(hook_->mutex);  // 돌고 있는 poll 이 끝나길 기다렸다가 끊는다
-    hook_->owner = nullptr;
-    hook_.reset();
+    const auto hook = std::move(hook_);  // 잠근 채로 마지막 소유를 놓으면 잠긴 mutex 가 사라진다: 풀고 나서 놓는다
+    std::lock_guard<std::mutex> lock(hook->mutex);  // 돌고 있는 poll 이 끝나길 기다렸다가 끊는다
+    hook->owner = nullptr;
   }
   {
     std::lock_guard<std::mutex> lock(mutex_);

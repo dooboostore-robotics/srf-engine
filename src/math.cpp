@@ -26,8 +26,9 @@ msgs::Quaternion multiply(const msgs::Quaternion& a, const msgs::Quaternion& b) 
 }
 
 msgs::Vector3 rotate(const msgs::Quaternion& q, const msgs::Vector3& v) {
-  const msgs::Quaternion r = multiply(multiply(q, msgs::Quaternion{v.x, v.y, v.z, 0.0}), conjugate(q));
-  return {r.x, r.y, r.z};
+  // q v q* 를 풀어 쓴 식: v + 2w (u × v) + 2 u × (u × v), u = (q.x, q.y, q.z). 쿼터니언 곱 두 번보다 곱셈이 절반이다 (점 구름은 점마다 부른다)
+  const double tx = 2.0 * (q.y * v.z - q.z * v.y), ty = 2.0 * (q.z * v.x - q.x * v.z), tz = 2.0 * (q.x * v.y - q.y * v.x);
+  return {v.x + q.w * tx + (q.y * tz - q.z * ty), v.y + q.w * ty + (q.z * tx - q.x * tz), v.z + q.w * tz + (q.x * ty - q.y * tx)};
 }
 
 msgs::Quaternion from_axis_angle(const msgs::Vector3& axis, double angle) {

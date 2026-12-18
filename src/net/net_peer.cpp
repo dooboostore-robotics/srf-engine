@@ -315,6 +315,7 @@ struct Peer : public std::enable_shared_from_this<Peer> {
   std::atomic<double> tx_rate{0.0}, rx_rate{0.0};  // 바이트/초 (지난 구간)
   std::uint64_t tx_seen = 0, rx_seen = 0;           // 지난 구간 끝의 누적 (reap 스레드만)
   bool warned_backpressure = false;
+  bool warned_oversize = false;
   bool writing = false;                 // 누군가(발행 스레드 또는 쓰기 스레드) 소켓에 쓰는 중
   std::chrono::steady_clock::time_point last_direct_write{};
   std::vector<std::uint8_t> pending;    // 직접 쓰기에서 소켓 버퍼가 차 못 보낸 나머지 (가장 먼저 보낸다)
@@ -1051,8 +1052,11 @@ struct PeerNetwork::Impl {
         reject(peer, "상대에 토큰이 설정되어 있지 않다");
         return;
       }
-      peer.remote_name = fields["name"];
-      peer.remote_id = std::strtoull(fields["id"].c_str(), nullptr, 10);  // 없으면 0 (= 모름)
+      {
+        std::lock_guard<std::mutex> lock(peers_mutex);  // graph_json · peers() 가 이 잠금 안에서 읽는다 (접속하는 순간과 겹치면 깨진 문자열)
+        peer.remote_name = fields["name"];
+        peer.remote_id = std::strtoull(fields["id"].c_str(), nullptr, 10);  // 없으면 0 (= 모름)
+      }
       peer.hello_ok = true;
       if (!options.token.empty()) {
         // 토큰 자체는 보내지 않는다: HMAC-SHA256(토큰, 역할 + 상대 nonce)로 안다는 것만 보인다. 역할을 넣어, 우리 nonce 를 다른 연결의
@@ -1838,7 +1842,10 @@ struct PeerNetwork::Impl {
       topic = remapped->second;
     }
     ReceiveGuard guard(&peer, topic, origin, seq);
-    codec->publish(context.topics(), topic, message, qos);
+    try {
+      codec->publish(context.topics(), topic, message, qos);
+    } catch (const std::exception&) {  // 같은 이름을 다른 타입으로 쓰는 프로세스 · 종료 중: 그 메시지만 버린다 (읽기 스레드가 죽으면 프로세스가 죽는다)
+    }
   }
 };
 
@@ -1922,6 +1929,16 @@ void Peer::send(std::shared_ptr<const Frame> frame, bool wait) {
   {
     std::unique_lock<std::mutex> lock(queue_mutex);
     if (!alive.load()) {
+      return;
+    }
+    if (4 + frame->topic.size() + frame->payload.size() > kMaxFrame) {
+      // 쓰기까지 가면 연결이 닫히고, latched 면 다시 붙을 때마다 또 닫힌다: 이 프레임만 버린다
+      ++dropped;
+      if (!warned_oversize) {
+        warned_oversize = true;
+        system_log(LogLevel::Warn, "srf.net", "%s: %s 프레임이 %zu 바이트 — 한 프레임 상한 (%u) 을 넘어 버린다", endpoint.c_str(),
+                   frame->topic.c_str(), frame->payload.size(), kMaxFrame);
+      }
       return;
     }
     const std::size_t keep = queue_keep(*frame);

@@ -170,8 +170,13 @@ std::vector<double> JointTrajectoryController::sample(double elapsed) const {
     return position;
   }
   const auto& times = trajectory_.times;
-  if (elapsed <= times.front()) {
-    return trajectory_.positions[0];
+  if (elapsed <= times.front()) {  // positions 는 [관절][점] 이다: 관절마다 첫 점
+    std::vector<double> first;
+    first.reserve(trajectory_.positions.size());
+    for (const auto& joint : trajectory_.positions) {
+      first.push_back(joint.front());
+    }
+    return first;
   }
   if (elapsed >= times.back()) {
     std::vector<double> last;

@@ -235,11 +235,11 @@ void Node::shutdown() {
     timer.cancel();
   }
   timers_.clear();
-  // 아직 도는 콜백이 노드 멤버를 만지고 있을 수 있다 (소멸자에서 멤버를 지우기 전에 기다린다).
-  strand_->wait_idle(2.0);
-  for (auto& subscription : subscriptions_) {
+  for (auto& subscription : subscriptions_) {  // 먼저 끊는다: 기다린 뒤에 끊으면 그 사이에 온 메시지의 콜백이 또 줄을 선다
     subscription->cancel();
   }
+  // 아직 도는 콜백이 노드 멤버를 만지고 있을 수 있다 (소멸자에서 멤버를 지우기 전에 기다린다).
+  strand_->wait_idle(2.0);
   subscriptions_.clear();
   for (auto& service : services_) {
     service.destroy();

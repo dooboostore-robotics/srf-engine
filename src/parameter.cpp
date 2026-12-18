@@ -96,7 +96,7 @@ void ParameterManager::set_node_overrides(const std::string& node, std::map<std:
   }
 }
 
-ParameterManager::Entry ParameterManager::find_entry(const std::string& node, const std::string& name) const {
+const ParameterManager::Entry& ParameterManager::find_entry(const std::string& node, const std::string& name) const {
   auto node_it = entries_.find(node);
   if (node_it != entries_.end()) {
     auto value_it = node_it->second.find(name);

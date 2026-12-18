@@ -249,6 +249,23 @@ SRF_TEST(control_manager_jsb_jtc_and_switch) {
            std::any_cast<srf_engine::msgs::control::FollowJointTrajectoryResult>(result.result).error_code);
   CHECK(wait_until([&] { return std::abs(hardware->command("joint1") - 0.4) < 1e-6; }, 2.0));
 
+  // 첫 점이 0 초가 아닌 궤적: 그 전까지는 관절마다 자기 첫 점이다 (예전에는 1 번 관절의 점들을 관절 순서로 냈다 → joint2 가 0.35)
+  {
+    srf_engine::msgs::control::FollowJointTrajectoryGoal late;
+    late.trajectory.header = srf_engine::msgs::Header{context.now(), "base_link"};
+    late.trajectory.joint_names = goal.trajectory.joint_names;
+    late.trajectory.points.resize(2);
+    late.trajectory.points[0].positions = {0.3, -0.5, 0.2, 0.1, 0.0};
+    late.trajectory.points[0].time_from_start = 0.4;
+    late.trajectory.points[1].positions = {0.35, -0.5, 0.2, 0.1, 0.0};
+    late.trajectory.points[1].time_from_start = 0.5;
+    late.goal_time_tolerance = 0.2;
+    const auto late_handle = client.send_goal(late);
+    CHECK(!wait_until([&] { return std::abs(hardware->command("joint2") - 0.35) < 1e-6; }, 0.3));
+    CHECK(late_handle->result(5.0).status == srf_engine::GoalStatus::Succeeded);
+    CHECK(std::abs(hardware->command("joint2") + 0.5) < 1e-6);
+  }
+
   // JTC가 command interface를 잡고 있는 동안 forward controller를 켜면 충돌한다.
   CHECK(!manager.switch_controller({"arm_command_controller"}, {}, 1));
   CHECK(manager.state_of("arm_command_controller") ==

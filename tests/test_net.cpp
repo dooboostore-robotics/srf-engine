@@ -88,6 +88,27 @@ SRF_TEST(net_message_codec_roundtrip) {
   CHECK_EQ(std::string("map"), typed->header.frame_id);
 }
 
+// 64 KiB 넘는 문자열 (큰 URDF) 도 잘리지 않고, 짧은 문자열의 선 위 모양은 그대로 (u16 길이)
+SRF_TEST(net_long_string_is_not_truncated) {
+  const auto* codec = srf_engine::net::find_topic_type(std::type_index(typeid(srf_engine::msgs::String)));
+  CHECK(codec != nullptr);
+  for (const std::size_t size : {std::size_t{3}, std::size_t{65534}, std::size_t{65535}, std::size_t{200000}}) {
+    const srf_engine::msgs::String text{std::string(size, 'x') + "end"};
+    srf_engine::net::RpcWriter writer;
+    codec->encode(writer, &text);
+    const auto decoded = codec->decode(writer.data.data(), writer.data.size());
+    CHECK(decoded != nullptr);
+    if (decoded != nullptr) {
+      CHECK(std::static_pointer_cast<const srf_engine::msgs::String>(decoded)->data == text.data);
+    }
+    CHECK(codec->decode(writer.data.data(), writer.data.size() - 1) == nullptr);
+  }
+  srf_engine::net::RpcWriter small;
+  small.str("abc");
+  CHECK_EQ(5U, small.data.size());
+  CHECK_EQ(3, static_cast<int>(small.data[0]));
+}
+
 // depth(16UC1) 는 선 위에서만 zlib 으로 줄고, 받으면 원래 16UC1 그대로
 SRF_TEST(net_depth_image_is_compressed_on_the_wire) {
   srf_engine::msgs::Image depth;
@@ -288,6 +309,45 @@ SRF_TEST(net_peer_large_latched_map_roundtrip) {
   std::unique_lock<std::mutex> lock(mutex);
   CHECK(cv.wait_for(lock, 3s, [&] { return got_map.load(); }));
   lock.unlock();
+  client_context.shutdown();
+  server_context.shutdown();
+}
+
+// 보낼 수 없는 크기 (kMaxFrame 초과) 의 latched 지도가 있어도 연결은 그대로여야 한다: 닫히면 다시 붙을 때마다 또 닫힌다
+SRF_TEST(net_peer_oversize_frame_does_not_close_the_link) {
+  srf_engine::Context server_context(peer_server_options("robot"));
+  srf_engine::msgs::OccupancyGrid map;
+  map.header = srf_engine::msgs::Header{2.0, "map"};
+  map.info.resolution = 0.05;
+  map.info.width = 2200;
+  map.info.height = 2200;
+  map.data.resize(2200U * 2200U);
+  std::uint32_t seed = 1;
+  for (auto& cell : map.data) {  // 압축되지 않게
+    seed = seed * 1664525U + 1013904223U;
+    cell = static_cast<std::int8_t>(seed >> 24);
+  }
+  server_context.topics().publish("map", map, srf_engine::QOS_LATCHED);
+
+  srf_engine::Context client_context(peer_client_options("viz", server_context.peer_network()->port()));
+  std::atomic<int> got{0};
+  client_context.topics().subscribe<srf_engine::msgs::OccupancyGrid>("map", [](const srf_engine::msgs::OccupancyGrid&) {},
+                                                                     srf_engine::QOS_LATCHED);
+  client_context.topics().subscribe<srf_engine::msgs::Twist>("small", [&](const srf_engine::msgs::Twist&) { ++got; });
+  // 첫 메시지가 건너갈 때까지 (붙고 구독이 건너간 뒤 = latched 지도를 보내려 한 뒤) 보낸다. 그 뒤 20 개는 하나도 빠지면 안 된다
+  for (int i = 0; i < 500 && got.load() == 0; ++i) {
+    server_context.topics().publish("small", srf_engine::msgs::Twist{});
+    std::this_thread::sleep_for(20ms);
+  }
+  CHECK(got.load() > 0);
+  std::this_thread::sleep_for(200ms);  // 가는 중이던 것이 다 닿게
+  const int before = got.load();
+  for (int i = 0; i < 20; ++i) {
+    server_context.topics().publish("small", srf_engine::msgs::Twist{});
+    std::this_thread::sleep_for(20ms);
+  }
+  for (int i = 0; i < 250 && got.load() < before + 20; ++i) std::this_thread::sleep_for(20ms);
+  CHECK_EQ(before + 20, got.load());
   client_context.shutdown();
   server_context.shutdown();
 }

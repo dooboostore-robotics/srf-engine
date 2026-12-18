@@ -187,7 +187,7 @@ class ParameterManager {
   };
 
   void publish_event(const ParameterEvent& event) const;
-  [[nodiscard]] Entry find_entry(const std::string& node, const std::string& name) const;
+  [[nodiscard]] const Entry& find_entry(const std::string& node, const std::string& name) const;  // mutex_ 를 잡고 부른다
 
   mutable std::mutex mutex_;
   Overrides overrides_;

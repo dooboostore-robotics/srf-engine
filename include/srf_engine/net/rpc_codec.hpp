@@ -34,10 +34,15 @@ class RpcWriter {
   // 배열을 한 번에 (scan ranges, 공분산 등). 와이어는 원소를 차례로 쓴 것과 같다.
   void f32s(const float* values, std::size_t count) { put_array(values, count); }
   void f64s(const double* values, std::size_t count) { put_array(values, count); }
+  // 길이 u16 + 바이트. 65535 바이트부터는 u16 0xFFFF + 길이 u32 + 바이트 (예전에는 말없이 65535 에서 잘랐다 — 큰 URDF · JSON)
   void str(const std::string& value) {
-    const auto length = static_cast<std::uint16_t>(std::min<std::size_t>(value.size(), 65535));
-    u16(length);
-    data.insert(data.end(), value.begin(), value.begin() + static_cast<std::ptrdiff_t>(length));
+    if (value.size() < 0xFFFF) {
+      u16(static_cast<std::uint16_t>(value.size()));
+    } else {
+      u16(0xFFFF);
+      u32(static_cast<std::uint32_t>(value.size()));
+    }
+    data.insert(data.end(), value.begin(), value.end());
   }
   void bytes(const std::uint8_t* pointer, std::size_t count) {
     data.insert(data.end(), pointer, pointer + count);
@@ -103,7 +108,10 @@ class RpcReader {
   float f32() { return std::bit_cast<float>(u32()); }
   double f64() { return std::bit_cast<double>(u64()); }
   std::string str() {
-    const std::uint16_t length = u16();
+    std::size_t length = u16();
+    if (length == 0xFFFF) {
+      length = u32();
+    }
     if (!ok_ || !need(length)) {
       return {};
     }

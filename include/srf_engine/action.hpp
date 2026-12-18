@@ -105,6 +105,12 @@ class ActionServer {
 
   [[nodiscard]] const std::string& name() const { return name_; }
 
+  // 받았지만 아직 실행을 시작하지 않은 goal 수 (실행 중인 goal 이 "뒤에 새 goal 이 와 있나" 를 볼 때)
+  [[nodiscard]] std::size_t pending() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return queue_.size();
+  }
+
   void shutdown() {
     if (stopping_.exchange(true)) {
       return;
