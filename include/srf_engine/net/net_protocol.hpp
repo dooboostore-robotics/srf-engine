@@ -25,6 +25,7 @@ constexpr std::uint8_t kFrameRpcRequest = 5;
 constexpr std::uint8_t kFrameRpcResponse = 6;
 constexpr std::uint8_t kFrameActionEvent = 7;
 constexpr std::uint8_t kFramePeerFragment = 8;  // 큰 프레임의 조각
+constexpr std::uint8_t kFramePeerTopicPacked = 9;  // 피어 토픽의 본문을 zlib 으로 압축한 것 (QoS 헤더는 그대로) — 받는 쪽이 kFramePeerTopic 으로 되돌린다
 constexpr std::uint32_t kMaxFrame = 32u * 1024u * 1024u;  // 원본 밀도의 3D 지도 (map_surface_loaded, 5 mm 칸 ~ 200만 점) 가 한 장으로 간다
 
 enum class Kind : std::uint8_t {

@@ -248,6 +248,62 @@ SRF_TEST(net_peer_roundtrip_topics_and_teleop) {
   server_context.shutdown();
 }
 
+// 압축은 무손실이어야 한다: 한쪽만 켜도, 압축이 잘 되는 본문 · 안 되는 본문 · 작은 본문 모두 원본 바이트 그대로 도착한다.
+static void compressed_roundtrip(int server_level, int client_level) {
+  auto server_options = peer_server_options("robot");
+  server_options.network.compression_level = server_level;
+  srf_engine::Context server_context(server_options);
+  auto client_options = peer_client_options("viz", server_context.peer_network()->port());
+  client_options.network.compression_level = client_level;
+  srf_engine::Context client_context(client_options);
+
+  std::string squeezable(200000, 'a'), noise(50000, ' ');
+  std::uint32_t state = 12345;
+  for (std::size_t i = 0; i < squeezable.size(); ++i) squeezable[i] = static_cast<char>('a' + (i / 7) % 5);
+  for (auto& c : noise) c = static_cast<char>((state = state * 1664525u + 1013904223u) >> 24);  // 거의 안 줄어든다
+  const std::string tiny = "작다";
+
+  std::mutex mutex;
+  std::condition_variable cv;
+  std::map<std::string, std::string> got;
+  for (const char* topic : {"big", "noise", "tiny"}) {
+    for (auto* context : {&client_context, &server_context}) {
+      context->topics().subscribe<srf_engine::msgs::String>(
+          std::string(topic) + (context == &client_context ? "_c" : "_s"),
+          [&, topic, context](const srf_engine::msgs::String& message) {
+            std::lock_guard<std::mutex> lock(mutex);
+            got[std::string(topic) + (context == &client_context ? "_c" : "_s")] = message.data;
+            cv.notify_all();
+          },
+          srf_engine::QOS_SENSOR_DATA);
+    }
+  }
+  std::unique_lock<std::mutex> lock(mutex);
+  const auto done = [&] { return got.size() == 6; };
+  for (int i = 0; i < 40 && !done(); ++i) {  // 구독이 서로 알려질 때까지 되풀이해서 낸다
+    lock.unlock();
+    for (const auto& [name, text] : {std::pair<const char*, const std::string&>{"big", squeezable}, {"noise", noise}, {"tiny", tiny}}) {
+      server_context.topics().publish(std::string(name) + "_c", srf_engine::msgs::String{text}, srf_engine::QOS_SENSOR_DATA);
+      client_context.topics().publish(std::string(name) + "_s", srf_engine::msgs::String{text}, srf_engine::QOS_SENSOR_DATA);
+    }
+    lock.lock();
+    cv.wait_for(lock, 100ms, done);
+  }
+  CHECK(done());
+  CHECK(got["big_c"] == squeezable);
+  CHECK(got["big_s"] == squeezable);
+  CHECK(got["noise_c"] == noise);
+  CHECK(got["noise_s"] == noise);
+  CHECK(got["tiny_c"] == tiny);
+  CHECK(got["tiny_s"] == tiny);
+  lock.unlock();
+  client_context.shutdown();
+  server_context.shutdown();
+}
+
+SRF_TEST(net_peer_compression_is_lossless_both_sides) { compressed_roundtrip(6, 1); }
+SRF_TEST(net_peer_compression_is_lossless_one_side) { compressed_roundtrip(9, 0); }
+
 SRF_TEST(net_peer_teleop_receive_remap) {
   // 로봇은 원격 cmd_vel을 cmd_vel_teleop으로 받는다 (default-ws/engine/main.cpp와 같은 설정).
   auto server_options = peer_server_options("robot");

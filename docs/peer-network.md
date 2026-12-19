@@ -568,6 +568,8 @@ flowchart TB
 | `receive_remap` | `{}` | remote topic name → local name |
 | `rpc_timeout_sec` | `5.0` | how long to wait for a remote service response |
 | `token` | `""` | access token. Both sides must match to connect |
+| `compression_level` | `5` (0 = off) | lossless zlib of each topic body on the link (1 = fast … 9 = small). The receiver restores the exact original bytes (size and zlib checksum are verified; a mismatch drops the link, never delivers a corrupt message). Frames that do not shrink go uncompressed; a peer that cannot unpack (no `pack=1` in its hello) gets none. Helps on slow links (WiFi, remote) with big topics (maps, point clouds); on fast wired/loopback it only costs CPU |
+| `compression_min_size` | `1024` | topic bodies smaller than this (bytes) are not compressed |
 | `fragment_threshold` | `0` (off) | frames larger than this are split into 64 KiB fragments (e.g. `128 * 1024`) |
 | `socket_send_buffer` | `0` (OS default) | kernel send buffer (e.g. `128 * 1024`; enable together with fragmenting) |
 | `announce` | `true` | UDP beacon every 1 s |

@@ -11,6 +11,8 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <zlib.h>
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -56,6 +58,7 @@ namespace {
 //     중계되므로(사슬·별 구성에서 전체로 퍼진다) 고리(A–B–C–A)에서 같은 메시지가 계속 돌 수 있다 →
 //     이미 본 (origin, seq)와 자기 origin 이 되돌아온 것은 버린다. 중계할 때는 원래 origin·seq 를 그대로.
 constexpr std::uint8_t kPeerTopic = kFramePeerTopic;
+constexpr std::uint8_t kPeerTopicPacked = kFramePeerTopicPacked;
 constexpr std::size_t kQosHeaderSize = 15;
 constexpr std::size_t kSeenPerOrigin = 4096;  // origin 마다 기억하는 최근 순번 수 (그보다 늦게 도는 중복은 없다고 본다)
 constexpr std::uint8_t kPeerControl = kFramePeerControl;
@@ -252,9 +255,50 @@ QoS read_qos(const Frame& frame) {
              latched ? Durability::TransientLocal : Durability::Volatile};
 }
 
+// 토픽 본문 압축: payload = [QoS 헤더 (그대로)] [u32 원래 본문 크기] [zlib]. 작아지지 않으면 원래 프레임을 돌려준다.
+//   헤더를 그대로 두는 것은 보내기 큐 (queue_keep) · 중계 (origin · seq) 가 압축을 풀지 않고 헤더를 읽기 때문이다.
+std::shared_ptr<const Frame> pack_frame(const std::shared_ptr<const Frame>& frame, int level, std::size_t min_size) {
+  if (frame->type != kPeerTopic || frame->payload.size() < kQosHeaderSize + std::max<std::size_t>(min_size, 1)) {
+    return frame;
+  }
+  const std::size_t body = frame->payload.size() - kQosHeaderSize;
+  uLongf size = compressBound(static_cast<uLong>(body));
+  Frame out;
+  out.type = kPeerTopicPacked;
+  out.topic = frame->topic;
+  out.kind = frame->kind;
+  out.payload.resize(kQosHeaderSize + 4 + size);
+  std::copy(frame->payload.begin(), frame->payload.begin() + kQosHeaderSize, out.payload.begin());
+  for (int i = 0; i < 4; ++i) out.payload[kQosHeaderSize + static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(body >> (8 * i));
+  if (compress2(out.payload.data() + kQosHeaderSize + 4, &size, frame->payload.data() + kQosHeaderSize, static_cast<uLong>(body), level) != Z_OK ||
+      4 + size >= body) {
+    return frame;
+  }
+  out.payload.resize(kQosHeaderSize + 4 + size);
+  return std::make_shared<const Frame>(std::move(out));
+}
+
+// pack_frame 의 반대: 원래 프레임으로 되돌린다. 크기 · zlib 체크섬이 맞지 않으면 false (깨진 본문을 구독자에게 주지 않는다).
+bool unpack_frame(Frame& frame) {
+  if (frame.payload.size() < kQosHeaderSize + 4) return false;
+  std::size_t raw = 0;
+  for (int i = 0; i < 4; ++i) raw |= static_cast<std::size_t>(frame.payload[kQosHeaderSize + static_cast<std::size_t>(i)]) << (8 * i);
+  if (raw > kMaxFrame) return false;
+  std::vector<std::uint8_t> out(kQosHeaderSize + raw);
+  std::copy(frame.payload.begin(), frame.payload.begin() + kQosHeaderSize, out.begin());
+  uLongf size = static_cast<uLongf>(raw);
+  if (uncompress(out.data() + kQosHeaderSize, &size, frame.payload.data() + kQosHeaderSize + 4,
+                 static_cast<uLong>(frame.payload.size() - kQosHeaderSize - 4)) != Z_OK || size != raw) {
+    return false;
+  }
+  frame.payload = std::move(out);
+  frame.type = kPeerTopic;
+  return true;
+}
+
 // 보내기 큐에 같은 토픽을 몇 개까지 둘지 = 발행자 depth (KEEP_LAST). 0이면 제한 없음.
 std::size_t queue_keep(const Frame& frame) {
-  if (frame.type != kPeerTopic || frame.payload.size() < kQosHeaderSize) {
+  if ((frame.type != kPeerTopic && frame.type != kPeerTopicPacked) || frame.payload.size() < kQosHeaderSize) {
     return 0;
   }
   return static_cast<std::size_t>(frame.payload[0]) | (static_cast<std::size_t>(frame.payload[1]) << 8);
@@ -344,6 +388,7 @@ struct Peer : public std::enable_shared_from_this<Peer> {
   std::string nonce = srf_engine::hash::random_hex(16);  // 이쪽이 보낸 챌린지 (128 비트, 스레드가 뜨기 전에 정한다)
   bool inbound = false;     // 상대가 붙어 왔다 (accept) — 토큰 응답의 역할
   bool hello_ok = false;    // 상대 hello를 받았고 버전이 맞다
+  std::atomic<bool> remote_unpacks{false};  // 상대가 압축된 토픽을 풀 수 있다 (hello 의 pack=1)
   bool auth_ok = false;     // 상대가 토큰을 안다 (토큰을 쓸 때)
   // 상대 App (hello 로 받는다, ready 전에 쓰고 ready 뒤에는 읽기만)
   std::string remote_name;
@@ -981,7 +1026,7 @@ struct PeerNetwork::Impl {
     send_control(peer, "__hello",
                  "srf\nversion=" + std::to_string(kPeerProtocolVersion) + "\nnonce=" + peer.nonce +
                      "\nauth=" + (options.token.empty() ? "0" : "1") + "\nname=" + options.name +
-                     "\nid=" + std::to_string(origin_id));
+                     "\nid=" + std::to_string(origin_id) + "\npack=1");
   }
 
   static std::string auth_role(bool accepted) { return accepted ? "accept\n" : "connect\n"; }
@@ -1018,6 +1063,19 @@ struct PeerNetwork::Impl {
     for (const auto& other : snapshot)
       if (other && other.get() != except && other->usable()) send_control(*other, "__apps", text);
   }
+
+  // 같은 프레임을 여러 peer 에게 보낼 때 한 번만 압축한다 (직전 것을 기억 — 중계 · 여러 뷰어가 차례로 같은 프레임을 보낸다)
+  std::shared_ptr<const Frame> packed(const std::shared_ptr<const Frame>& frame) {
+    if (frame->type != kPeerTopic) return frame;
+    std::lock_guard<std::mutex> lock(pack_mutex);
+    if (pack_source != frame) {
+      pack_source = frame;
+      pack_result = pack_frame(frame, options.compression_level, options.compression_min_size);
+    }
+    return pack_result;
+  }
+  std::mutex pack_mutex;
+  std::shared_ptr<const Frame> pack_source, pack_result;
 
   void handshake(Peer& peer, const Frame& frame) {
     if (frame.type != kPeerControl || (frame.topic != "__hello" && frame.topic != "__auth")) {
@@ -1058,6 +1116,7 @@ struct PeerNetwork::Impl {
         peer.remote_id = std::strtoull(fields["id"].c_str(), nullptr, 10);  // 없으면 0 (= 모름)
       }
       peer.hello_ok = true;
+      peer.remote_unpacks.store(fields["pack"] == "1");
       if (!options.token.empty()) {
         // 토큰 자체는 보내지 않는다: HMAC-SHA256(토큰, 역할 + 상대 nonce)로 안다는 것만 보인다. 역할을 넣어, 우리 nonce 를 다른 연결의
         //   hello 로 보내 받은 응답을 그대로 되돌려 인증하는 반사 공격이 안 된다 (받는 쪽은 반대 역할로 맞춰 본다)
@@ -1617,6 +1676,10 @@ struct PeerNetwork::Impl {
       reassemble(peer, frame);
       return;
     }
+    if (frame.type == kPeerTopicPacked && !unpack_frame(frame)) {
+      reject(peer, "압축된 토픽을 풀 수 없다 (크기 · 체크섬이 맞지 않는다)");
+      return;
+    }
     if (frame.type == kFrameRpcResponse) {
       auto envelope = decode_rpc_envelope(frame.payload);
       if (!envelope) {
@@ -1947,6 +2010,9 @@ void Peer::send(std::shared_ptr<const Frame> frame, bool wait) {
   if (!frame || !alive.load()) {
     return;
   }
+  if (owner.options.compression_level > 0 && remote_unpacks.load()) {
+    frame = owner.packed(frame);
+  }
   {
     std::unique_lock<std::mutex> lock(queue_mutex);
     if (!alive.load()) {
@@ -1969,7 +2035,7 @@ void Peer::send(std::shared_ptr<const Frame> frame, bool wait) {
       if (count != queued_per_topic.end() && count->second >= keep) {
         auto& lane = bulk_per_topic.count(frame->topic) != 0 ? bulk : queue;
         const auto oldest = std::find_if(lane.begin(), lane.end(), [&](const auto& queued) {
-          return queued->type == kPeerTopic && queued->topic == frame->topic;
+          return (queued->type == kPeerTopic || queued->type == kPeerTopicPacked) && queued->topic == frame->topic;
         });
         if (oldest != lane.end()) {
           erase_locked(lane, oldest);
