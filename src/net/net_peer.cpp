@@ -59,6 +59,10 @@ namespace {
 //     이미 본 (origin, seq)와 자기 origin 이 되돌아온 것은 버린다. 중계할 때는 원래 origin·seq 를 그대로.
 constexpr std::uint8_t kPeerTopic = kFramePeerTopic;
 constexpr std::uint8_t kPeerTopicPacked = kFramePeerTopicPacked;
+constexpr std::uint8_t kPackZlib = 1;  // 압축 방식 번호 (프레임마다 1 바이트). 새 방식은 번호를 더하고 pack_name · pack_frame · unpack_frame 에 넣는다
+
+// hello 의 pack 목록 · 설정 이름 ↔ 방식 번호
+std::uint8_t pack_id(const std::string& name) { return name == "zlib" ? kPackZlib : 0; }
 constexpr std::size_t kQosHeaderSize = 15;
 constexpr std::size_t kSeenPerOrigin = 4096;  // origin 마다 기억하는 최근 순번 수 (그보다 늦게 도는 중복은 없다고 본다)
 constexpr std::uint8_t kPeerControl = kFramePeerControl;
@@ -202,6 +206,16 @@ void configure_socket(int fd) {
 #endif
 }
 
+std::vector<std::string> split(const std::string& text, char separator) {
+  std::vector<std::string> parts;
+  for (std::size_t from = 0; from <= text.size();) {
+    const std::size_t end = std::min(text.find(separator, from), text.size());
+    if (end > from) parts.push_back(text.substr(from, end - from));
+    from = end + 1;
+  }
+  return parts;
+}
+
 std::vector<std::string> split_lines(const std::string& text) {
   std::vector<std::string> lines;
   std::stringstream stream(text);
@@ -255,40 +269,63 @@ QoS read_qos(const Frame& frame) {
              latched ? Durability::TransientLocal : Durability::Volatile};
 }
 
-// 토픽 본문 압축: payload = [QoS 헤더 (그대로)] [u32 원래 본문 크기] [zlib]. 작아지지 않으면 원래 프레임을 돌려준다.
-//   헤더를 그대로 두는 것은 보내기 큐 (queue_keep) · 중계 (origin · seq) 가 압축을 풀지 않고 헤더를 읽기 때문이다.
-std::shared_ptr<const Frame> pack_frame(const std::shared_ptr<const Frame>& frame, int level, std::size_t min_size) {
-  if (frame->type != kPeerTopic || frame->payload.size() < kQosHeaderSize + std::max<std::size_t>(min_size, 1)) {
+// 토픽 본문 압축: payload = [QoS 헤더 (그대로)] [u8 방식] [u8 옵션 개수 n] [(u8 키, u8 값) × n] [u32 원래 본문 크기] [압축한 본문].
+//   옵션 = 그 방식이 쓴 값들 (방식마다 키가 다르다; 모르는 키는 받는 쪽이 건너뛴다). zlib: 1 = 레벨, 2 = 전략, 3 = 메모리 레벨 — 풀 때는 필요 없지만 싣는다 (측정 · 진단 · 다음 방식이 풀 때 필요한 값을 위한 자리).
+//   헤더를 그대로 두는 것은 보내기 큐 (queue_keep) · 중계 (origin · seq) 가 압축을 풀지 않고 헤더를 읽기 때문이다. 작아지지 않으면 원래 프레임을 돌려준다.
+struct PackOptions {
+  int level = 5, strategy = 0, mem_level = 8;
+  std::size_t min_size = 1024;
+};
+
+std::shared_ptr<const Frame> pack_frame(const std::shared_ptr<const Frame>& frame, std::uint8_t algorithm, const PackOptions& options) {
+  const std::size_t min_size = options.min_size;
+  if (algorithm != kPackZlib || frame->type != kPeerTopic || frame->payload.size() < kQosHeaderSize + std::max<std::size_t>(min_size, 1)) {
     return frame;
   }
   const std::size_t body = frame->payload.size() - kQosHeaderSize;
-  uLongf size = compressBound(static_cast<uLong>(body));
+  constexpr std::size_t kZlibOptions = 3;
+  const std::size_t head = kQosHeaderSize + 2 + 2 * kZlibOptions + 4;  // QoS + 방식 + 옵션 개수 + 옵션 쌍들 + 원래 크기
+  z_stream stream{};
+  if (deflateInit2(&stream, options.level, Z_DEFLATED, 15, options.mem_level, options.strategy) != Z_OK) return frame;
+  uLongf size = deflateBound(&stream, static_cast<uLong>(body));
   Frame out;
   out.type = kPeerTopicPacked;
   out.topic = frame->topic;
   out.kind = frame->kind;
-  out.payload.resize(kQosHeaderSize + 4 + size);
+  out.payload.resize(head + size);
   std::copy(frame->payload.begin(), frame->payload.begin() + kQosHeaderSize, out.payload.begin());
-  for (int i = 0; i < 4; ++i) out.payload[kQosHeaderSize + static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(body >> (8 * i));
-  if (compress2(out.payload.data() + kQosHeaderSize + 4, &size, frame->payload.data() + kQosHeaderSize, static_cast<uLong>(body), level) != Z_OK ||
-      4 + size >= body) {
-    return frame;
+  out.payload[kQosHeaderSize] = algorithm;
+  out.payload[kQosHeaderSize + 1] = kZlibOptions;
+  std::size_t at = kQosHeaderSize + 2;
+  for (const auto& [key, value] : {std::pair{1, options.level}, {2, options.strategy}, {3, options.mem_level}}) {
+    out.payload[at++] = static_cast<std::uint8_t>(key), out.payload[at++] = static_cast<std::uint8_t>(value);
   }
-  out.payload.resize(kQosHeaderSize + 4 + size);
+  for (int i = 0; i < 4; ++i) out.payload[at++] = static_cast<std::uint8_t>(body >> (8 * i));
+  stream.next_in = const_cast<Bytef*>(frame->payload.data() + kQosHeaderSize);  // zlib 의 입력은 const 가 아니다 (읽기만 한다)
+  stream.avail_in = static_cast<uInt>(body);
+  stream.next_out = out.payload.data() + head;
+  stream.avail_out = static_cast<uInt>(size);
+  const int done = deflate(&stream, Z_FINISH);
+  size = stream.total_out;
+  deflateEnd(&stream);
+  if (done != Z_STREAM_END || head - kQosHeaderSize + size >= body) return frame;
+  out.payload.resize(head + size);
   return std::make_shared<const Frame>(std::move(out));
 }
 
-// pack_frame 의 반대: 원래 프레임으로 되돌린다. 크기 · zlib 체크섬이 맞지 않으면 false (깨진 본문을 구독자에게 주지 않는다).
+// pack_frame 의 반대: 원래 프레임으로 되돌린다. 방식을 모르거나 크기 · zlib 체크섬이 맞지 않으면 false (깨진 본문을 구독자에게 주지 않는다).
 bool unpack_frame(Frame& frame) {
-  if (frame.payload.size() < kQosHeaderSize + 4) return false;
+  if (frame.payload.size() < kQosHeaderSize + 2 || frame.payload[kQosHeaderSize] != kPackZlib) return false;
+  const std::size_t options = frame.payload[kQosHeaderSize + 1];  // 옵션 쌍의 개수 (zlib 은 풀 때 안 쓴다 — 건너뛴다)
+  const std::size_t head = kQosHeaderSize + 2 + 2 * options + 4;
+  if (frame.payload.size() < head) return false;
   std::size_t raw = 0;
-  for (int i = 0; i < 4; ++i) raw |= static_cast<std::size_t>(frame.payload[kQosHeaderSize + static_cast<std::size_t>(i)]) << (8 * i);
+  for (int i = 0; i < 4; ++i) raw |= static_cast<std::size_t>(frame.payload[head - 4 + static_cast<std::size_t>(i)]) << (8 * i);
   if (raw > kMaxFrame) return false;
   std::vector<std::uint8_t> out(kQosHeaderSize + raw);
   std::copy(frame.payload.begin(), frame.payload.begin() + kQosHeaderSize, out.begin());
   uLongf size = static_cast<uLongf>(raw);
-  if (uncompress(out.data() + kQosHeaderSize, &size, frame.payload.data() + kQosHeaderSize + 4,
-                 static_cast<uLong>(frame.payload.size() - kQosHeaderSize - 4)) != Z_OK || size != raw) {
+  if (uncompress(out.data() + kQosHeaderSize, &size, frame.payload.data() + head, static_cast<uLong>(frame.payload.size() - head)) != Z_OK || size != raw) {
     return false;
   }
   frame.payload = std::move(out);
@@ -388,7 +425,7 @@ struct Peer : public std::enable_shared_from_this<Peer> {
   std::string nonce = srf_engine::hash::random_hex(16);  // 이쪽이 보낸 챌린지 (128 비트, 스레드가 뜨기 전에 정한다)
   bool inbound = false;     // 상대가 붙어 왔다 (accept) — 토큰 응답의 역할
   bool hello_ok = false;    // 상대 hello를 받았고 버전이 맞다
-  std::atomic<bool> remote_unpacks{false};  // 상대가 압축된 토픽을 풀 수 있다 (hello 의 pack=1)
+  std::atomic<unsigned> remote_packs{0};  // 상대가 풀 수 있는 압축 방식 (비트 = 방식 번호, hello 의 pack=zlib,…)
   bool auth_ok = false;     // 상대가 토큰을 안다 (토큰을 쓸 때)
   // 상대 App (hello 로 받는다, ready 전에 쓰고 ready 뒤에는 읽기만)
   std::string remote_name;
@@ -1026,7 +1063,7 @@ struct PeerNetwork::Impl {
     send_control(peer, "__hello",
                  "srf\nversion=" + std::to_string(kPeerProtocolVersion) + "\nnonce=" + peer.nonce +
                      "\nauth=" + (options.token.empty() ? "0" : "1") + "\nname=" + options.name +
-                     "\nid=" + std::to_string(origin_id) + "\npack=1");
+                     "\nid=" + std::to_string(origin_id) + "\npack=" + (options.compression_level > 0 ? "zlib" : "none"));  // none = 압축을 안 쓴다: 상대도 이쪽에는 평문으로 보낸다
   }
 
   static std::string auth_role(bool accepted) { return accepted ? "accept\n" : "connect\n"; }
@@ -1065,12 +1102,12 @@ struct PeerNetwork::Impl {
   }
 
   // 같은 프레임을 여러 peer 에게 보낼 때 한 번만 압축한다 (직전 것을 기억 — 중계 · 여러 뷰어가 차례로 같은 프레임을 보낸다)
-  std::shared_ptr<const Frame> packed(const std::shared_ptr<const Frame>& frame) {
+  std::shared_ptr<const Frame> packed(const std::shared_ptr<const Frame>& frame, std::uint8_t algorithm) {
     if (frame->type != kPeerTopic) return frame;
     std::lock_guard<std::mutex> lock(pack_mutex);
     if (pack_source != frame) {
       pack_source = frame;
-      pack_result = pack_frame(frame, options.compression_level, options.compression_min_size);
+      pack_result = pack_frame(frame, algorithm, {options.compression_level, options.compression_strategy, options.compression_mem_level, options.compression_min_size});
     }
     return pack_result;
   }
@@ -1116,7 +1153,11 @@ struct PeerNetwork::Impl {
         peer.remote_id = std::strtoull(fields["id"].c_str(), nullptr, 10);  // 없으면 0 (= 모름)
       }
       peer.hello_ok = true;
-      peer.remote_unpacks.store(fields["pack"] == "1");
+      unsigned packs = 0;  // "zlib,…": 상대가 풀 수 있는 방식들 (모르는 이름은 무시)
+      for (const auto& name : split(fields["pack"], ',')) {
+        if (const auto id = pack_id(name); id != 0) packs |= 1u << id;
+      }
+      peer.remote_packs.store(packs);
       if (!options.token.empty()) {
         // 토큰 자체는 보내지 않는다: HMAC-SHA256(토큰, 역할 + 상대 nonce)로 안다는 것만 보인다. 역할을 넣어, 우리 nonce 를 다른 연결의
         //   hello 로 보내 받은 응답을 그대로 되돌려 인증하는 반사 공격이 안 된다 (받는 쪽은 반대 역할로 맞춰 본다)
@@ -2010,8 +2051,9 @@ void Peer::send(std::shared_ptr<const Frame> frame, bool wait) {
   if (!frame || !alive.load()) {
     return;
   }
-  if (owner.options.compression_level > 0 && remote_unpacks.load()) {
-    frame = owner.packed(frame);
+  if (owner.options.compression_level > 0) {
+    const std::uint8_t algorithm = pack_id(owner.options.compression);
+    if (algorithm != 0 && (remote_packs.load() & (1u << algorithm)) != 0) frame = owner.packed(frame, algorithm);
   }
   {
     std::unique_lock<std::mutex> lock(queue_mutex);

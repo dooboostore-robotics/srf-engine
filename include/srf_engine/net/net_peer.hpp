@@ -38,8 +38,12 @@ struct PeerNetworkOptions {
 
   // 토픽 본문을 연결 위에서 zlib 으로 압축한다 (무손실 — 받는 쪽이 원본 바이트 그대로 풀어 구독자에게 준다). 0 = 끔, 1~9 = zlib 레벨 (1 이 빠르고 9 가 더 작다). 기본 5 — 시뮬레이터 실제 토픽 측정: 5 와 9 는 크기가 거의 같고 9 는 느리다 (2D 지도 1.7 → 15.5 ms).
   //   느린 링크 (Wi-Fi · 원격) 에서 큰 토픽 (지도 · 포인트클라우드 · depth) 이득이다. 빠른 유선 · loopback 에서는 CPU 만 먹는다.
-  //   압축해도 작아지지 않는 프레임은 그대로 보낸다. 상대가 압축을 풀 줄 모르면 (hello 에 pack 이 없다) 압축하지 않는다.
+  //   압축해도 작아지지 않는 프레임은 그대로 보낸다. 상대가 이 방식을 풀 줄 모르거나 (hello 의 pack 목록에 없다) 끈 (0 → pack=none) 쪽에는 압축하지 않는다 — 0 은 그 연결에서 양쪽 모두 zlib 을 안 탄다.
   int compression_level = 5;
+  // 방식의 옵션들 (방식마다 다르다; zlib): 전략 (0 기본 · 1 filtered · 2 huffman_only · 3 rle · 4 fixed — 점 · 격자처럼 반복이 많은 자료는 3 이 빠를 수 있다) · 메모리 레벨 (1~9, 클수록 빠르고 더 쓴다)
+  int compression_strategy = 0;
+  int compression_mem_level = 8;
+  std::string compression = "zlib";  // 압축 방식 (지금은 zlib 뿐). 프레임마다 방식 번호가 들어가고 hello 에서 서로 지원하는 방식을 알려 맞춘다 — 나중에 zstd 등을 더해도 옛 상대와 통한다
   std::size_t compression_min_size = 1024;  // 이보다 작은 본문은 압축하지 않는다 (바이트)
 
   // 접근 토큰 (선택). 비우면 인증 없이 붙는다. 설정하면 같은 토큰을 가진 피어만 붙는다

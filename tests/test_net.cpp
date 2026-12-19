@@ -248,10 +248,12 @@ SRF_TEST(net_peer_roundtrip_topics_and_teleop) {
   server_context.shutdown();
 }
 
-// 압축은 무손실이어야 한다: 한쪽만 켜도, 압축이 잘 되는 본문 · 안 되는 본문 · 작은 본문 모두 원본 바이트 그대로 도착한다.
-static void compressed_roundtrip(int server_level, int client_level) {
+// 압축은 무손실이어야 한다: 양쪽 레벨이 달라도 · 0 (안 씀) 이 섞여도, 압축이 잘 되는 본문 · 안 되는 본문 · 작은 본문 모두 원본 바이트 그대로 도착한다.
+static void compressed_roundtrip(int server_level, int client_level, int strategy = 0, int mem_level = 8) {
   auto server_options = peer_server_options("robot");
   server_options.network.compression_level = server_level;
+  server_options.network.compression_strategy = strategy;
+  server_options.network.compression_mem_level = mem_level;
   srf_engine::Context server_context(server_options);
   auto client_options = peer_client_options("viz", server_context.peer_network()->port());
   client_options.network.compression_level = client_level;
@@ -302,7 +304,9 @@ static void compressed_roundtrip(int server_level, int client_level) {
 }
 
 SRF_TEST(net_peer_compression_is_lossless_both_sides) { compressed_roundtrip(6, 1); }
-SRF_TEST(net_peer_compression_is_lossless_one_side) { compressed_roundtrip(9, 0); }
+SRF_TEST(net_peer_compression_is_lossless_with_different_levels) { compressed_roundtrip(5, 2); }
+SRF_TEST(net_peer_compression_options_are_lossless) { compressed_roundtrip(9, 3, 3, 9); }  // rle 전략 · 메모리 레벨 9
+SRF_TEST(net_peer_compression_off_side_gets_plain_frames) { compressed_roundtrip(5, 0); }
 
 SRF_TEST(net_peer_teleop_receive_remap) {
   // 로봇은 원격 cmd_vel을 cmd_vel_teleop으로 받는다 (default-ws/engine/main.cpp와 같은 설정).
