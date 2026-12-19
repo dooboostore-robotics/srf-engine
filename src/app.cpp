@@ -69,7 +69,8 @@ void App::shutdown() {
   if (context_) {
     context_->shutdown();
   }
-  nodes_.clear();
+  // 만든 차례의 반대로 지운다 (vector::clear 의 차례는 표준이 정하지 않는다 — libstdc++ 는 앞부터): 나중 노드가 앞 노드를 참조해도 (배차 → 교통 관제) 안전하다
+  while (!nodes_.empty()) nodes_.pop_back();
 }
 
 }  // namespace srf_engine

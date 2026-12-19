@@ -17,6 +17,7 @@ namespace srf_engine {
 // 파라미터 시작 값은 Context::Options::parameters로 준다 ({노드이름: {파라미터: 값}}).
 class App {
  public:
+  // 노드를 만든다. shutdown (소멸) 때 만든 차례의 반대로 지운다 — 뒤 노드가 앞 노드를 참조해도 된다
   using NodeCreate = std::function<std::vector<std::unique_ptr<Node>>(Context&)>;
 
   App();

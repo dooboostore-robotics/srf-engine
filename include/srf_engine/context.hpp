@@ -34,6 +34,9 @@ class Context {
     bool publish_parameter_events = true;
     // App 이름. network.name 과 하나다: 한쪽만 바꾸면 다른 쪽도 그 값이 된다 (둘 다 바꾸면 각자).
     std::string name = "srf";
+    // App 이 남기는 파일 (지도 · 기록 · 학습물 …) 의 뿌리 폴더. App 의 폴더는 그 아래 <App 이름>/ — 한 PC 에 App 이 여럿이어도
+    //   (시뮬레이터의 로봇 여러 대 · viz 중앙 서버) 겹치지 않는다. 없으면 만든다 (Context 를 만들 때). 비우면 쓰지 않는다 (artifacts_directory() 가 빈 문자열)
+    std::string artifacts_directory;
     // 다른 SRF 프로세스와 토픽을 주고받는 peer mesh. 기본은 비활성.
     net::PeerNetworkOptions network;
   };
@@ -60,6 +63,8 @@ class Context {
   [[nodiscard]] double now() const { return time_source_->now(); }
   // 이 App 의 이름 (Options::name, 피어 네트워크에서도 이 이름으로 알린다)
   [[nodiscard]] const std::string& name() const { return name_; }
+  // 이 App 의 파일 폴더 = Options::artifacts_directory/<App 이름> (만들어져 있다). 노드는 자기 파일을 이 아래 하위 폴더에 둔다 (예: <artifacts>/maps)
+  [[nodiscard]] const std::string& artifacts_directory() const { return artifacts_directory_; }
   // 이 App 의 id: 시작할 때 무작위로 만드는 64비트 (0 이 아니다). 피어가 받는 메시지의 보낸 App 이 이 값이다 (net::message_origin).
   [[nodiscard]] std::uint64_t id() const { return id_; }
 
@@ -72,6 +77,7 @@ class Context {
   Context(Options options, std::uint64_t id);
 
   std::string name_;
+  std::string artifacts_directory_;
   std::uint64_t id_;
   // 네트워크가 마지막에 소멸하도록 먼저 선언한다 (executor/topics가 먼저 정리된다).
   std::unique_ptr<net::PeerNetwork> peer_network_;

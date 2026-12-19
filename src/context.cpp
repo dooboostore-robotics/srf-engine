@@ -1,5 +1,7 @@
 #include "srf_engine/context.hpp"
 
+#include <filesystem>
+
 #include "srf_engine/control/control_manager.hpp"
 #include "srf_engine/sensor/sensor_manager.hpp"
 
@@ -38,6 +40,7 @@ Context::Context(Options options_in)
 
 Context::Context(Options options, std::uint64_t id)
     : name_(std::move(options.name)),
+      artifacts_directory_(options.artifacts_directory.empty() ? std::string() : (std::filesystem::path(options.artifacts_directory) / name_).string()),
       id_(id),
       time_source_(options.time_source ? std::move(options.time_source) : std::make_shared<SystemTimeSource>()),
       executor_(std::make_unique<Executor>(options.executor_threads)),
@@ -47,6 +50,7 @@ Context::Context(Options options, std::uint64_t id)
       parameters_(std::make_unique<ParameterManager>(std::move(options.parameters))),
       sensors_(std::make_unique<sensor::SensorManager>()),
       controls_(std::make_unique<control::ControlManager>()) {
+  if (!artifacts_directory_.empty()) std::filesystem::create_directories(artifacts_directory_);  // 없으면 만든다 (실패하면 예외 — 쓸 수 없는 폴더를 늦게 알지 않게)
   sensors_->set_time_source(time_source_.get());
   services_->set_self(id_);
   net::detail::remember_app(id_, name_);  // 내 이름도 이름표에 (peer 들에게 알릴 때 · 필터가 이 App 을 고를 때)
