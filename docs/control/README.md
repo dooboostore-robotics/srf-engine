@@ -163,11 +163,11 @@ Only Active controllers receive `update(time, period)`. `time` is the node clock
 | Name | Type | Default | Validation | Description |
 |---|---|---|---|---|
 | `update_rate` | double | `50.0` | > 0 | Loop rate in owned mode (Hz); controller `period` = 1/value |
-| `hardware.plugin` | string | `""` | Required in owned mode | Name registered in `ControlRegistry` |
-| `hardware.name` | string | `"controller_manager_hardware"` | | `ControlInfo.name` |
-| `controller_plugins` | string[] | `[]` | | List of controller **names** to load at startup |
-| `<name>.type` | string | (required) | Must be in the registry | Type string from the table below |
-| `<name>.auto_activate` | bool | `true` | | Whether to activate at startup |
+| `hardware.plugin` (ro) | string | `""` | Required in owned mode | Name registered in `ControlRegistry` |
+| `hardware.name` (ro) | string | `"controller_manager_hardware"` | | `ControlInfo.name` |
+| `controller_plugins` (ro) | string[] | `[]` | | List of controller **names** to load at startup |
+| `<name>.type` (ro) | string | (required) | Must be in the registry | Type string from the table below |
+| `<name>.auto_activate` (ro) | bool | `true` | | Whether to activate at startup |
 | `<name>.*` | | | | Per-controller parameters (see their docs) |
 
 ### Built-in controllers (`builtin_controllers()`)

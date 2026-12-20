@@ -132,8 +132,8 @@ sequenceDiagram
   participant B as Peer B (listening)
   A->>B: TCP connect
   par both sides at once
-    A->>B: __hello  version=4, nonce=Na(128-bit), auth=1, name=pc
-    B->>A: __hello  version=4, nonce=Nb, auth=1, name=robot
+    A->>B: __hello  version=7, nonce=Na(128-bit), auth=1, name=pc
+    B->>A: __hello  version=7, nonce=Nb, auth=1, name=robot
   end
   Note over A,B: different version → disconnect immediately<br/>"상대 v3, 이쪽 v4 — 같은 srf 버전으로 빌드하라"<br/>(peer v3, local v4 — build both with the same srf version)
   A->>B: __auth  hex(HMAC-SHA256(token, Nb))
@@ -147,7 +147,7 @@ sequenceDiagram
   Note over A,B: from now on only subscribed topics flow
 ```
 
-- **Before ready**, nothing but `__hello` and `__auth` is accepted. Any other frame drops the connection with "인증 전에 데이터를 보냈다" (sent data before authentication).
+- **Before ready**, nothing but `__hello` and `__auth` is accepted, frames are capped at 4 KiB, and the handshake must finish within 5 s (at most 16 pending inbound connections, 4 per address). Any other frame drops the connection with "인증 전에 데이터를 보냈다" (sent data before authentication).
 - **The moment it becomes ready** it sends the three lists (topics, subscriptions, services), and afterwards resends them **whenever they change**
   (`__subscribe` on a new subscription, `__services` when a service appears or goes away).
 - **Reconnect**: peers listed in `servers` are reconnected every 1 s when dropped. Reconnecting starts over from the handshake — latched topics (map, robot model)
@@ -161,7 +161,7 @@ A listening app (`host` set) sends a beacon to **UDP 9099 every 1 s** — once a
 
 ```
 srf-beacon
-version=4
+version=7
 name=robot
 port=9000
 auth=1
@@ -237,6 +237,7 @@ All integers are **little-endian**. Only **frames** flow over TCP.
 | 6 | `kFrameRpcResponse` | service response | RPC envelope |
 | 7 | `kFrameActionEvent` | action feedback/result | action event ([6.6](#66-action-events)) |
 | 8 | `kFramePeerFragment` | fragment of a large frame | fragment header + part of the original payload ([6.7](#67-fragments)) |
+| 9 | `kFramePeerTopicPacked` | **peer topic, zlib-compressed body** | QoS header + compression header + zlib data ([6.2b](#62b-compressed-peer-topic-type-9)) |
 
 The browser (WebSocket) uses the same definition minus `length` — the numbers are assigned in one place only ([`net_protocol.hpp`](../include/srf_engine/net/net_protocol.hpp))
 so they never collide.
@@ -254,6 +255,20 @@ so they never collide.
   The send queue also holds at most this depth of the same topic ([section 8](#8-send-scheduling--two-queues-per-peer)).
 - **origin · seq** = a random 64-bit ID of the process that first published it, and a sequence number within that process. Relaying never changes them ([section 9](#9-spreading-across-the-fleet--relaying-and-loop-prevention)).
 
+### 6.2b Compressed peer topic (type 9)
+
+Used when `compression_level` > 0, the body is at least `compression_min_size`, and the compressed result is smaller. The QoS header stays in clear, so queues can still apply depth without unpacking.
+
+```
+┌────────────────────┬──────────────┬──────────────┬──────────────┬──────────────┬──────────────────┐
+│ QoS header (15 B)  │ u8 method    │ u8 n_options │ n × (u8 key, │ u32 raw_size │ zlib stream      │
+│ as in 6.2          │ 1 = zlib     │ zlib: 3      │   u8 value)  │ (body bytes) │ (deflate of body)│
+└────────────────────┴──────────────┴──────────────┴──────────────┴──────────────┴──────────────────┘
+  options: key 1 = level · 2 = strategy · 3 = mem_level (informational; inflate ignores them)
+```
+
+The receiver inflates the body back to a type-3 frame. It checks the raw size and the zlib checksum; if either fails, the frame is dropped and never delivered. Peers that did not announce `pack=zlib` in their hello are sent type 3 instead.
+
 ### 6.3 kind — message type number
 
 | kind | Type | kind | Type |
@@ -269,7 +284,7 @@ so they never collide.
 | 9 | Path | 19 | MapMarkers |
 | 10 | DiagnosticArray | **64~255** | **user types** |
 
-Kinds 1~63 are reserved for SRF. **Register** your message **once** under a number in 64~255 and the network, bag and web all understand it (peers must use the same number):
+Kinds 20 (`DiagnosticStatus`) and 21 (`PointCloud2`) are SRF types too. Kinds 1~63 are reserved for SRF. **Register** your message **once** under a number in 64~255 and the network, bag and web all understand it (peers must use the same number):
 
 ```cpp
 struct BatteryState { double voltage = 0; double percent = 0; };
@@ -288,7 +303,7 @@ A type without a codec **still works locally**; if a remote peer subscribes to t
 
 | topic | Content | When |
 |---|---|---|
-| `__hello` | `srf` / `version=` / `nonce=` / `auth=0\|1` / `name=` | both sides, right after connecting |
+| `__hello` | `srf` / `version=` / `nonce=` / `auth=0\|1` / `name=` / `id=` (App id) / `pack=zlib\|none` (compression) | both sides, right after connecting |
 | `__auth` | `hex(HMAC-SHA256(token, peer nonce))` | after hello, when a token is used |
 | `__discover` | one `topic TAB type name` per line | right after ready, and on request |
 | `__discover_request` | (none) | when the latest topic list is needed |
@@ -449,7 +464,7 @@ sequenceDiagram
 Every App has a name and an id:
 
 - `Context::name()`: `Options::name`, which is the same as `network.name`. Set either one and the other takes its value; if you set both, each keeps its own.
-- `Context::id()`: a random non-zero 64-bit value, made when the App starts. It is the `origin` written into every topic frame, and relays keep it, so it always names the App that first published.
+- `Context::id()`: a random non-zero 64-bit value, made when the Context is created. It is the `origin` written into every topic frame, and relays keep it, so it always names the App that first published.
 
 Every hello carries `name=` and `id=`.
 
@@ -527,13 +542,14 @@ sequenceDiagram
 | Protocol version (hello) | disconnect + "상대 vX, 이쪽 vY — 같은 srf 버전으로 빌드하라" (peer vX, local vY — build both with the same srf version) |
 | Any other frame before hello/auth | disconnect ("인증 전에 데이터를 보냈다" — sent data before authentication / "프로토콜 버전을 알리지 않았다" — did not announce a protocol version) |
 | Token settings match on both sides, HMAC is correct | disconnect |
-| Frame length ≤ 4 MiB, topic length fits inside the frame | drop that connection (read failure) |
+| Frame length ≤ 32 MiB (`kMaxFrame`), or ≤ 4 KiB before ready; topic length fits inside the frame | drop that connection (read failure) |
+| Packed frame (type 9): unknown method, wrong size, or zlib checksum mismatch | drop the frame (a broken body is never delivered) |
 | Peer topic header at least 15 bytes | drop the frame |
 | Already-seen (origin, seq) · my own origin | drop the frame (`duplicates_dropped`) |
 | Codec exists for kind, decode succeeds | drop the frame |
 | Topic type matches the local one | pinned to the first type used — mismatch throws (same as the local rule) |
 | Service request/response types | error response |
-| Fragment order (offset) · total length ≤ 4 MiB | drop that fragment set |
+| Fragment order (offset) · total length ≤ 32 MiB | drop that fragment set |
 
 ## 13. Threads and shutdown order
 
@@ -566,10 +582,14 @@ flowchart TB
 | `port` | `0` | port to listen on. 0 means an ephemeral port (check with `port()`) |
 | `servers` | `[]` | peers to connect to, `"host:port"` (`add_server(host, port)`) |
 | `receive_remap` | `{}` | remote topic name → local name |
+| `relay` | `true` | forward received topics (and subscriptions, services, actions) to other peers. Set `false` so this App talks only to its direct peers |
 | `rpc_timeout_sec` | `5.0` | how long to wait for a remote service response |
 | `token` | `""` | access token. Both sides must match to connect |
 | `compression_level` | `5` (0 = off) | lossless zlib of each topic body on the link (1 = fast … 9 = small). The receiver restores the exact original bytes (size and zlib checksum are verified; a mismatch drops the link, never delivers a corrupt message). Frames that do not shrink go uncompressed; a peer that cannot unpack (no `pack=1` in its hello) or has compression off (`0`: it says `pack=0`) gets none, so level 0 means no zlib on that link in either direction. Helps on slow links (WiFi, remote) with big topics (maps, point clouds); on fast wired/loopback it only costs CPU |
 | `compression_min_size` | `1024` | topic bodies smaller than this (bytes) are not compressed |
+| `compression` | `"zlib"` | compression method (zlib is the only one so far; the method number is in each packed frame and in hello, so others can be added later) |
+| `compression_strategy` | `0` | zlib strategy: 0 default · 1 filtered · 2 huffman_only · 3 rle · 4 fixed (for highly repetitive data such as grids, 3 can be faster) |
+| `compression_mem_level` | `8` | zlib memory level, 1~9 (higher is faster and uses more memory) |
 | `fragment_threshold` | `0` (off) | frames larger than this are split into 64 KiB fragments (e.g. `128 * 1024`) |
 | `socket_send_buffer` | `0` (OS default) | kernel send buffer (e.g. `128 * 1024`; enable together with fragmenting) |
 | `announce` | `true` | UDP beacon every 1 s |
@@ -589,6 +609,7 @@ flowchart TB
 | "보내기 큐가 가득 차 KEEP_ALL 프레임을 버린다" (send queue full, dropping KEEP_ALL frame) | the peer hasn't received for over 2 s — check the link and the peer's CPU |
 | Lots of traffic in a loop topology | Normal: the same message arrives by several paths and is dropped (`duplicates_dropped`). Use a star topology to reduce it |
 | Want to see what's flowing | `SRF_PEER_DEBUG=1` (logs subscription lists), `srf topic hz/echo`, `srf bag record -a` |
+| Which Apps are up and how they are linked | `srf graph`. Every App announces itself on the `srf/apps` topic every 2 s (name, id, links with rtt, rates and queue sizes). The full info — the topics it publishes and subscribes to, and its services — comes from the `srf/apps/<id>` service |
 
 ## 16. Comparison with ROS 2 (DDS)
 

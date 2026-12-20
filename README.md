@@ -2,7 +2,7 @@ English · [한국어](README_KO.md)
 
 # srf-engine — the SRF core library
 
-The core of [SRF (Simple Robot Framework)](https://github.com/dooboostore-robotics/srf#readme): nodes, topics with QoS, the executor and per-node strands, timers, parameters, services, actions, URDF, messages, logging, diagnostics (every node reports its own status), the PeerNetwork that links processes and machines, hardware control and the built-in nodes (command muxes, diagnostic aggregator). It is one static library, `srf_engine` (CMake target `srf_engine::srf_engine`), written in C++20 against **only the standard library + pthread** (zlib for depth-image compression on the wire). TF ([srf-tf](https://github.com/dooboostore-robotics/srf-tf)), odometry and EKF ([srf-localization](https://github.com/dooboostore-robotics/srf-localization)), navigation ([srf-nav](https://github.com/dooboostore-robotics/srf-nav)), arm planning ([srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation)), the viewers, simulator, `srf` command, ROS 2 bridge and hardware drivers live in [their own repos](https://github.com/dooboostore-robotics/srf#the-srf-family) and build on top of this one.
+The core of [SRF (Simple Robot Framework)](https://github.com/dooboostore-robotics/srf#readme): nodes, topics with QoS, the executor and per-node strands, timers, parameters, services, actions, URDF, messages, logging, diagnostics (every node reports its own status), the PeerNetwork that links processes and machines, hardware control and the built-in nodes (command muxes, diagnostic aggregator). It is one static library, `srf_engine` (CMake target `srf_engine::srf_engine`), written in C++20 against **only the standard library + pthread** (zlib compresses depth images and peer topic links on the wire). TF ([srf-tf](https://github.com/dooboostore-robotics/srf-tf)), odometry and EKF ([srf-localization](https://github.com/dooboostore-robotics/srf-localization)), navigation ([srf-nav](https://github.com/dooboostore-robotics/srf-nav)), arm planning ([srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation)), the viewers, simulator, `srf` command, ROS 2 bridge and hardware drivers live in [their own repos](https://github.com/dooboostore-robotics/srf#the-srf-family) and build on top of this one.
 
 ## Getting started
 
@@ -53,17 +53,9 @@ cmake --build build -j 4
 ctest --test-dir build --output-on-failure
 ```
 
-You should see `100% tests passed, 0 tests failed out of 1` (`srf_engine_tests` runs about 70 cases: topics, QoS, strands, timers, parameters, services, actions, networking, control).
+You should see `100% tests passed, 0 tests failed out of 1` (`srf_engine_tests` runs about 95 cases: topics, QoS, strands, timers, parameters, services, actions, networking, control).
 
-### 6. Try it
-
-```bash
-./build/srf_perf --quick --filter intra
-```
-
-It measures the in-process path and prints one line per scenario, e.g. `intra.publish_deliver  118.54 ns/msg` and `intra.throughput_pool4  8.31 Mmsg/s` (numbers depend on the machine). Without `--filter` it also measures the codecs, TF, services and the TCP link between two processes.
-
-### 7. Use it in your project
+### 6. Use it in your project
 
 With CMake's FetchContent — nothing to clone by hand. A complete `CMakeLists.txt` for the [First node](#first-node) below as `main.cpp`:
 
@@ -338,7 +330,7 @@ Beyond `ctest` ([Getting started › 5](#5-test)):
 
 ```bash
 cmake -S . -B build-tsan -DSRF_SANITIZE=thread && cmake --build build-tsan --target srf_engine_tests   # race detection (address,undefined also available)
-SRF_STRESS=1 SRF_TEST_FILTER=concurrency ./build/srf_engine_tests   # concurrency stress (TSan build recommended)
+SRF_TEST_FILTER=concurrency ./build/srf_engine_tests   # run only the tests whose name contains "concurrency" (TSan build recommended)
 ```
 
 Tests run without a test framework, using a single [`tests/test_framework.hpp`](tests/test_framework.hpp). Coverage spans topics, QoS, strands, timers, parameters, URDF, services, actions, networking, the built-in nodes and control.
@@ -346,10 +338,10 @@ Tests run without a test framework, using a single [`tests/test_framework.hpp`](
 ## Layout
 
 ```
-include/srf_engine/   public headers (namespace srf_engine) — app, node, topic, qos, executor, tf, msgs, net, nodes, control, util …
+include/srf_engine/   public headers (namespace srf_engine) — app, node, topic, qos, executor, msgs, net, nodes, control, util …
 src/           implementation, mirroring include/srf_engine/
 tests/         srf_engine_tests (test_framework.hpp, one test_*.cpp per area)
-docs/          the engine guide, built-in nodes, control, peer networking, performance
+docs/          the engine guide, built-in nodes, control, peer networking
 ```
 
 ## Documentation

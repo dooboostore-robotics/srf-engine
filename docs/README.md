@@ -55,7 +55,7 @@ flowchart TB
 | Parameter | Declared settings, validators, change callbacks, remote services | [`parameter.hpp`](../include/srf_engine/parameter.hpp) |
 | Service | Synchronous request-response | [`service.hpp`](../include/srf_engine/service.hpp) |
 | Action | Long-running task with Goal / Feedback / Result | [`action.hpp`](../include/srf_engine/action.hpp) |
-| TF | Coordinate frame tree and transform history | [`tf/tf.hpp`](../include/srf_tf/buffer.hpp), [`tf/tf_topics.hpp`](../include/srf_tf/tf_topics.hpp) |
+| TF | Coordinate frame tree and transform history (lives in srf-tf, not in this library) | [srf-tf](https://github.com/dooboostore-robotics/srf-tf) |
 
 ---
 
@@ -111,7 +111,8 @@ int main() {
 | `time_source` | none → `SystemTimeSource` | Time source. Pass a `SimulatedTimeSource` for simulated time |
 | `parameters` | `{}` | Initial parameters `{node_name: {parameter: value}}` |
 | `publish_parameter_events` | `true` | Publish parameter declarations and changes on the `parameter_events` topic |
-| `name` | `"srf"` | Name of this Context |
+| `name` | `"srf"` | Name of this Context (same value as `network.name`) |
+| `artifacts_directory` | `""` | Root folder for files the App keeps (maps, recordings, …). The App uses `<root>/<App name>/`, created on construction, so several Apps on one PC don't collide. Empty = no folder (`artifacts_directory()` returns `""`) |
 | `network` | off | [PeerNetwork](peer-network.md) settings |
 
 `context.now()` is the current time (seconds, `double`); `context.node_names()` returns the registered node names. **Node names must be unique within a Context** (a duplicate throws: "if you create several instances of the same class, give each its own name").
@@ -127,6 +128,8 @@ srf_engine::App app(create_nodes, options, srf_engine::extensions(...));    // +
 srf_engine::App app(create_nodes, {"192.168.0.12:9100"}, 9100);      // peer list + listen on this side too
 srf_engine::App app(create_nodes, network);                          // net::PeerNetworkOptions
 ```
+
+There is no `start()`: an App starts running as soon as it is constructed, and it stops when it is destroyed (or when `shutdown()` is called).
 
 Lifecycle:
 
@@ -145,7 +148,7 @@ sequenceDiagram
     Note over M,N: running (the executor runs the callbacks)
     M->>A: ~App() or shutdown()
     A->>E: shutdown() — before the nodes
-    A->>N: destroy nodes (clean up timers, subscriptions, services)
+    A->>N: destroy nodes in reverse creation order (clean up timers, subscriptions, services)
     A->>C: shut down Context (network → timers → services → topics → executor join)
 ```
 
@@ -729,6 +732,7 @@ srf_engine::yaml::save(tree, "schedule.yaml", "top comment\nsecond line");    //
 | [`args.hpp`](../include/srf_engine/util/args.hpp) | `srf_engine::Args args(argc, argv, {"--headless"})` | `--name value`, `--name=value`, flags, positional arguments. `get("--port", 9000)`, `flag`, `numbers("--size")`, `help()`, `positional()`, `unknown()` (arguments nobody read). Non-numeric values throw `std::invalid_argument` |
 | [`env.hpp`](../include/srf_engine/util/env.hpp) | `srf_engine::env::get(name, fallback)`, `flag(name, fallback)` | Fallback if missing, empty or malformed. `flag`: `0`/`false`/`off`/`no` mean false |
 | [`hash.hpp`](../include/srf_engine/util/hash.hpp) | `sha1`, `sha256`, `hmac_sha256(key, msg)`, `hex`, `equal(a, b)`, `random_hex(bytes)` | Use `hmac_sha256` to authenticate messages with a secret, constant-time `equal` for comparisons, `random_hex` for nonces. SHA-1 only where a protocol mandates it, like WebSocket |
+| [`random.hpp`](../include/srf_engine/util/random.hpp) | `srf_engine::Random(seed)`: `uniform(lo, hi)`, `normal(mean, stddev)`, `jitter(base, fraction)`, `chance(p)`, `pick(count)`, `next_seed()` | Same seed gives the same sequence, so tests and simulations repeat exactly. Give each child object `next_seed()` so they differ but stay reproducible |
 
 ```cpp
 srf_engine::Args args(argc, argv, {"--headless"});
@@ -762,4 +766,4 @@ For details (sending only subscribed topics, QoS propagation, auth tokens, auto-
 - [Built-in node list](nodes/README.md) — SLAM, maps, navigation, safety
 - [nav2](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/README.md) · [moveit](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/README.md) · [control](control/README.md)
 - [PeerNetwork](peer-network.md) · [bag recording and playback](https://github.com/dooboostore-robotics/srf/blob/main/docs/bag.md) · [ROS 2 bridge](https://github.com/dooboostore-robotics/ros2-bridge-srf/blob/main/README.md)
-- The tests double as usage examples: [`tests/`](../tests/) (`test_topics.cpp`, `test_timers.cpp`, `test_parameters.cpp`, `test_tf.cpp`, `test_urdf.cpp`, `test_util.cpp`, `test_concurrency.cpp` …)
+- The tests double as usage examples: [`tests/`](../tests/) (`test_topics.cpp`, `test_timers.cpp`, `test_parameters.cpp`, `test_urdf.cpp`, `test_util.cpp`, `test_net.cpp`, `test_nodes.cpp`, `test_control.cpp`, `test_action.cpp`, `test_concurrency.cpp` …)

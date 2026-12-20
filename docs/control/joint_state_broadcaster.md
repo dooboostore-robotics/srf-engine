@@ -36,7 +36,7 @@ flowchart LR
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `type` | string | — | `joint_state_broadcaster/JointStateBroadcaster` |
-| `joints` | string[] | `[]` | Empty means all position interfaces |
+| `joints` (ro) | string[] | `[]` | Empty means all position interfaces |
 
 ### State / command interfaces
 

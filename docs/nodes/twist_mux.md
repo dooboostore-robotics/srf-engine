@@ -54,16 +54,16 @@ flowchart TD
 | Name | Type | Default | Validation | Description |
 |---|---|---|---|---|
 | `cmd_vel_out` | string | `"cmd_vel_out"` | | Output topic. Empty means no output |
-| `topics` | string[] | `["navigation", "teleop"]` | | List of input names |
-| `locks` | string[] | `[]` | | List of lock names |
-| `<input>.topic` | string | see above | | Input topic |
+| `topics` | string[] | `["navigation", "teleop"]` | read-only | List of input names |
+| `locks` | string[] | `[]` | read-only | List of lock names |
+| `<input>.topic` | string | see above | read-only | Input topic |
 | `<input>.timeout` | double | `0.5` | > 0 | How long an input counts as live (s) |
 | `<input>.priority` | int | 10 / 100 / 50 | 0~255 | Higher wins |
-| `<lock>.topic` | string | lock name | | |
+| `<lock>.topic` | string | lock name | read-only | Lock topic |
 | `<lock>.timeout` | double | `0.0` | ≥ 0 | 0 disables the timeout check |
 | `<lock>.priority` | int | `255` | 0~255 | Blocks inputs at or below this value |
 
-> The input and lock configuration is read **at construction only**. Changing `topics` at runtime does not change the subscriptions.
+> `topics`, `locks` and every `.topic` are read-only: they are set at construction and fix the subscriptions. `timeout` and `priority` can be changed at runtime and take effect on the next message. `cmd_vel_out` can be changed at runtime too.
 
 ## Example
 

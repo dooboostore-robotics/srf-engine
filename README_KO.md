@@ -2,7 +2,7 @@
 
 # srf-engine — SRF 핵심 라이브러리
 
-[SRF (Simple Robot Framework)](https://github.com/dooboostore-robotics/srf#readme)의 핵심입니다: node, QoS가 붙은 topic, executor와 node별 strand, timer, parameter, service, action, URDF, 메시지, 로깅, 진단(node마다 자기 상태를 냄), 프로세스와 머신을 잇는 PeerNetwork, 하드웨어 제어, 그리고 내장 node(명령 mux, diagnostic aggregator). 정적 라이브러리 하나 `srf_engine`(CMake target `srf_engine::srf_engine`)이며, C++20으로 **표준 라이브러리 + pthread만** 사용해 작성했습니다(네트워크로 보내는 depth 이미지 압축에만 zlib 사용). TF([srf-tf](https://github.com/dooboostore-robotics/srf-tf)), odometry와 EKF([srf-localization](https://github.com/dooboostore-robotics/srf-localization)), 내비게이션([srf-nav](https://github.com/dooboostore-robotics/srf-nav)), 팔 경로 계획([srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation)), 뷰어, 시뮬레이터, `srf` 명령, ROS 2 브리지, 하드웨어 드라이버는 [각자의 저장소](https://github.com/dooboostore-robotics/srf#the-srf-family)에 있고 이 라이브러리 위에 만들어집니다.
+[SRF (Simple Robot Framework)](https://github.com/dooboostore-robotics/srf#readme)의 핵심입니다: node, QoS가 붙은 topic, executor와 node별 strand, timer, parameter, service, action, URDF, 메시지, 로깅, 진단(node마다 자기 상태를 냄), 프로세스와 머신을 잇는 PeerNetwork, 하드웨어 제어, 그리고 내장 node(명령 mux, diagnostic aggregator). 정적 라이브러리 하나 `srf_engine`(CMake target `srf_engine::srf_engine`)이며, C++20으로 **표준 라이브러리 + pthread만** 사용해 작성했습니다(네트워크로 보낼 때 zlib으로 depth 이미지와 peer topic 링크를 압축). TF([srf-tf](https://github.com/dooboostore-robotics/srf-tf)), odometry와 EKF([srf-localization](https://github.com/dooboostore-robotics/srf-localization)), 내비게이션([srf-nav](https://github.com/dooboostore-robotics/srf-nav)), 팔 경로 계획([srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation)), 뷰어, 시뮬레이터, `srf` 명령, ROS 2 브리지, 하드웨어 드라이버는 [각자의 저장소](https://github.com/dooboostore-robotics/srf#the-srf-family)에 있고 이 라이브러리 위에 만들어집니다.
 
 ## 시작하기
 
@@ -53,17 +53,9 @@ cmake --build build -j 4
 ctest --test-dir build --output-on-failure
 ```
 
-`100% tests passed, 0 tests failed out of 1`이 보이면 성공입니다(`srf_engine_tests`는 약 70개 케이스를 실행합니다: topic, QoS, strand, timer, parameter, service, action, 네트워킹, 제어).
+`100% tests passed, 0 tests failed out of 1`이 보이면 성공입니다(`srf_engine_tests`는 약 95개 케이스를 실행합니다: topic, QoS, strand, timer, parameter, service, action, 네트워킹, 제어).
 
-### 6. 실행해 보기
-
-```bash
-./build/srf_perf --quick --filter intra
-```
-
-프로세스 내부 경로를 측정해 시나리오마다 한 줄씩 출력합니다. 예: `intra.publish_deliver  118.54 ns/msg`, `intra.throughput_pool4  8.31 Mmsg/s` (수치는 머신마다 다릅니다). `--filter` 없이 실행하면 codec, TF, service, 두 프로세스 사이의 TCP 링크까지 측정합니다.
-
-### 7. 내 프로젝트에서 쓰기
+### 6. 내 프로젝트에서 쓰기
 
 CMake의 FetchContent를 쓰면 직접 clone할 필요가 없습니다. 아래 [첫 노드](#첫-노드)를 `main.cpp`로 쓰는 완전한 `CMakeLists.txt`:
 
@@ -338,7 +330,7 @@ srf_engine::App app(create_nodes, options,
 
 ```bash
 cmake -S . -B build-tsan -DSRF_SANITIZE=thread && cmake --build build-tsan --target srf_engine_tests   # race detection (address,undefined also available)
-SRF_STRESS=1 SRF_TEST_FILTER=concurrency ./build/srf_engine_tests   # concurrency stress (TSan build recommended)
+SRF_TEST_FILTER=concurrency ./build/srf_engine_tests   # 이름에 "concurrency"가 들어간 테스트만 실행 (TSan 빌드 권장)
 ```
 
 테스트는 테스트 프레임워크 없이 [`tests/test_framework.hpp`](tests/test_framework.hpp) 파일 하나로 돌아갑니다. topic, QoS, strand, timer, parameter, URDF, service, action, 네트워킹, 내장 node, 제어를 다룹니다.
@@ -346,10 +338,10 @@ SRF_STRESS=1 SRF_TEST_FILTER=concurrency ./build/srf_engine_tests   # concurrenc
 ## 디렉터리 구조
 
 ```
-include/srf_engine/   public headers (namespace srf_engine) — app, node, topic, qos, executor, tf, msgs, net, nodes, control, util …
+include/srf_engine/   public headers (namespace srf_engine) — app, node, topic, qos, executor, msgs, net, nodes, control, util …
 src/           implementation, mirroring include/srf_engine/
 tests/         srf_engine_tests (test_framework.hpp, one test_*.cpp per area)
-docs/          the engine guide, built-in nodes, control, peer networking, performance
+docs/          the engine guide, built-in nodes, control, peer networking
 ```
 
 ## 문서
