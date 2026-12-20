@@ -1102,14 +1102,19 @@ struct PeerNetwork::Impl {
   }
 
   // 같은 프레임을 여러 peer 에게 보낼 때 한 번만 압축한다 (직전 것을 기억 — 중계 · 여러 뷰어가 차례로 같은 프레임을 보낸다)
+  //   압축은 잠금 밖에서 한다: 잠금 안에서 하면 큰 프레임 (포인트 클라우드 1 MB+) 을 누르는 동안 같은 App 의 다른 발행자 (시뮬레이터 스텝 스레드의
+  //   카메라 영상 …) 가 모두 그 잠금에서 기다렸다 — 4 대 시뮬레이터가 실시간의 0.76 배로 느려졌다. 같은 프레임을 둘이 동시에 누르면 한 번 더 누를 뿐이다
   std::shared_ptr<const Frame> packed(const std::shared_ptr<const Frame>& frame, std::uint8_t algorithm) {
     if (frame->type != kPeerTopic) return frame;
-    std::lock_guard<std::mutex> lock(pack_mutex);
-    if (pack_source != frame) {
-      pack_source = frame;
-      pack_result = pack_frame(frame, algorithm, {options.compression_level, options.compression_strategy, options.compression_mem_level, options.compression_min_size});
+    {
+      std::lock_guard<std::mutex> lock(pack_mutex);
+      if (pack_source == frame) return pack_result;
     }
-    return pack_result;
+    auto result = pack_frame(frame, algorithm, {options.compression_level, options.compression_strategy, options.compression_mem_level, options.compression_min_size});
+    std::lock_guard<std::mutex> lock(pack_mutex);
+    pack_source = frame;
+    pack_result = result;
+    return result;
   }
   std::mutex pack_mutex;
   std::shared_ptr<const Frame> pack_source, pack_result;
