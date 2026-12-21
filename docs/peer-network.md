@@ -132,8 +132,8 @@ sequenceDiagram
   participant B as Peer B (listening)
   A->>B: TCP connect
   par both sides at once
-    A->>B: __hello  version=7, nonce=Na(128-bit), auth=1, name=pc
-    B->>A: __hello  version=7, nonce=Nb, auth=1, name=robot
+    A->>B: __hello  version=8, nonce=Na(128-bit), auth=1, name=pc, id=…
+    B->>A: __hello  version=8, nonce=Nb, auth=1, name=robot, id=…
   end
   Note over A,B: different version → disconnect immediately<br/>"상대 v3, 이쪽 v4 — 같은 srf 버전으로 빌드하라"<br/>(peer v3, local v4 — build both with the same srf version)
   A->>B: __auth  hex(HMAC-SHA256(token, Nb))
@@ -307,7 +307,7 @@ A type without a codec **still works locally**; if a remote peer subscribes to t
 | `__auth` | `hex(HMAC-SHA256(token, peer nonce))` | after hello, when a token is used |
 | `__discover` | one `topic TAB type name` per line | right after ready, and on request |
 | `__discover_request` | (none) | when the latest topic list is needed |
-| `__subscribe` | one subscribed topic per line (including the original names from receive_remap) | right after ready, and whenever subscriptions change |
+| `__subscribe` | one `topic TAB hops` per line (including the original names from receive_remap) | right after ready, and whenever subscriptions change |
 | `__services` | one provided service name per line | right after ready, and whenever services change |
 
 ### 6.5 RPC envelope
@@ -466,7 +466,7 @@ Every App has a name and an id:
 - `Context::name()`: `Options::name`, which is the same as `network.name`. Set either one and the other takes its value; if you set both, each keeps its own.
 - `Context::id()`: a random non-zero 64-bit value, made when the Context is created. It is the `origin` written into every topic frame, and relays keep it, so it always names the App that first published.
 
-Every hello carries `name=` and `id=`.
+Every hello carries `name=` and `id=`; a hello without a non-zero `id=` is rejected.
 
 - **Inside a subscription callback or a service handler**, `srf_engine::net::message_origin()` (`srf_engine/net/origin.hpp`) returns the sender as `{id, name}`:
   - `id == 0` (`!remote()`): the message was published or the call was made inside this App.

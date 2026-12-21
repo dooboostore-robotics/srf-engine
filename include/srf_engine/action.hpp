@@ -28,6 +28,7 @@
 
 #include "srf_engine/action_types.hpp"
 #include "srf_engine/context.hpp"
+#include "srf_engine/net/origin.hpp"
 #include "srf_engine/node.hpp"
 #include "srf_engine/service.hpp"
 #include "srf_engine/util/hash.hpp"
@@ -278,18 +279,20 @@ class ActionClient {
 
   [[nodiscard]] const std::string& name() const { return name_; }
 
+  // to: 이 App 의 서버로만 (로봇 여럿이 같은 액션을 낼 때). 비면 아무 서버나. 취소도 같은 서버로 간다
   std::shared_ptr<ClientGoalHandle<Goal, Feedback, Result>> send_goal(const Goal& goal,
-                                                                      FeedbackCallback feedback = {}) {
+                                                                      FeedbackCallback feedback = {},
+                                                                      const net::AppFilter& to = {}) {
     auto handle = std::make_shared<ClientGoalHandle<Goal, Feedback, Result>>(make_goal_id(), *this,
-                                                                            std::move(feedback));
+                                                                            std::move(feedback), to);
     {
       std::lock_guard<std::mutex> lock(mutex_);
       handles_[handle->goal_id()] = handle;
     }
     try {
       const SendGoalResponse response =
-          context_.services().template call<SendGoalRequest, SendGoalResponse>(name_ + "/send_goal",
-                                                                     SendGoalRequest{handle->goal_id(), std::any(goal)});
+          context_.services().template call<SendGoalRequest, SendGoalResponse>(
+              name_ + "/send_goal", SendGoalRequest{handle->goal_id(), std::any(goal)}, to);
       if (!response.accepted) {
         forget(handle->goal_id());
         handle->finish(ActionResult{GoalStatus::Rejected, std::any{}});
@@ -301,11 +304,10 @@ class ActionClient {
     return handle;
   }
 
-  bool cancel(const std::string& goal_id) {
+  bool cancel(const std::string& goal_id, const net::AppFilter& to = {}) {
     try {
-      const CancelGoalResponse response =
-          context_.services().template call<CancelGoalRequest, CancelGoalResponse>(name_ + "/cancel_goal",
-                                                                        CancelGoalRequest{goal_id});
+      const CancelGoalResponse response = context_.services().template call<CancelGoalRequest, CancelGoalResponse>(
+          name_ + "/cancel_goal", CancelGoalRequest{goal_id}, to);
       return response.canceled;
     } catch (const ServiceNotFoundError&) {
       return false;
@@ -381,8 +383,8 @@ class ClientGoalHandle : public std::enable_shared_from_this<ClientGoalHandle<Go
   using FeedbackCallback = std::function<void(const Feedback&)>;
 
   ClientGoalHandle(std::string goal_id, ActionClient<Goal, Feedback, Result>& client,
-                   FeedbackCallback feedback)
-      : goal_id_(std::move(goal_id)), client_(client), feedback_(std::move(feedback)) {}
+                   FeedbackCallback feedback, net::AppFilter to = {})
+      : goal_id_(std::move(goal_id)), client_(client), feedback_(std::move(feedback)), to_(std::move(to)) {}
 
   [[nodiscard]] const std::string& goal_id() const { return goal_id_; }
   [[nodiscard]] GoalStatus status() const { return status_.load(); }
@@ -398,7 +400,7 @@ class ClientGoalHandle : public std::enable_shared_from_this<ClientGoalHandle<Go
     return future_.get();
   }
 
-  bool cancel() { return client_.cancel(goal_id_); }
+  bool cancel() { return client_.cancel(goal_id_, to_); }
 
   void finish(ActionResult result) {
     status_.store(result.status);
@@ -411,6 +413,7 @@ class ClientGoalHandle : public std::enable_shared_from_this<ClientGoalHandle<Go
   std::string goal_id_;
   ActionClient<Goal, Feedback, Result>& client_;
   FeedbackCallback feedback_;
+  net::AppFilter to_;
   std::atomic<GoalStatus> status_{GoalStatus::Accepted};
   std::promise<ActionResult> promise_;
   std::shared_future<ActionResult> future_ = promise_.get_future();

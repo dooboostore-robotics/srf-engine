@@ -25,6 +25,23 @@ namespace srf_engine {
 
 namespace detail {
 
+// 막 뒤에 넣은 (메시지, 보낸 App) 의 App 몫을 마지막 depth 개로 줄인다. 버린 수를 돌려준다.
+//   App (origin) 마다 센다: 한데 세면 같은 토픽을 내는 다른 App (중계로 온 로봇) 의 값이 앞 App 의 값을 밀어낸다.
+//   크기는 살아 있는 App 수 × depth — 끊긴 App 의 몫은 PeerNetwork 가 TopicRegistry::forget_origin 으로 지운다
+template <class Queue>
+std::size_t keep_last_per_origin(Queue& queue, std::uint64_t origin, std::size_t depth) {
+  std::size_t dropped = 0;
+  std::size_t same = 0;
+  for (auto it = queue.rbegin(); it != queue.rend(); ++it) {
+    if (it->second == origin && ++same > depth) {
+      queue.erase(std::next(it).base());
+      ++dropped;
+      break;
+    }
+  }
+  return dropped;
+}
+
 struct TopicState;
 struct ChannelBase;
 
@@ -45,6 +62,7 @@ class SubscriptionBase : public std::enable_shared_from_this<SubscriptionBase> {
 
   virtual void push(const std::shared_ptr<const void>& message) = 0;
   virtual void drain() = 0;  // Executor가 부르는 큐 비우기 (같은 구독 안에서 순서 보장)
+  virtual void forget_origin(std::uint64_t origin) = 0;  // 끊긴 App 이 보낸, 아직 안 부른 메시지를 버린다
 
   void start();
   void cancel();
@@ -91,7 +109,9 @@ class SubscriptionImpl final : public SubscriptionBase {
         return;
       }
       queue_.emplace_back(typed, net::detail::receiving_origin());  // 피어에서 온 것이면 처음 발행한 App
-      trim_locked();
+      if (qos_.depth.has_value()) {
+        dropped_.fetch_add(keep_last_per_origin(queue_, queue_.back().second, *qos_.depth), std::memory_order_relaxed);
+      }
       if (!paused_ && !scheduled_) {
         scheduled_ = true;
         post = true;
@@ -131,18 +151,13 @@ class SubscriptionImpl final : public SubscriptionBase {
  protected:
   void clear_queue_locked() override { queue_.clear(); }
 
- private:
-  void trim_locked() {
-    if (!qos_.depth.has_value()) {
-      return;
-    }
-    const std::size_t depth = *qos_.depth;
-    while (queue_.size() > depth) {
-      queue_.pop_front();
-      dropped_.fetch_add(1, std::memory_order_relaxed);
-    }
+ public:
+  void forget_origin(std::uint64_t origin) override {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::erase_if(queue_, [origin](const auto& entry) { return entry.second == origin; });
   }
 
+ private:
   std::function<void(const T&)> callback_;
   std::function<bool(const T&, std::uint64_t)> filter_;  // 메시지, 보낸 App id → 받을지 (발행하는 스레드에서 돈다)
   std::deque<std::pair<std::shared_ptr<const T>, std::uint64_t>> queue_;  // 메시지, 보낸 App id (0 = 이 App)
@@ -159,11 +174,29 @@ struct ChannelBase {
   std::shared_ptr<const SubscriberList> subscribers = std::make_shared<const SubscriberList>();
   std::atomic<std::uint64_t> messages{0};
   virtual ~ChannelBase() = default;
+  // 끊긴 App 의 latched 기록과 구독 큐에 남은 그 App 의 메시지를 지운다
+  void forget_origin(std::uint64_t origin) {
+    std::shared_ptr<const SubscriberList> list;
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      forget_history_locked(origin);
+      list = subscribers;
+    }
+    for (const auto& subscriber : *list) subscriber->forget_origin(origin);
+  }
+
+ protected:
+  virtual void forget_history_locked(std::uint64_t origin) = 0;
 };
 
 template <class T>
 struct Channel final : ChannelBase {
   std::deque<std::pair<std::shared_ptr<const T>, std::uint64_t>> history;  // latched 기록, 보낸 App id (늦은 구독도 App 으로 거른다)
+
+ protected:
+  void forget_history_locked(std::uint64_t origin) override {
+    std::erase_if(history, [origin](const auto& entry) { return entry.second == origin; });
+  }
 };
 
 using PublishHook = std::function<void(const std::string&, std::type_index,
@@ -197,11 +230,8 @@ void publish_to(TopicState& state, Channel<T>& channel, const std::string& topic
     std::lock_guard<std::mutex> lock(channel.mutex);
     channel.messages.fetch_add(1, std::memory_order_relaxed);
     if (qos.latched()) {
-      const std::size_t depth = qos.depth.value_or(1);
       channel.history.emplace_back(message, net::detail::receiving_origin());
-      while (channel.history.size() > depth) {
-        channel.history.pop_front();
-      }
+      keep_last_per_origin(channel.history, channel.history.back().second, qos.depth.value_or(1));
     }
     subscribers = channel.subscribers;
   }
@@ -326,13 +356,16 @@ class TopicRegistry {
         channel->subscribers = std::move(subscribers);
       }
       if (qos.latched()) {
-        const std::size_t depth = qos.depth.value_or(1);
-        const std::size_t begin = channel->history.size() > depth ? channel->history.size() - depth : 0;
         std::uint64_t& origin = net::detail::receiving_origin();
         const std::uint64_t saved = origin;
-        for (std::size_t i = begin; i < channel->history.size(); ++i) {
-          origin = channel->history[i].second;
-          impl->push(channel->history[i].first);  // paused 상태라 큐에만 쌓인다
+        const std::size_t depth = qos.depth.value_or(1);
+        const auto& history = channel->history;
+        for (std::size_t i = 0; i < history.size(); ++i) {
+          std::size_t newer = 0;  // App 마다 마지막 depth 개만 다시 준다
+          for (std::size_t j = i + 1; j < history.size(); ++j) newer += history[j].second == history[i].second ? 1 : 0;
+          if (newer >= depth) continue;
+          origin = history[i].second;
+          impl->push(history[i].first);  // paused 상태라 큐에만 쌓인다
         }
         origin = saved;
       }
@@ -399,6 +432,16 @@ class TopicRegistry {
     auto hooks = std::make_shared<detail::PublishHooks>(*state_->hook_versions.back());
     std::erase_if(*hooks, [id](const auto& item) { return item.first == id; });
     install_hooks_locked(std::move(hooks));
+  }
+
+  // 끊긴 App (net::message_origin().id) 이 남긴 latched 기록 · 구독 큐의 메시지를 모든 토픽에서 지운다 (PeerNetwork 가 부른다)
+  void forget_origin(std::uint64_t origin) {
+    std::vector<std::shared_ptr<detail::ChannelBase>> channels;
+    {
+      std::lock_guard<std::mutex> lock(state_->mutex);
+      for (const auto& [name, channel] : state_->channels) channels.push_back(channel);
+    }
+    for (const auto& channel : channels) channel->forget_origin(origin);
   }
 
   void set_subscription_hook(detail::SubscriptionHook hook) {

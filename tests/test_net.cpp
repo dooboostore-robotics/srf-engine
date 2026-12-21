@@ -895,8 +895,9 @@ SRF_TEST(net_peer_token_auth_is_optional_and_enforced) {
   CHECK(!token_pair_delivers("", "s3cret", 1.0));
 }
 
-SRF_TEST(net_peer_rejects_peer_without_hello) {
-  // 예전 빌드처럼 hello 없이 바로 데이터를 보내면 연결을 끊는다 (조용히 잘못 해석하지 않는다).
+namespace {
+// 제어 프레임 하나를 보내고 서버가 연결을 끊는가
+bool server_drops_after(const std::string& topic, const std::string& payload) {
   srf_engine::Context server(peer_server_options("versioned_robot"));
   const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
   sockaddr_in address{};
@@ -906,7 +907,9 @@ SRF_TEST(net_peer_rejects_peer_without_hello) {
   CHECK(::connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
   auto frame = std::make_shared<srf_engine::net::Frame>();
   frame->type = srf_engine::net::kFramePeerControl;
-  frame->topic = "__discover";
+  frame->topic = topic;
+  frame->kind = srf_engine::net::Kind::String;
+  frame->payload.assign(payload.begin(), payload.end());
   CHECK(srf_engine::net::write_frames(fd, {frame}));
   // 서버가 끊으면 recv가 0(EOF) 또는 오류를 돌려준다. 그 전에 서버의 hello가 먼저 올 수 있으니 끝까지 읽는다.
   timeval timeout{2, 0};
@@ -916,9 +919,20 @@ SRF_TEST(net_peer_rejects_peer_without_hello) {
   while (received > 0) {
     received = ::recv(fd, buffer, sizeof(buffer), 0);
   }
-  CHECK(received == 0 || (received < 0 && errno != EAGAIN && errno != EWOULDBLOCK));
+  const bool dropped = received == 0 || (received < 0 && errno != EAGAIN && errno != EWOULDBLOCK);
   ::close(fd);
   server.shutdown();
+  return dropped;
+}
+}  // namespace
+
+SRF_TEST(net_peer_rejects_peer_without_hello) {
+  // hello 없이 바로 데이터를 보내면 연결을 끊는다 (조용히 잘못 해석하지 않는다).
+  CHECK(server_drops_after("__discover", ""));
+}
+
+SRF_TEST(net_peer_rejects_hello_without_app_id) {
+  CHECK(server_drops_after("__hello", "srf\nversion=8\nnonce=00\nauth=0\nname=no_id\npack=none"));
 }
 
 namespace {
@@ -1212,13 +1226,13 @@ SRF_TEST(net_peer_token_resists_reflection_and_repeated_hello) {
   CHECK(at != std::string::npos);
   const std::string nonce_two = hello_two.substr(at + 6, 32);
   (void)read_control(reader_one, "__hello");
-  CHECK(control(one, "__hello", "srf\nversion=7\nnonce=" + nonce_two + "\nauth=1\nname=evil\nid=1"));
+  CHECK(control(one, "__hello", "srf\nversion=8\nnonce=" + nonce_two + "\nauth=1\nname=evil\nid=1"));
   const std::string reflected = read_control(reader_one, "__auth");  // 서버가 nonce_two 에 대해 낸 응답
   CHECK(!reflected.empty());
-  CHECK(control(two, "__hello", "srf\nversion=7\nnonce=00\nauth=1\nname=evil\nid=1"));
+  CHECK(control(two, "__hello", "srf\nversion=8\nnonce=00\nauth=1\nname=evil\nid=1"));
   CHECK(control(two, "__auth", reflected));
   CHECK(closed_within(two, 2));  // 토큰이 맞지 않는다 → 끊는다
-  CHECK(control(one, "__hello", "srf\nversion=7\nnonce=01\nauth=1\nname=evil\nid=2"));
+  CHECK(control(one, "__hello", "srf\nversion=8\nnonce=01\nauth=1\nname=evil\nid=2"));
   CHECK(closed_within(one, 2));  // hello 두 번 → 끊는다
   CHECK(server.peer_network()->peer_endpoints().empty());
   ::close(one);
@@ -1250,6 +1264,161 @@ SRF_TEST(net_peer_ring_subscription_fades_after_unsubscribe) {
   c.shutdown();
   b.shutdown();
   a.shutdown();
+}
+
+// viewer ← pak ← pa23 (pak 이 중계): 같은 이름 latched 를 둘이 한 번씩 내면, viewer 의 늦은 구독도 둘 다 (보낸 App 과 함께) 받아야 한다.
+//   로컬 latched 기록이 토픽마다 depth 개만 두면 마지막에 온 App 의 값이 앞 App 의 값을 덮는다 (중계 재전송은 이미 본 (origin, seq) 라 버려진다)
+SRF_TEST(net_peer_late_latched_subscriber_gets_each_relayed_apps_value) {
+  using srf_engine::msgs::String;
+  srf_engine::Context viewer(relay_options("lv_viewer"));
+  srf_engine::Context pak(relay_options("lv_pak", {viewer.peer_network()->port()}));
+  srf_engine::Context pa23(relay_options("lv_pa23", {pak.peer_network()->port()}));
+  pak.topics().publish("lv/slam_status", String{"pak"}, srf_engine::QOS_LATCHED);
+  pa23.topics().publish("lv/slam_status", String{"pa23"}, srf_engine::QOS_LATCHED);
+  using Got = std::set<std::pair<std::string, std::uint64_t>>;
+  const Got want{{"pak", pak.id()}, {"pa23", pa23.id()}};
+  std::mutex mutex;
+  Got first, late;
+  const auto into = [&](Got& got) {
+    return [&mutex, &got](const String& message) {
+      std::lock_guard<std::mutex> lock(mutex);
+      got.insert({message.data, srf_engine::net::message_origin().id});
+    };
+  };
+  const auto read = [&](Got& got) {
+    std::lock_guard<std::mutex> lock(mutex);
+    return got;
+  };
+  auto s1 = viewer.topics().subscribe<String>("lv/slam_status", into(first), srf_engine::QOS_LATCHED);
+  CHECK(eventually([&] { return read(first) == want; }));
+  std::this_thread::sleep_for(200ms);
+  // 화면 (패널) 을 나중에 연 것처럼 같은 토픽을 한 번 더 구독한다
+  auto s2 = viewer.topics().subscribe<String>("lv/slam_status", into(late), srf_engine::QOS_LATCHED);
+  CHECK(eventually([&] { return read(late) == want; }, 2000ms));
+  CHECK(read(late) == want);
+  pa23.shutdown();
+  pak.shutdown();
+  viewer.shutdown();
+}
+
+// 허브 (중계, 로봇 셋에 붙은 뷰어 --peer-port) 에 나중에 붙은 App 도 로봇마다의 latched 값을 다 받는다.
+//   보내기 큐의 KEEP_LAST 를 토픽만으로 세면 허브가 다시 보내는 세 로봇의 slam_status 가 서로 밀어내 하나만 갔다
+SRF_TEST(net_peer_hub_replays_each_robots_latched_value_to_a_late_app) {
+  using srf_engine::msgs::String;
+  std::vector<std::unique_ptr<srf_engine::Context>> robots;
+  std::vector<std::uint16_t> ports;
+  std::set<std::string> want;
+  for (int i = 0; i < 3; ++i) {
+    robots.push_back(std::make_unique<srf_engine::Context>(relay_options("hub_robot" + std::to_string(i))));
+    robots.back()->topics().publish("hub/slam_status", String{"r" + std::to_string(i)}, srf_engine::QOS_LATCHED);
+    ports.push_back(robots.back()->peer_network()->port());
+    want.insert("r" + std::to_string(i));
+  }
+  srf_engine::Context hub(relay_options("hub_viewer", ports));
+  std::mutex mutex;
+  std::set<std::string> at_hub, late;
+  auto s1 = hub.topics().subscribe<String>("hub/slam_status", [&](const String& m) {
+    std::lock_guard<std::mutex> lock(mutex);
+    at_hub.insert(m.data);
+  }, srf_engine::QOS_LATCHED);
+  CHECK((eventually([&] { std::lock_guard<std::mutex> lock(mutex); return at_hub == want; })));
+  srf_engine::Context probe(relay_options("hub_probe", {hub.peer_network()->port()}));
+  auto s2 = probe.topics().subscribe<String>("hub/slam_status", [&](const String& m) {
+    std::lock_guard<std::mutex> lock(mutex);
+    late.insert(m.data);
+  }, srf_engine::QOS_LATCHED);
+  CHECK((eventually([&] { std::lock_guard<std::mutex> lock(mutex); return late == want; }, 3000ms)));
+  probe.shutdown();
+  hub.shutdown();
+  for (auto& robot : robots) robot->shutdown();
+}
+
+// App 40 개가 같은 latched 토픽을 내도 늦은 구독이 40 개 다 받는다 (App 수 상한 없음 — 메모리는 살아 있는 App 수 × depth)
+SRF_TEST(net_peer_late_latched_subscriber_gets_all_40_apps) {
+  using srf_engine::msgs::String;
+  srf_engine::Context viewer(relay_options("many_viewer"));
+  std::vector<std::unique_ptr<srf_engine::Context>> robots;
+  std::set<std::string> want;
+  for (int i = 0; i < 40; ++i) {
+    auto options = relay_options("many_" + std::to_string(i), {viewer.peer_network()->port()});
+    options.executor_threads = 1;
+    robots.push_back(std::make_unique<srf_engine::Context>(options));
+    robots.back()->topics().publish("many/status", String{std::to_string(i)}, srf_engine::QOS_LATCHED);
+    want.insert(std::to_string(i));
+  }
+  std::mutex mutex;
+  std::set<std::string> first, late;
+  auto s1 = viewer.topics().subscribe<String>("many/status", [&](const String& m) {
+    std::lock_guard<std::mutex> lock(mutex);
+    first.insert(m.data);
+  }, srf_engine::QOS_LATCHED);
+  CHECK((eventually([&] { std::lock_guard<std::mutex> lock(mutex); return first == want; }, 10000ms)));
+  auto s2 = viewer.topics().subscribe<String>("many/status", [&](const String& m) {
+    std::lock_guard<std::mutex> lock(mutex);
+    late.insert(m.data);
+  }, srf_engine::QOS_LATCHED);
+  CHECK((eventually([&] { std::lock_guard<std::mutex> lock(mutex); return late == want; }, 2000ms)));
+  for (auto& robot : robots) robot->shutdown();
+  viewer.shutdown();
+}
+
+// 끊긴 App 의 latched 값은 viewer 의 기록에서 사라진다 (중계로 온 App 도 — 중계가 __gone 으로 알린다).
+//   같은 App 이 다른 길로 아직 붙어 있으면 지우지 않는다. 다시 붙은 App 은 새 값만 보인다
+SRF_TEST(net_peer_forgets_latched_of_a_disconnected_app) {
+  using srf_engine::msgs::String;
+  using Got = std::set<std::pair<std::string, std::uint64_t>>;
+  srf_engine::Context viewer(relay_options("gone_viewer"));
+  auto pak = std::make_unique<srf_engine::Context>(relay_options("gone_pak", {viewer.peer_network()->port()}));
+  // pa23 는 pak 을 거쳐서도, viewer 에 바로도 닿는다 (두 길)
+  auto pa23 = std::make_unique<srf_engine::Context>(
+      relay_options("gone_pa23", {pak->peer_network()->port(), viewer.peer_network()->port()}));
+  // 셋째 로봇은 pak 을 거쳐서만 닿는다
+  auto far = std::make_unique<srf_engine::Context>(relay_options("gone_far", {pak->peer_network()->port()}));
+  const std::uint64_t pak_id = pak->id(), pa23_id = pa23->id(), far_id = far->id();
+  std::mutex mutex;
+  Got first;
+  auto s1 = viewer.topics().subscribe<String>("gone/status", [&](const String& m) {
+    std::lock_guard<std::mutex> lock(mutex);
+    first.insert({m.data, srf_engine::net::message_origin().id});
+  }, srf_engine::QOS_LATCHED);
+  pak->topics().publish("gone/status", String{"pak"}, srf_engine::QOS_LATCHED);
+  pa23->topics().publish("gone/status", String{"pa23"}, srf_engine::QOS_LATCHED);
+  far->topics().publish("gone/status", String{"far"}, srf_engine::QOS_LATCHED);
+  CHECK((eventually([&] {
+    std::lock_guard<std::mutex> lock(mutex);
+    return first == Got{{"pak", pak_id}, {"pa23", pa23_id}, {"far", far_id}};
+  })));
+  // 늦은 구독이 지금 기록에서 받는 것
+  const auto late = [&](const Got& want) {
+    auto got = std::make_shared<Got>();
+    auto got_mutex = std::make_shared<std::mutex>();
+    auto sub = viewer.topics().subscribe<String>("gone/status", [got, got_mutex](const String& m) {
+      std::lock_guard<std::mutex> lock(*got_mutex);
+      got->insert({m.data, srf_engine::net::message_origin().id});
+    }, srf_engine::QOS_LATCHED);
+    eventually([&] { std::lock_guard<std::mutex> lock(*got_mutex); return *got == want; }, 1000ms);
+    std::this_thread::sleep_for(100ms);
+    std::lock_guard<std::mutex> lock(*got_mutex);
+    return *got;
+  };
+  // far 가 pak 에서 끊긴다: viewer 는 pak 의 __gone 으로 안다
+  far->shutdown();
+  CHECK((eventually([&] { return late({{"pak", pak_id}, {"pa23", pa23_id}}) == Got{{"pak", pak_id}, {"pa23", pa23_id}}; })));
+  // pak 이 끊긴다: pak 값은 사라지고, pa23 은 viewer 에 바로 붙어 있으니 남는다
+  pak->shutdown();
+  CHECK((eventually([&] { return late({{"pa23", pa23_id}}) == Got{{"pa23", pa23_id}}; })));
+  std::this_thread::sleep_for(300ms);
+  CHECK((late({{"pa23", pa23_id}}) == Got{{"pa23", pa23_id}}));
+  // pa23 도 끊기면 아무것도 남지 않는다
+  pa23->shutdown();
+  CHECK((eventually([&] { return late({}).empty(); })));
+  // 같은 이름으로 다시 켠 로봇: 새 값만
+  auto again = std::make_unique<srf_engine::Context>(relay_options("gone_pa23", {viewer.peer_network()->port()}));
+  again->topics().publish("gone/status", String{"pa23-new"}, srf_engine::QOS_LATCHED);
+  const Got fresh{{"pa23-new", again->id()}};
+  CHECK((eventually([&] { return late(fresh) == fresh; })));
+  again->shutdown();
+  viewer.shutdown();
 }
 
 // 같은 토픽을 두 App 이 내도 App (이름 · id) 으로 · 내용으로 골라 받는다 (중계를 거쳐도, 늦은 latched 구독도).

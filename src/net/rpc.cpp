@@ -101,11 +101,11 @@ std::optional<RpcEnvelope> decode_rpc_envelope(const std::vector<std::uint8_t>& 
   envelope.payload.assign(reader.rest(), reader.rest() + length);
   reader.skip(length);
   envelope.error = reader.str();
+  envelope.hops = reader.u8();
+  envelope.target = reader.u64();
   if (!reader.ok()) {
     return std::nullopt;
   }
-  if (reader.remaining() > 0) envelope.hops = reader.u8();
-  if (reader.remaining() >= 8) envelope.target = reader.u64();
   return envelope;
 }
 

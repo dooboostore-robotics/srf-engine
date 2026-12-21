@@ -43,7 +43,7 @@ struct PeerNetworkOptions {
   // 방식의 옵션들 (방식마다 다르다; zlib): 전략 (0 기본 · 1 filtered · 2 huffman_only · 3 rle · 4 fixed — 점 · 격자처럼 반복이 많은 자료는 3 이 빠를 수 있다) · 메모리 레벨 (1~9, 클수록 빠르고 더 쓴다)
   int compression_strategy = 0;
   int compression_mem_level = 8;
-  std::string compression = "zlib";  // 압축 방식 (지금은 zlib 뿐). 프레임마다 방식 번호가 들어가고 hello 에서 서로 지원하는 방식을 알려 맞춘다 — 나중에 zstd 등을 더해도 옛 상대와 통한다
+  std::string compression = "zlib";  // 압축 방식 (지금은 zlib 뿐). 프레임마다 방식 번호가 들어가고 hello 에서 서로 지원하는 방식을 알려 맞춘다 (compression_level 0 이면 pack=none)
   std::size_t compression_min_size = 1024;  // 이보다 작은 본문은 압축하지 않는다 (바이트)
 
   // 접근 토큰 (선택). 비우면 인증 없이 붙는다. 설정하면 같은 토큰을 가진 피어만 붙는다

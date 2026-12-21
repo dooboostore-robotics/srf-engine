@@ -46,3 +46,21 @@ int max_running_with(std::size_t workers) {
 SRF_TEST(action_server_runs_one_goal_at_a_time_by_default) { CHECK_EQ(1, max_running_with(1)); }
 
 SRF_TEST(action_server_with_workers_runs_goals_concurrently) { CHECK_EQ(2, max_running_with(2)); }
+
+SRF_TEST(action_client_sends_goal_only_to_the_chosen_app) {
+  srf_engine::Context context;
+  StringServer server(context, "targeted_test",
+                      [](srf_engine::ServerGoalHandle<srf_engine::msgs::String, srf_engine::msgs::String>&) {
+                        return srf_engine::msgs::String{"ok"};
+                      });
+  StringClient client(context, "targeted_test");
+  auto mine = client.send_goal(srf_engine::msgs::String{"a"}, {}, srf_engine::net::app_id(context.id()));
+  CHECK(mine->result(5.0).status == srf_engine::GoalStatus::Succeeded);
+  bool not_found = false;
+  try {
+    (void)client.send_goal(srf_engine::msgs::String{"b"}, {}, srf_engine::net::app_named("nobody"));
+  } catch (const srf_engine::ServiceNotFoundError&) {
+    not_found = true;
+  }
+  CHECK(not_found);
+}

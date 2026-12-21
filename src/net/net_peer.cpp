@@ -72,7 +72,8 @@ constexpr std::uint8_t kPeerControl = kFramePeerControl;
 // v4: 피어 토픽에 origin·seq (중계 고리에서 중복·무한 순환을 막는다)
 // v5: 중계 — 구독을 다른 peer 에게 이어 알리고 (A ← B ← C 에서 C 의 구독이 A 까지), 서비스 광고에 거리, 액션 이벤트에 origin·seq
 // v6: 토큰 응답에 역할 (accept/connect — 같은 nonce 를 되돌려 보내는 반사 공격 막기), 구독 광고에 거리, RPC 봉투에 거친 수
-constexpr int kPeerProtocolVersion = 7;
+// v8: __links (App 연결 지도 — 닿지 않게 된 App 의 latched 값 지우기), latched · KEEP_LAST 를 App 마다
+constexpr int kPeerProtocolVersion = 8;
 constexpr int kMaxHops = 8;  // 이보다 먼 구독 · 서비스는 광고하지 않고, RPC 는 이만큼 넘게 중계하지 않는다 (고리에서 사라진 것이 계속 돌지 않게)
 constexpr std::size_t kMaxPendingPerHost = 4;  // 한 주소에서 핸드셰이크 중인 연결 상한 (한 곳이 전체 상한을 다 쥐지 않게)
 constexpr auto kSeenIdle = std::chrono::seconds(60);
@@ -341,6 +342,10 @@ std::size_t queue_keep(const Frame& frame) {
   return static_cast<std::size_t>(frame.payload[0]) | (static_cast<std::size_t>(frame.payload[1]) << 8);
 }
 
+// KEEP_LAST 를 세는 열쇠 = 토픽 + 낸 App (origin, 헤더는 압축해도 그대로): 중계하는 App 이 여러 로봇의 같은 latched 토픽 (slam_status …) 을
+//   한 큐에 넣어도 서로 밀어내지 않게 — 토픽만 보면 나중에 붙은 App 이 로봇 하나 것만 받았다
+std::string keep_key(const Frame& frame) { return frame.topic + '\0' + std::to_string(read_origin(frame).first); }
+
 }  // namespace
 
 struct Peer : public std::enable_shared_from_this<Peer> {
@@ -386,7 +391,7 @@ struct Peer : public std::enable_shared_from_this<Peer> {
   };
   std::unordered_map<std::uint32_t, Assembly> assembling;  // 받는 조각 (읽기 스레드만)
   std::size_t queued_bytes = 0;
-  std::unordered_map<std::string, std::size_t> queued_per_topic;  // KEEP_LAST 토픽별 대기 프레임 수
+  std::unordered_map<std::string, std::size_t> queued_per_topic;  // KEEP_LAST 대기 프레임 수 (keep_key: 토픽 + 낸 App)
   std::uint64_t dropped = 0;
   std::atomic<std::uint64_t> tx_bytes{0};  // 보내려고 큐에 넣은 바이트 (뒤에 KEEP_LAST 로 밀려 버린 것도 셈 — dropped 참고) — srf graph
   std::atomic<std::uint64_t> rx_bytes{0};  // 받은 바이트
@@ -476,11 +481,13 @@ struct PeerNetwork::Impl {
     std::chrono::steady_clock::time_point last;
   };
   std::unordered_map<std::uint64_t, Seen> seen;
+  std::unordered_set<std::uint64_t> heard;  // 프레임을 받은 적 있는 App 들 (seen_mutex) — 닿지 않게 되면 그 App 이 남긴 값을 지운다
   std::atomic<std::uint64_t> duplicates{0};
   // 처음 보는 (origin, seq) 면 기억하고 true. 이미 봤거나 내가 발행한 것이 되돌아왔으면 false.
   bool first_time(std::uint64_t origin, std::uint32_t seq) {
     if (origin == origin_id) return false;
     std::lock_guard<std::mutex> lock(seen_mutex);
+    heard.insert(origin);
     auto& entry = seen[origin];
     entry.last = std::chrono::steady_clock::now();
     if (!entry.set.insert(seq).second) return false;
@@ -911,6 +918,10 @@ struct PeerNetwork::Impl {
       std::lock_guard<std::mutex> lock(latched_mutex);
       relayed.erase(peer.get());  // 이 peer 가 보낸 latched 값은 더 이상 참이 아니다
     }
+    if (!stopping.load()) {
+      share_links();  // 내 직접 연결이 바뀌었다
+      forget_unreachable();
+    }
     {
       std::lock_guard<std::mutex> lock(retired_mutex);
       retired.push_back(peer);
@@ -1089,6 +1100,122 @@ struct PeerNetwork::Impl {
     for (const auto& [id, name] : detail::known_apps()) apps += hex_id(id) + "\t" + name + "\n";
     send_control(peer, "__apps", apps);
     share_apps(hex_id(peer.remote_id) + "\t" + peer.remote_name + "\n", &peer);
+    // 연결 지도: 아는 다른 App 들의 목록을 새 peer 에게, 바뀐 내 목록은 모두에게
+    std::vector<std::string> known_links;
+    {
+      std::lock_guard<std::mutex> lock(links_mutex);
+      for (const auto& [id, entry] : links) {
+        std::string text = hex_id(id) + " " + std::to_string(entry.first) + "\n";
+        for (const auto neighbor : entry.second) text += hex_id(neighbor) + "\n";
+        known_links.push_back(std::move(text));
+      }
+    }
+    for (const auto& text : known_links) send_control(peer, "__links", text);
+    share_links();
+  }
+
+  // ---- 연결 지도 (link state) ----
+  // App 마다 자기 직접 연결 목록을 순번과 함께 온 망에 퍼뜨린다 (__links: "id seq\n이웃 id\n..."). 각 App 은 이 지도로
+  //   지금 닿는 App 을 셈하고, 닿지 않게 된 App 이 남긴 latched 기록 · 큐를 지운다 — 다른 길로 아직 닿으면 남는다 (고리에서도)
+  std::mutex links_mutex;
+  std::uint32_t links_seq = 0;                                                        // 내 목록의 순번 (links_mutex)
+  std::map<std::uint64_t, std::pair<std::uint32_t, std::set<std::uint64_t>>> links;  // 다른 App 의 (순번, 이웃) (links_mutex)
+
+  std::set<std::uint64_t> direct_links() {
+    std::set<std::uint64_t> ids;
+    std::lock_guard<std::mutex> lock(peers_mutex);
+    for (const auto& peer : peers)
+      if (peer && peer->usable() && !peer->retired.load()) ids.insert(peer->remote_id);
+    return ids;
+  }
+
+  void send_to_others(const std::string& topic, const std::string& text, const Peer* except) {
+    std::vector<std::shared_ptr<Peer>> snapshot;
+    {
+      std::lock_guard<std::mutex> lock(peers_mutex);
+      snapshot = peers;
+    }
+    for (const auto& other : snapshot)
+      if (other && other.get() != except && other->usable() && !other->retired.load()) send_control(*other, topic, text);
+  }
+
+  // 내 직접 연결 목록을 새 순번으로 모두에게
+  void share_links() {
+    std::string text;
+    {
+      std::lock_guard<std::mutex> lock(links_mutex);
+      text = hex_id(origin_id) + " " + std::to_string(++links_seq) + "\n";
+    }
+    for (const auto id : direct_links()) text += hex_id(id) + "\n";
+    send_to_others("__links", text, nullptr);
+  }
+
+  // 받은 __links: 더 새 것이면 기억하고 다른 peer 들에게 잇는다 (같거나 옛 순번이면 멈춘다 — 고리에서도 끝난다)
+  void on_links(const Peer& from, const std::string& text) {
+    const auto lines = split_lines(text);
+    if (lines.empty()) return;
+    char* end = nullptr;
+    const std::uint64_t id = std::strtoull(lines[0].c_str(), &end, 16);
+    const auto seq = static_cast<std::uint32_t>(std::strtoul(end, nullptr, 10));
+    if (id == 0 || id == origin_id) return;
+    std::set<std::uint64_t> neighbors;
+    for (std::size_t i = 1; i < lines.size(); ++i) neighbors.insert(std::strtoull(lines[i].c_str(), nullptr, 16));
+    {
+      std::lock_guard<std::mutex> lock(links_mutex);
+      auto& entry = links[id];
+      if (entry.first >= seq && entry.first != 0) return;
+      entry = {seq, std::move(neighbors)};
+    }
+    send_to_others("__links", text, &from);
+    forget_unreachable();
+  }
+
+  // 지도에서 닿지 않는 App: 그 App 이 남긴 값을 지운다. 이음 A–B 는 A 가 B 를 적었고, B 가 목록을 알렸다면 B 도 A 를 적었을 때만 —
+  //   끊긴 App 의 마지막 목록이 아직 남아 있어도 상대가 지운 이음은 쓰지 않는다
+  void forget_unreachable() {
+    if (stopping.load()) return;
+    const auto mine = direct_links();
+    std::set<std::uint64_t> reached{origin_id};
+    std::vector<std::uint64_t> gone;
+    {
+      std::lock_guard<std::mutex> lock(links_mutex);
+      for (const auto id : mine)
+        if (links.count(id) == 0) return;  // 막 붙어 아직 목록이 안 온 이웃: 그 너머를 모르니 이번엔 지우지 않는다 (목록이 오면 다시 센다)
+      const auto lists = [&](std::uint64_t a, std::uint64_t b) {
+        if (a == origin_id) return mine.count(b) != 0;
+        const auto found = links.find(a);
+        return found != links.end() && found->second.second.count(b) != 0;
+      };
+      std::vector<std::uint64_t> todo{origin_id};
+      while (!todo.empty()) {
+        const std::uint64_t at = todo.back();
+        todo.pop_back();
+        const std::set<std::uint64_t> empty;
+        const auto found = links.find(at);
+        const auto& next = at == origin_id ? mine : (found == links.end() ? empty : found->second.second);
+        for (const auto to : next) {
+          const bool known = to == origin_id || links.count(to) != 0;
+          if (reached.count(to) == 0 && (!known || lists(to, at))) {
+            reached.insert(to);
+            todo.push_back(to);
+          }
+        }
+      }
+      for (auto it = links.begin(); it != links.end();) it = reached.count(it->first) ? std::next(it) : links.erase(it);
+    }
+    {
+      std::lock_guard<std::mutex> lock(seen_mutex);
+      for (auto it = heard.begin(); it != heard.end();) {
+        if (reached.count(*it) != 0) {
+          ++it;
+          continue;
+        }
+        gone.push_back(*it);
+        seen.erase(*it);  // 다시 붙어 다시 보내는 latched (같은 seq) 를 중복으로 버리지 않게
+        it = heard.erase(it);
+      }
+    }
+    for (const auto id : gone) context.topics().forget_origin(id);
   }
 
   void share_apps(const std::string& text, const Peer* except) {
@@ -1143,6 +1270,11 @@ struct PeerNetwork::Impl {
                          std::to_string(kPeerProtocolVersion) + ") — 양쪽을 같은 srf 버전으로 빌드하라");
         return;
       }
+      const std::uint64_t remote_id = std::strtoull(fields["id"].c_str(), nullptr, 10);
+      if (remote_id == 0) {
+        reject(peer, "hello 에 App id 가 없다");
+        return;
+      }
       const bool remote_auth = fields["auth"] == "1";
       if (options.token.empty() && remote_auth) {
         reject(peer, "상대가 토큰을 요구한다 (이쪽도 같은 토큰을 설정하라)");
@@ -1155,7 +1287,7 @@ struct PeerNetwork::Impl {
       {
         std::lock_guard<std::mutex> lock(peers_mutex);  // graph_json · peers() 가 이 잠금 안에서 읽는다 (접속하는 순간과 겹치면 깨진 문자열)
         peer.remote_name = fields["name"];
-        peer.remote_id = std::strtoull(fields["id"].c_str(), nullptr, 10);  // 없으면 0 (= 모름)
+        peer.remote_id = remote_id;
       }
       peer.hello_ok = true;
       unsigned packs = 0;  // "zlib,…": 상대가 풀 수 있는 방식들 (모르는 이름은 무시)
@@ -1838,11 +1970,9 @@ struct PeerNetwork::Impl {
         }
         for (const auto& line : split_lines(text)) {
           const std::size_t tab = line.find('\t');
-          const std::string name = line.substr(0, tab);
-          if (!name.empty()) {
-            std::lock_guard<std::mutex> lock(latched_mutex);
-            remote_topics[name] = tab == std::string::npos ? std::string{} : line.substr(tab + 1);
-          }
+          if (tab == 0 || tab == std::string::npos) continue;
+          std::lock_guard<std::mutex> lock(latched_mutex);
+          remote_topics[line.substr(0, tab)] = line.substr(tab + 1);
         }
       } else if (frame.topic == "__ping") {
         send_control(peer, "__pong", std::string(frame.payload.begin(), frame.payload.end()));  // 받은 그대로 돌려준다
@@ -1871,6 +2001,8 @@ struct PeerNetwork::Impl {
           fresh += line + "\n";
         }
         if (!fresh.empty()) share_apps(fresh, &peer);
+      } else if (frame.topic == "__links") {
+        on_links(peer, std::string(frame.payload.begin(), frame.payload.end()));
       } else if (frame.topic == "__discover_request") {
         send_discover(peer);  // 상대가 최신 토픽 목록을 달라고 했다
       } else if (frame.topic == "__services") {
@@ -1893,11 +2025,11 @@ struct PeerNetwork::Impl {
         std::set<std::string> requested;
         std::map<std::string, int> hops;
         for (const auto& line : split_lines(text)) {
-          if (line.empty()) continue;
           const std::size_t tab = line.find('\t');
+          if (tab == 0 || tab == std::string::npos) continue;
           const std::string topic = line.substr(0, tab);
           requested.insert(topic);
-          hops[topic] = tab == std::string::npos ? 0 : std::atoi(line.c_str() + tab + 1);
+          hops[topic] = std::atoi(line.c_str() + tab + 1);
         }
         std::set<std::string> added;
         {
@@ -2020,7 +2152,7 @@ void Peer::send(const Frame& frame) {
 void Peer::push_locked(std::shared_ptr<const Frame> frame) {
   queued_bytes += frame->payload.size();
   if (queue_keep(*frame) > 0) {
-    ++queued_per_topic[frame->topic];
+    ++queued_per_topic[keep_key(*frame)];
   }
   auto in_bulk = bulk_per_topic.find(frame->topic);
   const std::size_t threshold = owner.options.fragment_threshold;
@@ -2035,7 +2167,7 @@ void Peer::push_locked(std::shared_ptr<const Frame> frame) {
 void Peer::finished_locked(const Frame& frame) {
   queued_bytes -= frame.payload.size();
   if (queue_keep(frame) > 0) {
-    if (auto count = queued_per_topic.find(frame.topic); count != queued_per_topic.end() && --count->second == 0) {
+    if (auto count = queued_per_topic.find(keep_key(frame)); count != queued_per_topic.end() && --count->second == 0) {
       queued_per_topic.erase(count);
     }
   }
@@ -2078,11 +2210,12 @@ void Peer::send(std::shared_ptr<const Frame> frame, bool wait) {
     const std::size_t keep = queue_keep(*frame);
     // KEEP_LAST: 아직 안 나간 같은 토픽 프레임이 발행자 depth만큼 있으면 가장 오래된 것을 버린다.
     if (keep > 0) {
-      const auto count = queued_per_topic.find(frame->topic);
+      const auto key = keep_key(*frame);
+      const auto count = queued_per_topic.find(key);
       if (count != queued_per_topic.end() && count->second >= keep) {
         auto& lane = bulk_per_topic.count(frame->topic) != 0 ? bulk : queue;
         const auto oldest = std::find_if(lane.begin(), lane.end(), [&](const auto& queued) {
-          return (queued->type == kPeerTopic || queued->type == kPeerTopicPacked) && queued->topic == frame->topic;
+          return (queued->type == kPeerTopic || queued->type == kPeerTopicPacked) && keep_key(*queued) == key;
         });
         if (oldest != lane.end()) {
           erase_locked(lane, oldest);
