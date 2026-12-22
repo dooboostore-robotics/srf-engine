@@ -309,10 +309,10 @@ TryWrite try_write_frame(int fd, const std::shared_ptr<const Frame>& frame, std:
 
 bool write_fragment(int fd, std::uint8_t fragment_type, const Frame& frame, std::uint32_t id, std::size_t offset,
                     std::size_t size) {
-  if (frame.topic.size() > 256 || offset + size > frame.payload.size()) {
+  if (offset + size > frame.payload.size()) {
     return false;
   }
-  std::array<std::uint8_t, 8 + 256 + 13> header{};
+  std::vector<std::uint8_t> header(8 + frame.topic.size() + 13);  // 받는 App 이 많으면 토픽 자리가 길다 (App 마다 36 바이트)
   Frame shape;  // 헤더만 쓰기 위한 모양: 길이 = 조각 헤더 13바이트 + 조각 크기
   shape.type = fragment_type;
   shape.topic = frame.topic;

@@ -4,26 +4,53 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 namespace srf_engine {
+class Args;
 class Context;
 }
 
 namespace srf_engine::net {
 
+// 피어 규격 번호. 프레임의 꼴이 바뀌면 올린다 — 다른 번호끼리는 붙지 않는다 (까닭과 역사: net_peer.cpp)
+inline constexpr int kPeerProtocolVersion = 13;
+// 토큰은 이보다 짧을 수 없다: 네트워크에서 엿본 확인 값으로 짧은 토큰은 하나씩 대입해 맞힐 수 있다 (만드는 법: openssl rand -hex 32)
+inline constexpr std::size_t kMinTokenLength = 32;
+
+// 붙을 서버 하나: 주소 "host:port" 와 그 서버가 요구하는 토큰 (서버마다 다르다. 비면 인증 없이 붙는다 — 이 App 의 token 으로 대신하지 않는다)
+struct PeerServer {
+  std::string address;
+  std::string token;
+  PeerServer(std::string address_value, std::string token_value = {}) : address(std::move(address_value)), token(std::move(token_value)) {}  // NOLINT(google-explicit-constructor)
+  PeerServer(const char* address_value) : address(address_value) {}                                                                          // NOLINT(google-explicit-constructor)
+};
+
+// 토큰이 있는 App 하나 (바로 붙지 않아도 — 중계를 거쳐): 고르는 글 (parse_app: "이름" · "이름#id" · "#id". regex 는 안 된다 — 이름은 상대가 스스로 붙여, 넓게 맞추면 엉뚱한 App 에 토큰을 쓴다) 과 그 App 의 토큰
+struct PeerApp {
+  std::string app;
+  std::string token;
+};
+
+// 토큰 파일 한 줄 (끝의 줄바꿈 · 공백은 뗀다). 못 읽거나 비었거나 kMinTokenLength 보다 짧거나 여러 줄이면 std::runtime_error — 인증 없음으로 넘어가지 않게.
+//   다른 사용자가 읽을 수 있는 권한이면 경고한다 (chmod 600). 오류 · 로그에는 경로만 나온다
+[[nodiscard]] std::string read_token_file(const std::string& path);
+// 명령줄의 토큰 파일 (--token-file FILE) → 토큰. 안 줬으면 "". --token 은 값이 ps · 셸 기록에 보여서 받지 않는다 (std::invalid_argument)
+[[nodiscard]] std::string token_argument(const Args& args, std::string_view option = "--token-file");
+
 // App/Context가 다른 SRF 프로세스와 토픽을 주고받기 위한 peer 설정.
 //   - host 지정 + port=0: 임시 포트로 서버를 열고 port()로 실제 포트를 확인
-//   - servers: 연결할 "host:port" 목록 (끊기면 1초마다 재연결)
+//   - servers: 연결할 서버 목록 (끊기면 1초마다 재연결)
 struct PeerNetworkOptions {
   std::string name = "srf";
   // 로컬 listen 주소. 비우면 이쪽으로 들어오는 연결은 받지 않는다.
   // 예: "0.0.0.0", "10.2.150.138"
   std::string host;
   std::uint16_t port = 0;  // host가 있을 때 listen 포트. 0이면 임시 포트.
-  // 연결할 원격 SRF 서버 목록. "host:port" 또는 add_server(host, port) 사용.
-  std::vector<std::string> servers;
+  // 연결할 원격 SRF 서버 목록. "host:port" 또는 add_server(host, port, 그 서버의 토큰) 사용.
+  std::vector<PeerServer> servers;
 
   // 원격에서 받은 토픽 이름을 로컬 이름으로 바꾼다.
   // 예: teleop Viz의 cmd_vel → 로봇의 cmd_vel_teleop
@@ -32,23 +59,29 @@ struct PeerNetworkOptions {
   // 원격 서비스 호출 타임아웃 (초).
   double rpc_timeout_sec = 5.0;
 
-  // 받은 토픽을 다른 peer 에게 중계하고 (그쪽의 구독도 이어 알린다) 서로 닿게 하는가. 기본 켬.
-  //   끄면 이 App 은 연결된 peer 와만 직접 주고받는다 — 로봇 여러 대가 한 viz 에 붙을 때 viz 가 로봇끼리 토픽 (cmd_vel 등) 을 넘기지 않게.
-  bool relay = true;
+  // 이 App 에 붙은 App 들 사이를 잇는가 (토픽 · 구독 · 서비스 · 액션). 기본 끔 — 잇는 App (srf app run router, 다른 App 이 붙는 viz) 만 켠다.
+  //   끄면 이 App 은 연결된 peer 와만 직접 주고받는다 — 로봇 여러 대가 한 viz 에 붙을 때 viz 가 로봇끼리 명령 (cmd_vel 등) 을 넘기지 않게.
+  //   꺼도 App 을 알아보는 정보 (srf/apps: 이름 · id · 토픽 목록 · 연결, 시계 차이) 는 늘 넘긴다 — 명령이 섞이는 것을 막는 것이지 목록을 숨기는 것이 아니다.
+  bool relay = false;
+  // relay 를 켰을 때 이을 App 들 (parse_app 의 글: "viz" · "viz#e2a643" · "#e2a643", 또는 "/regex/": "/robot.*/"). 비면 모두.
+  //   regex 는 App 이름 전체에 맞아야 한다 (std::regex_match, ECMAScript, 역참조 없이): "/viz/" 는 "viz" 뿐, 일부만 맞추려면 "/.*viz.*/". 잘못된 regex 는 뜰 때 std::invalid_argument
+  //   보낸 App 이나 받는 App 이 이 목록에 있을 때만 넘긴다: {"viz"} 면 로봇 ↔ viz 는 되고 로봇 ↔ 로봇은 막힌다 (새로 붙은 로봇도).
+  //   바로 붙은 이웃이 아니라 처음 보낸 App · 마지막 받는 App 으로 본다 — 중계 App 이 여럿 이어져 있어도 같다. id 는 App 을 다시 켜면 바뀐다.
+  std::vector<std::string> relay_filter;
 
-  // 토픽 본문을 연결 위에서 zlib 으로 압축한다 (무손실 — 받는 쪽이 원본 바이트 그대로 풀어 구독자에게 준다). 0 = 끔, 1~9 = zlib 레벨 (1 이 빠르고 9 가 더 작다). 기본 5 — 시뮬레이터 실제 토픽 측정: 5 와 9 는 크기가 거의 같고 9 는 느리다 (2D 지도 1.7 → 15.5 ms).
-  //   느린 링크 (Wi-Fi · 원격) 에서 큰 토픽 (지도 · 포인트클라우드 · depth) 이득이다. 빠른 유선 · loopback 에서는 CPU 만 먹는다.
-  //   압축해도 작아지지 않는 프레임은 그대로 보낸다. 상대가 이 방식을 풀 줄 모르거나 (hello 의 pack 목록에 없다) 끈 (0 → pack=none) 쪽에는 압축하지 않는다 — 0 은 그 연결에서 양쪽 모두 zlib 을 안 탄다.
-  int compression_level = 5;
-  // 방식의 옵션들 (방식마다 다르다; zlib): 전략 (0 기본 · 1 filtered · 2 huffman_only · 3 rle · 4 fixed — 점 · 격자처럼 반복이 많은 자료는 3 이 빠를 수 있다) · 메모리 레벨 (1~9, 클수록 빠르고 더 쓴다)
-  int compression_strategy = 0;
-  int compression_mem_level = 8;
-  std::string compression = "zlib";  // 압축 방식 (지금은 zlib 뿐). 프레임마다 방식 번호가 들어가고 hello 에서 서로 지원하는 방식을 알려 맞춘다 (compression_level 0 이면 pack=none)
+  // 토픽 본문을 연결 위에서 압축한다 (무손실 — 받는 쪽이 원본 바이트 그대로 풀어 구독자에게 준다). 0 = 끔, 1~ = zstd 레벨. 기본 1: 점 · 화소는 앞손질을 해서 zlib 5 보다 작고 10 배쯤 빠르다.
+  //   JPEG 처럼 이미 눌린 것과 작아지지 않는 것은 그대로 보낸다. 끈 쪽과의 연결은 양쪽 다 압축하지 않는다 (hello 의 pack=none). 중계는 눌린 그대로 넘긴다.
+  int compression_level = 1;
   std::size_t compression_min_size = 1024;  // 이보다 작은 본문은 압축하지 않는다 (바이트)
 
-  // 접근 토큰 (선택). 비우면 인증 없이 붙는다. 설정하면 같은 토큰을 가진 피어만 붙는다
-  // (HMAC-SHA256 챌린지-응답이라 토큰 자체는 네트워크로 나가지 않는다). 통신 내용을 암호화하지는 않는다.
+  // 이 App 의 토큰 (선택). 비우면 누구나 붙고 누구의 것이나 처리한다. 두면
+  //   - 이 토큰을 아는 App 만 붙는다.
+  //   - 몇 번 중계를 거쳐 와도 이 토큰으로 확인된 것만 처리한다 (토픽 · 구독 · 서비스 · 액션 · 파라미터). 구독자도 이 토큰을 알아야 받는다.
+  //   토큰 자체는 네트워크로 나가지 않는다. 내용을 암호화하지는 않고, 영상 · 점 구름 (Image · PointCloud2) 은 아직 확인하지 않는다 (docs/peer-network.md)
   std::string token;
+  // 내가 말을 걸 App 들의 토큰 (중계 너머의 App 도). 바로 붙는 서버의 것은 servers 에 적으면 되고, 둘 다 걸리면 servers 가 먼저다.
+  //   apps 끼리는 id 를 적은 것이 이름만 적은 것보다, 그다음은 먼저 적은 것이 이긴다. id 는 App 을 다시 켜면 바뀌니 이름을 적는 것이 보통이다
+  std::vector<PeerApp> apps;
 
   // 큰 메시지가 명령을 막지 않게 (느린 링크용 조절값, 기본은 둘 다 끔).
   //   둘은 같이 켠다: 조각만 켜면 이득 없이 큰 메시지 왕복만 느려진다 (리눅스 1 MiB RTT 1.7 → 2.5 ms).
@@ -59,12 +92,22 @@ struct PeerNetworkOptions {
   std::size_t fragment_threshold = 0;
   std::size_t socket_send_buffer = 0;
 
-  // 자동 발견: 대기 중(host 지정)이면 1초마다 UDP로 이름·포트를 알린다 (srf discover, --robot auto).
+  // 다른 App 의 시계가 내 것과 이만큼 (초) 넘게 어긋나면 clocks() 의 off · diagnostics "network/clock" WARN · viz 의 경고색.
+  //   시계를 고치지는 않는다 — PC 들의 시계는 chrony 로 맞춘다 (docs/clock-sync.md)
+  double clock_warn_sec = 0.05;
+
+  // 자동 발견: 대기 중(host 지정)이면 1초마다 UDP로 이름·포트를 알린다 (srf app list, --robot auto).
   bool announce = true;
   std::uint16_t discovery_port = 9099;
 
-  void add_server(std::string server_host, std::uint16_t server_port) {
-    servers.push_back(std::move(server_host) + ":" + std::to_string(server_port));
+  // 토큰이 있는 App 이, 상대의 토큰으로만 확인된 토픽도 받을까 (servers · apps 에 토큰을 적은 App 들의 것). 기본 끔.
+  //   끄면 "어느 App 의 것" 이라고 적은 구독 (net::app_named) 만 받는다: 로봇이 붙어 간 서버가 cmd_vel 을 보내 로봇을 몰지 못하게.
+  //   명령을 받지 않고 보기만 하는 App (viz) 이 켠다. 부르는 쪽이 되는 것 (서비스 · 액션 · 파라미터 호출) 은 어느 쪽이든 이 App 의 토큰이 있어야 한다.
+  bool receive_from_known_apps = false;
+
+  void add_app(std::string app, std::string app_token) { apps.push_back({std::move(app), std::move(app_token)}); }
+  void add_server(std::string server_host, std::uint16_t server_port, std::string server_token = {}) {
+    servers.emplace_back(std::move(server_host) + ":" + std::to_string(server_port), std::move(server_token));
   }
 
   [[nodiscard]] bool listen_enabled() const { return !host.empty(); }
@@ -78,6 +121,7 @@ struct DiscoveredPeer {
   std::uint16_t port = 0;
   int version = 0;
   bool auth = false;  // 토큰이 필요하다
+  std::uint64_t id = 0;  // App id — 붙지 못하는 App (토큰 · 규격이 다름) 도 "이름#id" 로 보이고, 붙어서 안 App 과 하나로 묶는다
 };
 
 // 지금 연결된 App (hello 로 알린 이름 · id, 연결 주소).
@@ -86,6 +130,19 @@ struct PeerInfo {
   std::uint64_t id = 0;
   std::string endpoint;
 };
+
+// 다른 App 의 시계 (그 PC 의 시스템 시계) 가 내 것과 얼마나 다른가. 2 초마다 잰다 (ClockFilter). 거쳐서 닿는 App 은 연결마다의 차이를 더한다.
+struct ClockOffset {
+  std::string name;
+  std::uint64_t id = 0;
+  double offset = 0.0;       // 초. + = 그 App 의 시계가 앞선다
+  double uncertainty = 0.0;  // 초. 참값은 offset ± 이 안에 있다
+  int hops = 0;              // 0 = 직접 연결
+  bool simulated = false;    // 시뮬 시간으로 도는 App: 차이를 매기지 않는다 (offset · uncertainty 는 0)
+  bool off = false;          // 불확실도를 빼고도 clock_warn_sec 넘게 어긋났다
+};
+// "+1.23 s (±4 ms)" · "-12 ms (±0.3 ms)" · "시뮬 시간"
+[[nodiscard]] std::string to_string(const ClockOffset& clock);
 
 // seconds 동안 비콘을 모아 돌려준다 (중복 제거). 같은 기계의 앱도 찾는다.
 [[nodiscard]] std::vector<DiscoveredPeer> discover(double seconds = 1.5, std::uint16_t port = 9099);
@@ -116,6 +173,9 @@ class PeerNetwork {
   [[nodiscard]] std::vector<std::string> peer_endpoints() const;
   // 연결된 App 의 이름 · id · 주소. 메시지 · 요청을 보낸 App 은 콜백 안에서 net::message_origin().
   [[nodiscard]] std::vector<PeerInfo> peers() const;
+
+  // 닿는 App 들의 시계 차이 (아직 못 잰 App 은 없다). 이 App 이 시뮬 시간으로 돌면 비어 있다.
+  [[nodiscard]] std::vector<ClockOffset> clocks() const;
 
   // 네트워크에서 받은 토픽을 로컬로 발행하는 중인지 (재브로드캐스트 방지).
   [[nodiscard]] static bool receiving();

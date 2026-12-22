@@ -42,7 +42,6 @@ class DiffDriveController final : public Controller {
   Parameter<double> command_timeout_;
   Parameter<double> jump_threshold_;
   Parameter<double> odom_publish_rate_;
-  Parameter<bool> publish_tf_;
   Parameter<std::vector<double>> pose_covariance_;
   Parameter<std::vector<double>> twist_covariance_;
 

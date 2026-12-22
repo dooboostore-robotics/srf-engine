@@ -15,12 +15,19 @@ struct QoS {
   // 발행 + TransientLocal: 나중에 구독한 쪽을 위해 기억해 둘 마지막 메시지 수.
   std::optional<std::size_t> depth{};
   Durability durability = Durability::Volatile;
+  // 시간 (초, 0 = 없음). 뜻은 ROS 2 와 같다 — docs/README.md "Lifespan and deadline"
+  // 발행: 보낸 뒤 이만큼 지난 메시지는 콜백에 주지 않고 버린다 (구독 쪽 값은 쓰지 않는다)
+  double lifespan = 0.0;
+  // 발행: 적어도 이 간격마다 내겠다는 약속. 구독: 적어도 이 간격마다 와야 한다 — 안 오면 알린다 (버리지 않는다).
+  //   발행 쪽 약속이 없거나 구독 쪽보다 길면 이어지지 않는다 (까닭을 로그에 적는다)
+  double deadline = 0.0;
 
   constexpr QoS() = default;
   constexpr QoS(std::optional<std::size_t> depth_value, Durability durability_value = Durability::Volatile)
       : depth(depth_value), durability(durability_value) {}
 
   [[nodiscard]] constexpr bool latched() const { return durability == Durability::TransientLocal; }
+  friend constexpr bool operator==(const QoS&, const QoS&) = default;
 };
 
 // ROS 2 기본 프로필과 같은 depth를 쓴다 (rmw_qos_profile_*). Reliability는 두지 않는다:
@@ -31,6 +38,9 @@ inline constexpr QoS QOS_LATCHED{1, Durability::TransientLocal};     // 마지�
 inline constexpr QoS QOS_SENSOR_DATA{5, Durability::Volatile};       // rmw_qos_profile_sensor_data: KEEP_LAST 5
 inline constexpr QoS QOS_PARAMETER_EVENTS{1000, Durability::Volatile};  // rmw_qos_profile_parameter_events
 inline constexpr QoS QOS_COMMAND{1, Durability::Volatile};           // srf 전용: 명령은 최신만
+// srf 전용: 속도 명령 (cmd_vel · cmd_vel_teleop). 최신만, 0.3 s 넘게 늦은 것은 버린다 — 막혔던 Wi-Fi 가 풀릴 때 옛 명령으로 움직이지 않게.
+//   늦은 "멈춰" 도 버려진다: 받는 쪽의 시간 제한 (twist_mux <입력>.timeout · diff_drive_controller command_timeout) 이 세운다
+inline constexpr QoS QOS_CMD_VEL = [] { QoS qos = QOS_COMMAND; qos.lifespan = 0.3; return qos; }();
 inline constexpr QoS QOS_TF{100, Durability::Volatile};              // tf2_ros DynamicBroadcasterQoS
 // ROS는 static broadcaster마다 자기 변환을 모아 depth 1로 내지만, srf의 latched 기록은 토픽 단위라
 // 발행자 여럿의 메시지가 한 기록을 나눠 쓴다. 그래서 StaticListenerQoS와 같은 100을 쓴다.

@@ -7,6 +7,7 @@
 //   workers > 1 이면 그만큼의 goal 을 동시에 실행한다 (서로 무관한 goal 을 병렬로 처리할 때). 기본 1.
 // ActionClient: goal을 보내고 결과를 future로 기다린다. 피드백은 콜백으로 받는다.
 
+#include <algorithm>
 #include <any>
 #include <atomic>
 #include <chrono>
@@ -57,8 +58,7 @@ class ServerGoalHandle {
 
   [[nodiscard]] const std::string& goal_id() const { return goal_id_; }
   [[nodiscard]] const Goal& goal() const { return goal_; }
-  // 이 goal 을 보낸 App 의 id (send_goal 을 받을 때의 net::message_origin().id). 0 = 이 App 안에서 보냈다.
-  //   다른 App 에서 왔으면 그 요청을 건네 준 연결의 App 이다 (PeerNetwork::peers() 의 id) — 보낸 쪽이 끊기면 goal 을 거둘 때 쓴다
+  // 이 goal 을 처음 보낸 App 의 id (중계를 거쳐도 처음 보낸 App). 0 = 이 App 안에서 보냈다. 실행 (execute) 중에는 net::message_origin() 이 이름까지 준다
   //   message_origin 과 같은 규칙이라, 다른 App 의 메시지를 받은 콜백 안에서 이 App 이 보낸 goal 도 그 App 이 된다
   [[nodiscard]] std::uint64_t origin() const { return origin_; }
   [[nodiscard]] bool is_cancel_requested() const { return cancel_.load(std::memory_order_acquire); }
@@ -98,9 +98,9 @@ class ActionServer {
     }
   }
 
-  // 노드 안에서 만들 때: 그 노드의 diagnostics 에 action_server 로 나온다.
+  // 노드 안에서 만들 때: 그 노드의 diagnostics 에 action_server 로 나오고, 이름 바꾸기 (remappings) 가 액션 이름에 걸린다.
   ActionServer(Node& node, std::string name, Execute execute, GoalCallback goal_callback = {}, std::size_t workers = 1)
-      : ActionServer(node.context(), std::move(name), std::move(execute), std::move(goal_callback), workers) {
+      : ActionServer(node.context(), node.resolve_name(name), std::move(execute), std::move(goal_callback), workers) {
     node.record_interface("action_server", name_, msgs::message_type_name<Goal>());
   }
 
@@ -171,22 +171,18 @@ class ActionServer {
       queue_.push_back(Pending{request.goal_id, goal});
     }
     cv_.notify_one();
-    return SendGoalResponse{true};
+    return SendGoalResponse{true, context_.id()};
   }
 
   CancelGoalResponse on_cancel_goal(const CancelGoalRequest& request) {
-    std::shared_ptr<Handle> handle;
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      auto it = handles_.find(request.goal_id);
-      if (it != handles_.end()) {
-        handle = it->second;
-      }
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (request.goal_id.empty()) {  // 모두 (기다리는 것까지)
+      for (const auto& [id, handle] : handles_) handle->request_cancel();
+      return CancelGoalResponse{!handles_.empty()};
     }
-    if (!handle) {
-      return CancelGoalResponse{false};
-    }
-    handle->request_cancel();
+    const auto it = handles_.find(request.goal_id);
+    if (it == handles_.end()) return CancelGoalResponse{false};
+    it->second->request_cancel();
     return CancelGoalResponse{true};
   }
 
@@ -210,6 +206,7 @@ class ActionServer {
       }
       if (!handle->is_cancel_requested()) {
         try {
+          const net::detail::OriginScope scope(handle->origin());  // 실행 스레드에서도 net::message_origin() = goal 을 보낸 App
           Result result = execute_(*handle);
           {
             std::lock_guard<std::mutex> lock(mutex_);
@@ -271,10 +268,22 @@ class ActionClient {
   ActionClient(Context& context, std::string name) : context_(context), name_(std::move(name)) {
     event_subscription_ = context_.topics().template subscribe<ActionEvent>(
         name_ + "/_action/event", [this](const ActionEvent& event) { on_event(event); }, QOS_KEEP_ALL);
+    gone_ = context_.topics().on_origin_gone([open = open_](std::uint64_t app) {  // goal 을 받은 App 과 끊겼다: 결과가 오지 않으니 기다림을 끝낸다
+      std::vector<std::shared_ptr<Handle>> lost;
+      {
+        std::lock_guard<std::mutex> lock(open->mutex);
+        for (auto it = open->goals.begin(); it != open->goals.end();) {
+          if (it->second.server == 0) it->second.gone.push_back(app);  // 아직 받겠다는 답을 기다린다 — send_goal 이 견준다
+          if (it->second.server == app) lost.push_back(it->second.handle), it = open->goals.erase(it);
+          else ++it;
+        }
+      }
+      for (const auto& handle : lost) handle->finish(ActionResult{GoalStatus::Unknown, std::any{}});
+    });
   }
 
-  // 노드 안에서 만들 때: 그 노드의 diagnostics 에 action_client 로 나온다.
-  ActionClient(Node& node, std::string name) : ActionClient(node.context(), std::move(name)) {
+  // 노드 안에서 만들 때: 그 노드의 diagnostics 에 action_client 로 나오고, 이름 바꾸기 (remappings) 가 액션 이름에 걸린다.
+  ActionClient(Node& node, std::string name) : ActionClient(node.context(), node.resolve_name(name)) {
     node.record_interface("action_client", name_, msgs::message_type_name<Goal>());
   }
 
@@ -292,8 +301,8 @@ class ActionClient {
     auto handle = std::make_shared<ClientGoalHandle<Goal, Feedback, Result>>(make_goal_id(), *this,
                                                                             std::move(feedback), to);
     {
-      std::lock_guard<std::mutex> lock(mutex_);
-      handles_[handle->goal_id()] = handle;
+      std::lock_guard<std::mutex> lock(open_->mutex);
+      open_->goals[handle->goal_id()].handle = handle;
     }
     try {
       const SendGoalResponse response =
@@ -302,7 +311,18 @@ class ActionClient {
       if (!response.accepted) {
         forget(handle->goal_id());
         handle->finish(ActionResult{GoalStatus::Rejected, std::any{}});
+        return handle;
       }
+      bool lost = false;
+      {
+        std::lock_guard<std::mutex> lock(open_->mutex);
+        if (const auto it = open_->goals.find(handle->goal_id()); it != open_->goals.end()) {  // 없으면 벌써 끝났다
+          it->second.server = response.server;
+          lost = std::find(it->second.gone.begin(), it->second.gone.end(), response.server) != it->second.gone.end();
+          if (lost) open_->goals.erase(it);
+        }
+      }
+      if (lost) handle->finish(ActionResult{GoalStatus::Unknown, std::any{}});
     } catch (...) {
       forget(handle->goal_id());
       throw;
@@ -320,19 +340,23 @@ class ActionClient {
     }
   }
 
+  // 그 서버의 goal 을 모두 취소한다 — 다른 App 이 보낸 것까지 (rclcpp async_cancel_all_goals). 취소한 것이 있으면 true
+  bool cancel_all_goals(const net::AppFilter& to = {}) { return cancel({}, to); }
+
   void shutdown() {
     if (stopping_.exchange(true)) {
       return;
     }
     event_subscription_.cancel();
+    gone_.reset();
     std::deque<std::shared_ptr<ClientGoalHandle<Goal, Feedback, Result>>> pending;
     {
-      std::lock_guard<std::mutex> lock(mutex_);
-      for (auto& [id, handle] : handles_) {
+      std::lock_guard<std::mutex> lock(open_->mutex);
+      for (auto& [id, goal] : open_->goals) {
         (void)id;
-        pending.push_back(handle);
+        pending.push_back(goal.handle);
       }
-      handles_.clear();
+      open_->goals.clear();
     }
     for (auto& handle : pending) {
       handle->finish(ActionResult{GoalStatus::Aborted, std::any{}});
@@ -340,20 +364,34 @@ class ActionClient {
   }
 
  private:
+  using Handle = ClientGoalHandle<Goal, Feedback, Result>;
+  // 보내고 아직 안 끝난 goal. 끊김 알림이 이 client 보다 늦게 돌아도 되게 따로 든다
+  struct Open {
+    struct Item {
+      std::shared_ptr<Handle> handle;
+      std::uint64_t server = 0;         // 받은 App (0 = 아직 답이 없다)
+      std::vector<std::uint64_t> gone;  // 답을 기다리는 사이 끊긴 App
+    };
+    std::mutex mutex;
+    std::unordered_map<std::string, Item> goals;
+  };
+
   void forget(const std::string& goal_id) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    handles_.erase(goal_id);
+    std::lock_guard<std::mutex> lock(open_->mutex);
+    open_->goals.erase(goal_id);
   }
 
   void on_event(const ActionEvent& event) {
     std::shared_ptr<ClientGoalHandle<Goal, Feedback, Result>> handle;
     {
-      std::lock_guard<std::mutex> lock(mutex_);
-      auto it = handles_.find(event.goal_id);
-      if (it == handles_.end()) {
+      std::lock_guard<std::mutex> lock(open_->mutex);
+      auto it = open_->goals.find(event.goal_id);
+      if (it == open_->goals.end()) {
         return;
       }
-      handle = it->second;
+      const std::uint64_t from = net::message_origin().id;
+      if (from != 0 && it->second.server != 0 && from != it->second.server) return;  // goal 을 받은 App 이 아니다
+      handle = it->second.handle;
     }
     if (event.has_result) {
       ActionResult result;
@@ -377,9 +415,9 @@ class ActionClient {
 
   Context& context_;
   std::string name_;
+  std::shared_ptr<Open> open_ = std::make_shared<Open>();
+  std::shared_ptr<const detail::OriginGone> gone_;
   Subscription<ActionEvent> event_subscription_;
-  std::mutex mutex_;
-  std::unordered_map<std::string, std::shared_ptr<ClientGoalHandle<Goal, Feedback, Result>>> handles_;
   std::atomic<bool> stopping_{false};
 };
 

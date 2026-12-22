@@ -13,7 +13,7 @@ namespace {
 
 Context::Options network_options(std::vector<std::string> peers, std::uint16_t port) {
   Context::Options options;
-  options.network.servers = std::move(peers);
+  options.network.servers.assign(peers.begin(), peers.end());
   options.network.port = port;
   if (port != 0) {
     options.network.host = "0.0.0.0";
@@ -46,7 +46,11 @@ App::App(NodeCreate node_create, Context::Options options, Extensions extensions
     throw;
   }
   for (const auto& unused : context_->parameters().unused_overrides()) {
+    if (unused.find(".enable_") != std::string::npos || unused.ends_with(".publish_tf")) continue;  // 토픽 스위치는 처음 낼 때 선언되기도 한다
     system_log(LogLevel::Warn, "srf.app", "값을 줬는데 선언된 파라미터가 없다 (오타?): %s", unused.c_str());
+  }
+  for (const auto& unused : context_->unused_remappings()) {
+    system_log(LogLevel::Warn, "srf.app", "이름 바꾸기 규칙을 아직 아무 노드도 쓰지 않았다 (오타? 나중에 처음 publish 하는 토픽이면 괜찮다): %s", unused.c_str());
   }
 }
 

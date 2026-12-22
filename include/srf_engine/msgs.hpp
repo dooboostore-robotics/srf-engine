@@ -31,6 +31,14 @@ struct Point {
   double z = 0.0;
 };
 
+struct Point32 {  // 점이 많을 때 (메시의 꼭짓점)
+  float x = 0.0F, y = 0.0F, z = 0.0F;
+};
+
+struct ColorRGBA {  // 0 ~ 1
+  float r = 0.0F, g = 0.0F, b = 0.0F, a = 0.0F;
+};
+
 struct Quaternion {
   double x = 0.0;
   double y = 0.0;
@@ -166,6 +174,46 @@ struct Imu {
   std::array<double, 9> angular_velocity_covariance{};
   Vector3 linear_acceleration;
   std::array<double, 9> linear_acceleration_covariance{};
+};
+
+// sensor_msgs/NavSatStatus: 위성 항법 수신 상태. status >= STATUS_FIX 면 위치가 유효하다.
+struct NavSatStatus {
+  static constexpr std::int8_t STATUS_UNKNOWN = -2, STATUS_NO_FIX = -1, STATUS_FIX = 0, STATUS_SBAS_FIX = 1, STATUS_GBAS_FIX = 2;
+  static constexpr std::uint16_t SERVICE_UNKNOWN = 0, SERVICE_GPS = 1, SERVICE_GLONASS = 2, SERVICE_COMPASS = 4 /* BeiDou 포함 */, SERVICE_GALILEO = 8;
+  std::int8_t status = STATUS_UNKNOWN;
+  std::uint16_t service = SERVICE_UNKNOWN;  // SERVICE_* 를 더한 비트
+};
+
+// sensor_msgs/NavSatFix: 위성 항법 위치 (WGS 84). frame_id 는 안테나.
+struct NavSatFix {
+  static constexpr std::uint8_t COVARIANCE_TYPE_UNKNOWN = 0, COVARIANCE_TYPE_APPROXIMATED = 1, COVARIANCE_TYPE_DIAGONAL_KNOWN = 2, COVARIANCE_TYPE_KNOWN = 3;
+  Header header;
+  NavSatStatus status;
+  double latitude = 0.0;   // 도, 북 +
+  double longitude = 0.0;  // 도, 동 +
+  double altitude = 0.0;   // m, WGS 84 타원체 위 + (해발이 아니다). 모르면 NaN
+  std::array<double, 9> position_covariance{};  // m^2, 동 · 북 · 위 (ENU) 행 우선
+  std::uint8_t position_covariance_type = COVARIANCE_TYPE_UNKNOWN;
+};
+
+// sensor_msgs/RegionOfInterest: 영상에서 읽은 창. 모두 0 이면 전체
+struct RegionOfInterest {
+  std::uint32_t x_offset = 0, y_offset = 0, height = 0, width = 0;
+  bool do_rectify = false;
+};
+
+// sensor_msgs/CameraInfo: 그 영상을 찍은 렌즈. header 는 그 영상과 같다 (stamp · 광학 프레임). k[0] == 0 이면 보정값이 없다 (ROS 2 의 관례).
+struct CameraInfo {
+  Header header;
+  std::uint32_t height = 0;
+  std::uint32_t width = 0;
+  std::string distortion_model;  // "plumb_bob": d = k1 k2 t1 t2 k3
+  std::vector<double> d;
+  std::array<double, 9> k{};   // fx 0 cx · 0 fy cy · 0 0 1 (px, 행 우선, 왜곡 있는 원본 영상)
+  std::array<double, 9> r{};   // 스테레오 정렬 회전 (카메라 하나면 단위 행렬)
+  std::array<double, 12> p{};  // 정렬한 영상의 투영 [K' | Tx]
+  std::uint32_t binning_x = 0, binning_y = 0;
+  RegionOfInterest roi;
 };
 
 struct TFMessage {
@@ -337,7 +385,11 @@ SRF_MSG_NAME(OccupancyGrid, "nav_msgs/OccupancyGrid")
 SRF_MSG_NAME(LaserScan, "sensor_msgs/LaserScan")
 SRF_MSG_NAME(JointState, "sensor_msgs/JointState")
 SRF_MSG_NAME(Imu, "sensor_msgs/Imu")
+SRF_MSG_NAME(NavSatStatus, "sensor_msgs/NavSatStatus")
+SRF_MSG_NAME(NavSatFix, "sensor_msgs/NavSatFix")
 SRF_MSG_NAME(Image, "sensor_msgs/Image")
+SRF_MSG_NAME(RegionOfInterest, "sensor_msgs/RegionOfInterest")
+SRF_MSG_NAME(CameraInfo, "sensor_msgs/CameraInfo")
 SRF_MSG_NAME(PointField, "sensor_msgs/PointField")
 SRF_MSG_NAME(PointCloud2, "sensor_msgs/PointCloud2")
 SRF_MSG_NAME(MapMetaData, "nav_msgs/MapMetaData")
@@ -365,7 +417,12 @@ inline constexpr const char* MAP_SURFACE_TOPIC_NAME = "map_surface";
 // map_surface_loaded: 불러온 지도의 3D 표면 (PointCloud2, map 좌표, latch) — map_server 가 load 때 surface.ply 를 읽어 내고 unload 때 빈 것을 낸다.
 //   3D 지도를 쌓는 쪽 (point-cloud-reconstruction) 이 받아 바탕으로 깔고 map_surface 에 합쳐 낸다 (map_surface 는 내는 곳이 하나)
 inline constexpr const char* MAP_SURFACE_LOADED_TOPIC_NAME = "map_surface_loaded";
+// map_mesh_loaded: 불러온 지도의 면 (nvblox_msgs/Mesh, map 좌표, QOS_KEEP_ALL) — map_server 가 surface.ply 의 면을 여러 장으로 나눠 낸다 (첫 장만 clear). 면이 없는 지도 · unload 면 clear 를 켠 빈 것
+inline constexpr const char* MAP_MESH_LOADED_TOPIC_NAME = "map_mesh_loaded";
+// map_path: SLAM 이 loop 를 닫으며 고친 지나온 자세들 (nav_msgs/Path, map 좌표, latch — rtabmap 의 mapPath). 자세마다 그 장의 시각. 3D 지도를 쌓는 쪽이 이것으로 다시 쌓는다
+inline constexpr const char* MAP_PATH_TOPIC_NAME = "map_path";
 inline constexpr const char* DIAGNOSTICS_TOPIC_NAME = "diagnostics";
+inline constexpr const char* DIAGNOSTIC_OFF = "진단을 꺼 두었다";  // status.message: 노드의 진단 토픽을 껐다 — 받는 쪽은 그 항목을 잊는다 (안 오는 것이 고장이 아니다)
 inline constexpr const char* DIAGNOSTICS_AGG_TOPIC_NAME = "diagnostics_agg";
 inline constexpr const char* DIAGNOSTICS_TOPLEVEL_STATE_TOPIC_NAME = "diagnostics_toplevel_state";
 

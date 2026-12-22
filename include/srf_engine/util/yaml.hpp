@@ -23,7 +23,11 @@ class Error : public std::runtime_error {
 };
 
 Json parse(std::string_view text);
-Json load(const std::string& path);  // 파일을 읽어 parse (못 읽으면 std::runtime_error)
+// 파일을 읽어 parse (못 읽으면 std::runtime_error). ROS 표준이 아닌 srf 확장 — 맨 위 맵에 extends 가 있으면 상속:
+//   extends: base.yaml (이 파일 기준 상대 경로) 또는 [a.yaml, b.yaml] (차례로) — 부모를 먼저 (재귀로) 읽고 이 파일을 덮어 합친다.
+//   맵은 키마다 합치고 값 · 목록은 바꾼다. extends 키는 결과에서 뺀다. 돌고 돌면 std::runtime_error (경로 사슬).
+//   parse() 는 문자열만 보므로 extends 를 모른다.
+Json load(const std::string& path);
 
 // Json → YAML (블록 표기). parse 로 다시 읽으면 같은 Json 이 된다.
 //   객체 = key: value (키 순서 그대로), 객체·목록이 든 목록 = "- " 블록, 값만 든 목록 = [a, b],

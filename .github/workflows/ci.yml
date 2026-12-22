@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     container: ubuntu:26.04
     steps:
-      - run: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y g++ cmake ninja-build zlib1g-dev
+      - run: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y g++ cmake ninja-build zlib1g-dev libzstd-dev
       - uses: actions/checkout@v4
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
       - run: cmake --build build
@@ -23,7 +23,7 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - run: brew install ninja
+      - run: brew install ninja zstd
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
       - run: cmake --build build
       - run: ctest --test-dir build --output-on-failure

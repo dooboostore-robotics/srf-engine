@@ -26,6 +26,15 @@ namespace srf_engine {
 // 서비스 핸들러는 지금도 호출한 쪽 스레드에서 돈다 (동기 호출 데드락을 피하려고 줄에 넣지 않는다).
 enum class CallbackGroup { MutuallyExclusive, Reentrant };
 
+// 노드가 내는 토픽 하나의 스위치 (Node::switch_topic). 모든 노드의 모든 토픽에 있다 — 정하지 않으면 아래 기본값으로 저절로 생긴다.
+struct TopicSwitch {
+  std::string parameter{};               // bool 파라미터 이름. 비면 enable_<토픽> (이름 바꾸기 전의 토픽. '/' 는 '_', 자기 노드 이름은 뗀다), tf 는 publish_tf. 같은 이름을 여러 토픽에 줘도 된다
+  bool on = true;                        // 처음 값
+  bool clear = false;                    // 끌 때 빈 것을 한 번 낸다 (latched). 받는 쪽이 빈 것을 "내려라 · 지워라" 로 읽는 토픽 (map · map_markers …) 에는 켜지 않는다
+  std::string warning{};                 // 끄면 생기는 일. 있으면 끌 때 WARN, 없으면 INFO
+  std::function<void(bool on)> on_change{};  // 바뀐 뒤 (켤 때 새로 만들어 내기 등)
+};
+
 // srf 노드의 기본형: Context를 반드시 가진다. 이름은 Context 안에서 유일해야 한다.
 // 파라미터를 선언해서 가지며, 실행 중에 publish/subscribe/service/timer를 만든다.
 class Node {
@@ -45,6 +54,10 @@ class Node {
   // 이 노드가 만든 타이머/구독/서비스를 정리한다 (여러 번 불러도 안전).
   void shutdown();
 
+  // 이 노드가 쓰는 토픽 · 서비스 · 액션 이름의 실제 이름 (Context::Options::remappings). 아래 publish/subscribe/… 는 스스로 푼다 —
+  // Node 를 거치지 않는 것 (Sensor 가 context().topics() 로 내는 토픽 …) 에 이름을 넘길 때 쓴다
+  [[nodiscard]] std::string resolve_name(const std::string& name) const { return context_.resolve_name(name_, name); }
+
   // 이 노드가 쓰는 토픽·서비스·액션. kind: publisher · subscriber · service · client · action_server · action_client.
   // 부모 클래스가 publish/subscribe/create_service/call_service 때 기록하고, diagnostics 의 "node/<이름>" status 로 낸다.
   struct Interface {
@@ -55,16 +68,25 @@ class Node {
   [[nodiscard]] std::vector<Interface> interfaces() const;
   // Node 를 거치지 않고 만드는 것(ActionServer · ActionClient)이 스스로 알린다. 같은 kind·name 은 한 번만 남는다.
   void record_interface(std::string_view kind, const std::string& name, std::string_view type);
-  // 지금 이 노드: 위 목록(key "<kind>/<name>", value 타입)과 파라미터 값(key "param/<이름>").
+  // 지금 이 노드: 위 목록(key "<kind>/<name>", value 타입), 구독이 센 것(key "qos/<토픽>", value to_string(SubscriptionStats)), 파라미터 값(key "param/<이름>").
+  // deadline 을 넘겨 안 오고 있거나 (못 내고 있거나) deadline 이 안 맞거나 lifespan 의 나이를 못 재면 WARN.
   [[nodiscard]] msgs::DiagnosticStatus diagnostic_status() const;
+
+  // 토픽을 켜고 끄기: 노드가 내는 토픽마다 bool 파라미터가 하나 있다 (<노드>/set_parameters). 처음 낼 때 저절로 생기지만, 켤 때부터
+  //   목록에 보이고 이름 · 처음 값 · 동작을 정하도록 생성자에서 부른다. 먼저 정한 것이 이긴다.
+  //   끄면 어디에도 나가지 않는다. 마지막에 0 이 아닌 속도 (Twist) 를 냈으면 0 을 한 번 낸다. latched 는 꺼진 동안 낸 것을 켤 때 바로 낸다.
+  void switch_topic(const std::string& topic, TopicSwitch options = {});
+  // 지금 내고 있나 — 그 토픽만을 위한 계산을 건너뛸 때 본다
+  [[nodiscard]] bool publishes(const std::string& topic) const { return context_.topics().publishing(context_.resolve_name(name_, topic), name_); }
 
   template <class T>
   Subscription<T> subscribe(const std::string& topic, std::function<void(const T&)> callback,
                             QoS qos = QOS_DEFAULT, CallbackGroup group = CallbackGroup::MutuallyExclusive) {
-    record_interface("subscriber", topic, msgs::message_type_name<T>());
-    auto subscription = context_.topics().subscribe<T>(topic, std::move(callback), qos, strand_for(group));
+    const std::string& resolved = context_.resolve_name(name_, topic);
+    record_interface("subscriber", resolved, msgs::message_type_name<T>());
+    auto subscription = context_.topics().subscribe<T>(resolved, std::move(callback), qos, strand_for(group));
     // 타입 소거해 두었다가 Node가 소멸할 때 정리한다. (TopicRegistry도 자체적으로 구독을 보관한다)
-    subscriptions_.push_back(subscription.base());
+    keep_subscription(subscription.base());
     return subscription;
   }
   // 거르는 구독 (TopicRegistry::subscribe 와 같다): 내용으로 · 보낸 App 으로
@@ -77,37 +99,44 @@ class Node {
   Subscription<T> subscribe(const std::string& topic, std::function<void(const T&)> callback, QoS qos,
                             net::AppFilter from, std::function<bool(const T&)> where = {},
                             CallbackGroup group = CallbackGroup::MutuallyExclusive) {
-    record_interface("subscriber", topic, msgs::message_type_name<T>());
+    const std::string& resolved = context_.resolve_name(name_, topic);
+    record_interface("subscriber", resolved, msgs::message_type_name<T>());
     auto subscription =
-        context_.topics().subscribe<T>(topic, std::move(callback), qos, std::move(from), std::move(where), strand_for(group));
-    subscriptions_.push_back(subscription.base());
+        context_.topics().subscribe<T>(resolved, std::move(callback), qos, std::move(from), std::move(where), strand_for(group));
+    keep_subscription(subscription.base());
     return subscription;
   }
 
   // 같은 토픽을 자주 발행하면 손잡이를 만들어 두고 쓴다 (publish마다 이름 조회가 없다).
   template <class T>
   Publisher<T> create_publisher(const std::string& topic, QoS qos = QOS_DEFAULT) {
-    record_interface("publisher", topic, msgs::message_type_name<T>());
-    return context_.topics().create_publisher<T>(topic, qos);
+    const std::string& resolved = context_.resolve_name(name_, topic);
+    record_publisher(topic, resolved, msgs::message_type_name<T>());
+    auto publisher = context_.topics().create_publisher<T>(resolved, qos, strand_, name_);
+    if (publisher.watch()) keep_watch(resolved, publisher.watch());
+    return publisher;
   }
 
   template <class T>
   void publish(const std::string& topic, T message, QoS qos = QOS_DEFAULT) {
-    record_interface("publisher", topic, msgs::message_type_name<T>());
-    context_.topics().publish<T>(topic, std::move(message), qos);
+    const std::string& resolved = context_.resolve_name(name_, topic);
+    record_publisher(topic, resolved, msgs::message_type_name<T>());
+    context_.topics().publish<T>(resolved, std::move(message), qos, name_);
   }
 
   // 특정 App 에게만 (net::app_named("robot1") · net::app_id): 연결된 peer 중 맞는 것에게만 나간다
   template <class T>
   void publish(const std::string& topic, T message, QoS qos, const net::AppFilter& to) {
-    record_interface("publisher", topic, msgs::message_type_name<T>());
-    context_.topics().publish<T>(topic, std::move(message), qos, to);
+    const std::string& resolved = context_.resolve_name(name_, topic);
+    record_publisher(topic, resolved, msgs::message_type_name<T>());
+    context_.topics().publish<T>(resolved, std::move(message), qos, to, name_);
   }
 
   template <class T>
   void publish(const std::string& topic, std::shared_ptr<const T> message, QoS qos = QOS_DEFAULT) {
-    record_interface("publisher", topic, msgs::message_type_name<T>());
-    context_.topics().publish<T>(topic, std::move(message), qos);
+    const std::string& resolved = context_.resolve_name(name_, topic);
+    record_publisher(topic, resolved, msgs::message_type_name<T>());
+    context_.topics().publish<T>(resolved, std::move(message), qos, name_);
   }
 
   Timer create_timer(double period, std::function<void()> callback,
@@ -119,16 +148,18 @@ class Node {
 
   template <class Req, class Res>
   ServiceServer create_service(const std::string& service_name, std::function<Res(const Req&)> handler) {
-    record_interface("service", service_name, msgs::message_type_name<Req>());
-    ServiceServer server = context_.services().create_service<Req, Res>(service_name, std::move(handler));
+    const std::string& resolved = context_.resolve_name(name_, service_name);
+    record_interface("service", resolved, msgs::message_type_name<Req>());
+    ServiceServer server = context_.services().create_service<Req, Res>(resolved, std::move(handler));
     services_.push_back(server);
     return server;
   }
 
   template <class Req, class Res>
   Res call_service(const std::string& service_name, const Req& request) {
-    record_interface("client", service_name, msgs::message_type_name<Req>());
-    return context_.services().call<Req, Res>(service_name, request);
+    const std::string& resolved = context_.resolve_name(name_, service_name);
+    record_interface("client", resolved, msgs::message_type_name<Req>());
+    return context_.services().call<Req, Res>(resolved, request);
   }
 
   template <class T>
@@ -201,6 +232,10 @@ class Node {
   }
 
  private:
+  void record_publisher(const std::string& topic, const std::string& resolved, std::string_view type);  // 처음이면 스위치도
+  void apply_switch(const std::string& parameter);
+  void keep_subscription(std::shared_ptr<detail::SubscriptionBase> subscription);
+  void keep_watch(const std::string& topic, const std::shared_ptr<detail::DeadlineWatch>& watch);
   void create_parameter_services();
   void restart_diagnostics(double period);
   void publish_diagnostics();
@@ -213,11 +248,18 @@ class Node {
   std::string name_;
   Parameter<std::string> log_level_;
   std::unique_ptr<NodeLogger> logger_;
-  std::vector<std::shared_ptr<detail::SubscriptionBase>> subscriptions_;
+  std::vector<std::shared_ptr<detail::SubscriptionBase>> subscriptions_;  // interfaces_mutex_
+  std::vector<std::pair<std::string, std::weak_ptr<detail::DeadlineWatch>>> watches_;  // 내는 토픽 가운데 deadline 이 있는 것 (interfaces_mutex_)
   std::vector<Timer> timers_;
   std::vector<ServiceServer> services_;
   mutable std::mutex interfaces_mutex_;
   std::vector<Interface> interfaces_;
+  struct Switch {
+    std::string topic;  // 이름 바꾸기를 푼 것
+    TopicSwitch options;
+  };
+  std::recursive_mutex switches_mutex_;  // 선언하는 동안도 잡는다: 두 스레드가 처음 낼 때 한쪽이 스위치 없이 나가지 않게
+  std::vector<Switch> switches_;
   Parameter<double> diagnostics_period_;
   Timer diagnostics_timer_;
 };

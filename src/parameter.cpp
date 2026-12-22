@@ -81,6 +81,10 @@ std::string param_to_string(const ParamValue& value) {
       value);
 }
 
+std::string param_quote_hint(const ParamValue& wanted, const ParamValue& given) {
+  return std::holds_alternative<std::string>(wanted) && given.index() < 3 ? " — 글이니 따옴표로 감싼다: '" + param_to_string(given) + "'" : std::string();
+}
+
 ParameterManager::ParameterManager(Overrides overrides) : overrides_(std::move(overrides)) {}
 
 void ParameterManager::set_event_callback(std::function<void(const ParameterEvent&)> callback) {
@@ -142,7 +146,7 @@ void ParameterManager::set(const std::string& node, const std::string& name, con
     }
     if (entry.value.index() != value.index()) {
       throw ParameterTypeError(node + "." + name + "는 " + param_type_name(entry.value) + " 타입으로 선언됐다: " +
-                               param_to_string(value) + " (" + param_type_name(value) + ")");
+                               param_to_string(value) + " (" + param_type_name(value) + ")" + param_quote_hint(entry.value, value));
     }
     if (entry.validator && !entry.validator(value)) {
       throw ParameterRejectedError(node + "." + name + "가 값 " + param_to_string(value) + "를 거절했다");
@@ -162,6 +166,16 @@ void ParameterManager::set(const std::string& node, const std::string& name, con
   if (!unchanged) {
     publish_event(ParameterEvent{node, name, false, old, value});
   }
+}
+
+void ParameterManager::add_on_change(const std::string& node, const std::string& name, std::function<void(const ParamValue&)> callback) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  (void)find_entry(node, name);  // 없으면 ParameterNotDeclaredError
+  auto& on_change = entries_[node][name].on_change;
+  on_change = [first = std::move(on_change), callback = std::move(callback)](const ParamValue& value) {
+    if (first) first(value);
+    callback(value);
+  };
 }
 
 std::map<std::string, ParamValue> ParameterManager::declared(const std::string& node) const {

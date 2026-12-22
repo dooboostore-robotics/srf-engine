@@ -300,12 +300,55 @@ Json parse(std::string_view text) {
   return Parser(std::move(lines)).document();
 }
 
-Json load(const std::string& path) {
+namespace {
+
+Json read_file(const std::string& path) {
   std::ifstream file(path);
   if (!file) throw std::runtime_error("yaml 을 열 수 없다: " + path);
   std::stringstream text;
   text << file.rdbuf();
   return parse(text.str());
+}
+
+// 맵은 키마다 합치고, 값 · 목록은 자식 것으로 바꾼다
+Json merge(const Json& base, const Json& over) {
+  if (!base.is_object() || !over.is_object()) return over;
+  Json out = base;
+  for (const auto& [key, value] : over.as_object()) out[key] = out.contains(key) ? merge(out[key], value) : value;
+  return out;
+}
+
+// stack: 읽는 중인 파일 (정규 경로) — 돌고 도는 extends 를 막는다
+Json load_extends(const std::filesystem::path& path, std::vector<std::string>& stack) {
+  const std::string canonical = std::filesystem::weakly_canonical(path).string();
+  if (std::find(stack.begin(), stack.end(), canonical) != stack.end()) {
+    std::string chain;
+    for (const auto& item : stack) chain += item + " → ";
+    throw std::runtime_error("yaml extends 가 돌고 돈다: " + chain + canonical);
+  }
+  Json doc = read_file(path.string());
+  if (!doc.is_object() || !doc.contains("extends")) return doc;
+  const Json& extends = doc["extends"];
+  std::vector<std::string> bases;
+  if (extends.is_string()) bases.push_back(extends.as_string());
+  else if (extends.is_array()) for (const auto& item : extends.as_array()) bases.push_back(item.as_string());
+  if (bases.empty() || std::find(bases.begin(), bases.end(), "") != bases.end())
+    throw std::runtime_error(path.string() + ": extends 는 경로 또는 경로 목록이어야 한다");
+  stack.push_back(canonical);
+  Json merged = Json::object();
+  for (const auto& base : bases) merged = merge(merged, load_extends(path.parent_path() / base, stack));
+  stack.pop_back();
+  Json own = Json::object();
+  for (const auto& [key, value] : doc.as_object())
+    if (key != "extends") own[key] = value;
+  return merge(merged, own);
+}
+
+}  // namespace
+
+Json load(const std::string& path) {
+  std::vector<std::string> stack;
+  return load_extends(path, stack);
 }
 
 

@@ -21,9 +21,9 @@ void register_action_rpc_codecs() {
 
   net::register_rpc_codec<SendGoalResponse>(
       "srf/action/SendGoalResponse",
-      [](RpcWriter& w, const SendGoalResponse& value) { w.u8(value.accepted ? 1U : 0U); },
+      [](RpcWriter& w, const SendGoalResponse& value) { w.u8(value.accepted ? 1U : 0U), w.u64(value.server); },
       [](RpcReader& r, SendGoalResponse& value) {
-        value.accepted = r.u8() != 0;
+        value.accepted = r.u8() != 0, value.server = r.u64();
         return true;
       });
   net::register_rpc_codec<CancelGoalResponse>(

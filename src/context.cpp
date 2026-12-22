@@ -7,6 +7,7 @@
 
 #include <memory>
 #include <random>
+#include <stdexcept>
 #include <utility>
 
 namespace srf_engine {
@@ -41,6 +42,9 @@ Context::Context(Options options_in)
 Context::Context(Options options, std::uint64_t id)
     : name_(std::move(options.name)),
       artifacts_directory_(options.artifacts_directory.empty() ? std::string() : (std::filesystem::path(options.artifacts_directory) / name_).string()),
+      packages_(std::move(options.packages)),
+      remappings_(std::move(options.remappings)),
+      remapping_used_(remappings_.size()),
       id_(id),
       time_source_(options.time_source ? std::move(options.time_source) : std::make_shared<SystemTimeSource>()),
       executor_(std::make_unique<Executor>(options.executor_threads)),
@@ -50,7 +54,12 @@ Context::Context(Options options, std::uint64_t id)
       parameters_(std::make_unique<ParameterManager>(std::move(options.parameters))),
       sensors_(std::make_unique<sensor::SensorManager>()),
       controls_(std::make_unique<control::ControlManager>()) {
+  net::check_app_name(name_);
+  for (const auto& rule : remappings_) {
+    if (rule.from.empty() || rule.to.empty()) throw std::invalid_argument("remappings: from 과 to 가 있어야 한다 ('" + rule.from + ":=" + rule.to + "')");
+  }
   if (!artifacts_directory_.empty()) std::filesystem::create_directories(artifacts_directory_);  // 없으면 만든다 (실패하면 예외 — 쓸 수 없는 폴더를 늦게 알지 않게)
+  topics_->set_time(time_source_, *timers_);
   sensors_->set_time_source(time_source_.get());
   services_->set_self(id_);
   net::detail::remember_app(id_, name_);  // 내 이름도 이름표에 (peer 들에게 알릴 때 · 필터가 이 App 을 고를 때)
@@ -60,12 +69,33 @@ Context::Context(Options options, std::uint64_t id)
   }
   if (options.publish_parameter_events) {
     parameters_->set_event_callback([this](const ParameterEvent& event) {
-      topics_->publish("parameter_events", event, QOS_PARAMETER_EVENTS);
+      topics_->publish(resolve_name(event.node, "parameter_events"), event, QOS_PARAMETER_EVENTS, event.node);
     });
   }
 }
 
 Context::~Context() { shutdown(); }
+
+const std::string& Context::resolve_name(const std::string& node, const std::string& name) const {
+  for (std::size_t i = 0; i < remappings_.size(); ++i) {
+    const Remapping& rule = remappings_[i];
+    if (rule.from != name || (!rule.node.empty() && rule.node != node)) continue;
+    // publish 마다 불린다: 이미 켜져 있으면 쓰지 않는다 (스레드끼리 캐시 줄을 다투지 않게)
+    if (!remapping_used_[i].load(std::memory_order_relaxed)) remapping_used_[i].store(true, std::memory_order_relaxed);
+    return rule.to;
+  }
+  return name;
+}
+
+std::vector<std::string> Context::unused_remappings() const {
+  std::vector<std::string> unused;
+  for (std::size_t i = 0; i < remappings_.size(); ++i) {
+    if (remapping_used_[i].load(std::memory_order_relaxed)) continue;
+    const Remapping& rule = remappings_[i];
+    unused.push_back((rule.node.empty() ? "" : rule.node + ":") + rule.from + ":=" + rule.to);
+  }
+  return unused;
+}
 
 void Context::register_node(const std::string& name) {
   std::lock_guard<std::mutex> lock(node_mutex_);

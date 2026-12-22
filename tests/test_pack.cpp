@@ -1,0 +1,251 @@
+// App 사이 토픽 본문의 압축 (src/net/pack.hpp): 바이트까지 되돌아오나, 남이 보낸 깨진 것을 거절하나, 중계가 눌린 그대로 넘기나
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <bit>
+#include <chrono>
+#include <cstring>
+#include <limits>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "../src/net/pack.hpp"
+#include "srf_engine/context.hpp"
+#include "srf_engine/net/rpc_codec.hpp"
+#include "srf_engine/net/topic_codec.hpp"
+#include "srf_engine/util/json.hpp"
+#include "test_framework.hpp"
+
+using namespace std::chrono_literals;
+using namespace srf_engine::net;
+using srf_engine::Context;
+using srf_engine::msgs::Image;
+using srf_engine::msgs::PointCloud2;
+using srf_engine::msgs::String;
+
+namespace {
+
+std::shared_ptr<const Frame> frame_of(Kind kind, const std::vector<std::uint8_t>& body) {
+  Frame frame{kFramePeerTopic, "topic", kind, std::vector<std::uint8_t>(kQosHeaderSize, 7)};
+  frame.payload.insert(frame.payload.end(), body.begin(), body.end());
+  return std::make_shared<const Frame>(std::move(frame));
+}
+template <class T>
+std::shared_ptr<const Frame> frame_of(const T& message) {
+  RpcWriter writer;
+  writer.deflate_depth = false;
+  const auto* codec = find_topic_type(std::type_index(typeid(T)));
+  codec->encode(writer, &message);
+  return frame_of(codec->kind, writer.data);
+}
+// 눌렀다 풀면 바이트까지 같다. 눌렸는지를 돌려준다
+bool same_after(const std::shared_ptr<const Frame>& frame, int level = 1) {
+  const auto packed = pack_frame(frame, level, 1024);
+  if (packed == frame) return false;
+  CHECK(packed->type == kFramePeerTopicPacked && packed->payload.size() < frame->payload.size());
+  const auto back = unpack_frame(*packed);
+  CHECK(back && back->type == frame->type && back->topic == frame->topic && back->kind == frame->kind && back->payload == frame->payload);
+  return true;
+}
+std::uint32_t random_state = 1;
+std::uint32_t random_word() { return random_state = random_state * 1664525u + 1013904223u; }
+
+PointCloud2 cloud_of(std::uint32_t points, std::uint32_t step) {
+  PointCloud2 cloud;
+  cloud.header = {1.5, "camera_depth_optical_frame"};
+  cloud.width = points, cloud.height = 1, cloud.point_step = step, cloud.row_step = points * step;
+  for (const char* name : {"x", "y", "z"}) cloud.fields.push_back({name, static_cast<std::uint32_t>(cloud.fields.size() * 4), srf_engine::msgs::PointField::FLOAT32, 1});
+  cloud.data.resize(static_cast<std::size_t>(points) * step);
+  for (std::size_t i = 0; i + 4 <= cloud.data.size(); i += 4) {
+    const float value = i % 7 == 0 ? std::numeric_limits<float>::quiet_NaN() : 1.0F + static_cast<float>(i) * 1e-5F;
+    std::memcpy(&cloud.data[i], &value, 4);
+    if (i % 35 == 0) cloud.data[i] = static_cast<std::uint8_t>(random_word() >> 24);  // NaN 의 아래 비트도 지킨다
+  }
+  return cloud;
+}
+Image image_of(const std::string& encoding, std::uint32_t width, std::uint32_t height, std::uint32_t step) {
+  Image image;
+  image.header = {2.5, "camera"};
+  image.width = width, image.height = height, image.encoding = encoding, image.step = step;
+  image.data.resize(static_cast<std::size_t>(step) * height);
+  for (std::size_t i = 0; i < image.data.size(); ++i) image.data[i] = static_cast<std::uint8_t>(i / 50 + (random_word() >> 31));
+  return image;
+}
+
+template <class F>
+bool eventually(F done, std::chrono::milliseconds limit = 8000ms) {
+  const auto end = std::chrono::steady_clock::now() + limit;
+  while (std::chrono::steady_clock::now() < end) {
+    if (done()) return true;
+    std::this_thread::sleep_for(20ms);
+  }
+  return done();
+}
+Context::Options app(const std::string& name, int server = 0, int level = 1) {
+  Context::Options options;
+  options.network.name = name;
+  options.network.announce = false;
+  options.network.host = "127.0.0.1";
+  options.network.compression_level = level;
+  if (server != 0) options.network.add_server("127.0.0.1", static_cast<std::uint16_t>(server));
+  return options;
+}
+
+}  // namespace
+
+SRF_TEST(pack_restores_every_byte_of_every_kind) {
+  // 모든 메시지 타입 · 여러 크기. 그 타입의 형식이 아닌 본문이라도 (사용자 타입 · 깨진 메시지) 그대로 돌아온다
+  std::vector<Kind> kinds{static_cast<Kind>(64), static_cast<Kind>(255)};
+  for (const auto* type : topic_types()) kinds.push_back(type->kind);
+  int packed = 0;
+  for (const auto kind : kinds)
+    for (const std::size_t size : {0, 1, 1023, 1024, 1025, 4097, 70001})
+      for (const int mode : {0, 1, 2}) {  // 되풀이 · 0 · 무작위
+        std::vector<std::uint8_t> body(size);
+        for (std::size_t i = 0; i < size; ++i) body[i] = static_cast<std::uint8_t>(mode == 0 ? i / 3 % 11 : mode == 1 ? 0 : random_word() >> 24);
+        const bool done = same_after(frame_of(kind, body));
+        CHECK(!done || size >= 1024);
+        if (mode == 2) CHECK(!done);  // 작아지지 않으면 그대로 보낸다
+        packed += done;
+      }
+  CHECK(packed > static_cast<int>(kinds.size()) * 7);
+  CHECK(!same_after(frame_of(Kind::String, std::vector<std::uint8_t>(kMaxFrame, 0))));  // 푼 크기가 상한을 넘는다
+  CHECK(same_after(frame_of(String{std::string(5000, 'a')})) && same_after(frame_of(String{std::string(5000, 'a')}), 9));
+}
+
+SRF_TEST(pack_restores_points_and_pixels) {
+  for (const std::uint32_t step : {12U, 13U, 14U, 16U, 20U, 32U, 48U, 1024U, 1028U})
+    for (const std::uint32_t points : {101U, 1024U, 1025U, 5000U}) CHECK(same_after(frame_of(cloud_of(points, step))));
+  CHECK(!same_after(frame_of(cloud_of(0, 16))) && !same_after(frame_of(cloud_of(0, 0))));
+  auto odd = cloud_of(3000, 16);
+  odd.data.resize(odd.data.size() - 5);  // 레코드로 나눠 떨어지지 않는다
+  CHECK(same_after(frame_of(odd)));
+  for (const auto& [encoding, bytes] : {std::pair{"rgb8", 3U}, {"bgra8", 4U}, {"mono8", 1U}, {"16UC1", 2U}, {"mono16", 2U}, {"32FC1", 4U}, {"64FC1", 8U}, {"what", 5U}})
+    for (const std::uint32_t width : {101U, 640U}) {
+      CHECK(same_after(frame_of(image_of(encoding, width, 37, width * bytes))));
+      CHECK(same_after(frame_of(image_of(encoding, width, 37, width * bytes + 3))));  // 줄 끝의 남는 바이트
+    }
+  // 앞손질이 실제로 돈다: 매끄러운 16 비트 값은 그냥 누르는 것보다 훨씬 작다
+  Image depth = image_of("16UC1", 640, 360, 1280);
+  for (std::size_t i = 0; i < depth.data.size() / 2; ++i) {
+    const auto value = static_cast<std::uint16_t>(500 + i / 3 + (random_word() >> 31));
+    depth.data[2 * i] = static_cast<std::uint8_t>(value), depth.data[2 * i + 1] = static_cast<std::uint8_t>(value >> 8);
+  }
+  const auto arranged = frame_of(depth), plain = std::make_shared<const Frame>(Frame{kFramePeerTopic, "topic", Kind::String, arranged->payload});
+  CHECK(same_after(arranged) && pack_frame(arranged, 1, 1024)->payload.size() * 2 < pack_frame(plain, 1, 1024)->payload.size());
+}
+
+SRF_TEST(pack_leaves_what_is_already_packed) {
+  auto jpeg = image_of("jpeg", 640, 360, 0);
+  jpeg.data.assign(50000, 1);  // 누르면 줄어들 바이트여도 해 보지 않는다
+  CHECK(!same_after(frame_of(jpeg)));
+  jpeg.encoding = "png";
+  CHECK(!same_after(frame_of(jpeg)));
+  // 깊이는 App 사이에서 두 번 눌리지 않는다. 브라우저 · bag 으로는 zlib 그대로
+  const auto depth = image_of("16UC1", 64, 64, 128);
+  const auto* codec = find_topic_type(Kind::Image);
+  for (const bool deflate : {true, false}) {
+    RpcWriter writer;
+    writer.deflate_depth = deflate;
+    codec->encode(writer, &depth);
+    const std::string bytes(writer.data.begin(), writer.data.end());
+    CHECK_EQ(deflate, bytes.find("16UC1;zlib") != std::string::npos);
+  }
+}
+
+SRF_TEST(unpack_refuses_broken_and_hostile_frames) {
+  for (const auto& frame : {frame_of(cloud_of(300, 16)), frame_of(image_of("16UC1", 50, 40, 100)), frame_of(String{std::string(2000, 'b')})}) {
+    const auto packed = pack_frame(frame, 1, 1024);
+    CHECK(packed != frame);
+    for (std::size_t size = 0; size < packed->payload.size(); ++size) {  // 잘린 것
+      Frame cut = *packed;
+      cut.payload.resize(size);
+      CHECK(!unpack_frame(cut));
+    }
+    for (std::size_t at = kQosHeaderSize; at < packed->payload.size(); ++at)  // 비트 하나가 바뀐 것: 거절하거나, 뜻이 없는 비트라 같은 본문이거나
+      for (int bit = 0; bit < 8; ++bit) {
+        Frame bad = *packed;
+        bad.payload[at] = static_cast<std::uint8_t>(bad.payload[at] ^ (1 << bit));
+        const auto got = unpack_frame(bad);
+        CHECK(!got || got->payload == frame->payload);
+      }
+    Frame longer = *packed;
+    longer.payload.push_back(0);
+    CHECK(!unpack_frame(longer));
+    CHECK(!unpack_frame(*frame));
+  }
+  // 앞손질 값을 지어낸 것
+  const auto packed = pack_frame(frame_of(cloud_of(300, 16)), 1, 1024);
+  CHECK_EQ(3, static_cast<int>(packed->payload[kQosHeaderSize]));
+  const auto with = [&](std::size_t option, std::uint32_t value) {
+    Frame bad = *packed;
+    std::memcpy(&bad.payload[kQosHeaderSize + 1 + option * 5 + 1], &value, 4);
+    return unpack_frame(bad).has_value();
+  };
+  CHECK(with(1, 16) && with(2, 4));
+  for (const std::uint32_t bad : {0U, 1U, 5000U, 0x7fffffffU, 0xffffffffU}) CHECK(!with(0, bad));
+  for (const std::uint32_t bad : {0U, 3U, 8U, 15U, 32U, 1025U, 0x80000000U, 0xffffffffU}) CHECK(!with(1, bad));
+  for (const std::uint32_t bad : {0U, 1U, 2U, 3U, 5U, 8U, 0xffffffffU}) CHECK(!with(2, bad));
+  // 원래 크기를 크게 말하는 zstd 프레임 (4 GB): 메모리를 잡기 전에 거절한다
+  Frame bomb{kFramePeerTopicPacked, "topic", Kind::String, std::vector<std::uint8_t>(kQosHeaderSize, 0)};
+  for (const int byte : {0, 0x28, 0xb5, 0x2f, 0xfd, 0xa0, 0xff, 0xff, 0xff, 0xff, 0x01, 0x00, 0x00}) bomb.payload.push_back(static_cast<std::uint8_t>(byte));
+  CHECK(!unpack_frame(bomb));
+}
+
+// 로봇 → 가운데 App → viz 셋 (압축을 쓰는 것 · 끈 것 · 가운데 App 자신). 깨진 프레임은 그것만 버린다
+SRF_TEST(packed_topics_pass_a_relay_and_a_broken_one_breaks_nothing) {
+  // 콜백이 쓰는 것은 App 보다 먼저: 닫히는 동안에도 콜백이 돈다
+  const auto cloud = cloud_of(20000, 16);
+  const auto depth = image_of("16UC1", 320, 240, 640);
+  std::atomic<int> clouds[3]{}, depths[3]{}, wrong{0};
+  auto options = app("hub");
+  options.network.relay = true;
+  Context hub(options);
+  const int at = hub.peer_network()->port();
+  Context robot(app("robot", at)), viz(app("viz", at)), plain(app("plain", at, 0));
+  std::vector<srf_engine::Subscription<PointCloud2>> points;
+  std::vector<srf_engine::Subscription<Image>> images;
+  Context* const receivers[] = {&viz, &plain, &hub};
+  for (int i = 0; i < 3; ++i) {
+    points.push_back(receivers[i]->topics().subscribe<PointCloud2>("points", [&, i](const PointCloud2& got) { ++(got.data == cloud.data && got.point_step == 16 ? clouds[i] : wrong); }));
+    images.push_back(receivers[i]->topics().subscribe<Image>("depth", [&, i](const Image& got) { ++(got.data == depth.data && got.encoding == "16UC1" ? depths[i] : wrong); }));
+  }
+  const auto flows = [&] {
+    for (int i = 0; i < 3; ++i) clouds[i] = depths[i] = 0;
+    return eventually([&] {
+      robot.topics().publish("points", cloud, srf_engine::QOS_SENSOR_DATA);
+      robot.topics().publish("depth", depth, srf_engine::QOS_SENSOR_DATA);
+      for (int i = 0; i < 3; ++i)
+        if (clouds[i] < 3 || depths[i] < 3) return false;
+      return true;
+    });
+  };
+  CHECK(flows());
+  // 손으로 붙어 깨진 압축 프레임을 보내는 App
+  const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+  sockaddr_in to{};
+  to.sin_family = AF_INET, to.sin_port = htons(static_cast<std::uint16_t>(at)), to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  CHECK(::connect(fd, reinterpret_cast<sockaddr*>(&to), sizeof(to)) == 0);
+  const std::string hello = "srf\nversion=" + std::to_string(kPeerProtocolVersion) + "\nnonce=00\nauth=0\nname=broken\nid=77\npack=zstd";
+  CHECK(write_frames(fd, {std::make_shared<const Frame>(Frame{kFramePeerControl, "__hello", Kind::String, {hello.begin(), hello.end()}})}));
+  Frame bad = *pack_frame(frame_of(cloud), 1, 1024);
+  bad.topic = "points";
+  for (std::uint32_t seq = 1; seq < 20; ++seq) {
+    RpcWriter head;
+    head.u16(1), head.u8(0), head.u64(77), head.u32(seq), head.f64(0), head.f64(0), head.f64(0);
+    std::copy(head.data.begin(), head.data.end(), bad.payload.begin());
+    bad.payload[bad.payload.size() - 1 - seq * 40] ^= 0x55;
+    CHECK(write_frames(fd, {std::make_shared<const Frame>(bad)}));
+  }
+  std::this_thread::sleep_for(300ms);
+  CHECK(hub.peer_network()->peers().size() == 4 && viz.peer_network()->peers().size() == 1 && plain.peer_network()->peers().size() == 1);
+  CHECK(flows());
+  CHECK_EQ(0, wrong.load());
+  ::close(fd);
+}

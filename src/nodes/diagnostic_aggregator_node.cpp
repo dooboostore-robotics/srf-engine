@@ -27,6 +27,8 @@ const char* level_text(std::int8_t level) {
 DiagnosticAggregatorNode::DiagnosticAggregatorNode(Context& context, std::string name,
                                            std::map<std::string, ParamValue> parameters)
     : Node(context, std::move(name), std::move(parameters)) {
+  switch_topic(DIAGNOSTICS_AGG_TOPIC_NAME);
+  switch_topic(DIAGNOSTICS_TOPLEVEL_STATE_TOPIC_NAME);
   period_ = declare_parameter<double>("period", 1.0, [](const double& value) { return value > 0.0; }, [this](const double& period) {
     timer_.cancel();  // 서비스로 바꾸면 그 주기로 다시
     timer_ = create_timer(period, [this] { publish_aggregate(); });
@@ -48,7 +50,8 @@ void DiagnosticAggregatorNode::on_diagnostics(const msgs::DiagnosticArray& array
   const double received = now();
   std::lock_guard<std::mutex> lock(mutex_);
   for (const auto& status : array.status) {
-    items_[status.name] = Item{status, received};
+    if (status.message == DIAGNOSTIC_OFF) items_.erase(status.name);  // 일부러 껐다: STALE 로 남기지 않는다
+    else items_[status.name] = Item{status, received};
   }
 }
 
@@ -106,6 +109,7 @@ msgs::DiagnosticStatus DiagnosticAggregatorNode::toplevel(const msgs::Diagnostic
 }
 
 void DiagnosticAggregatorNode::publish_aggregate() {
+  if (!publishes(DIAGNOSTICS_AGG_TOPIC_NAME) && !publishes(DIAGNOSTICS_TOPLEVEL_STATE_TOPIC_NAME)) return;
   msgs::DiagnosticArray aggregated = aggregate();
   msgs::DiagnosticStatus state = toplevel(aggregated);
   publish(DIAGNOSTICS_AGG_TOPIC_NAME, std::move(aggregated));

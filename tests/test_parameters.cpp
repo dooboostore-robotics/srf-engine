@@ -52,6 +52,13 @@ SRF_TEST(parameter_vectors_and_strings) {
   auto text = manager.declare<std::string>("node", "frame", "odom");
   CHECK_EQ(std::string("odom"), text.value());
   CHECK_THROWS_AS(manager.set("node", "diag", std::vector<std::int64_t>{1}), srf_engine::ParameterTypeError);
+  std::string reason;  // yaml 의 따옴표 없는 0.15 는 숫자다: 오류가 고치는 법을 말한다
+  try {
+    manager.set("node", "frame", 0.15);
+  } catch (const srf_engine::ParameterTypeError& error) {
+    reason = error.what();
+  }
+  CHECK(reason.find("'0.15'") != std::string::npos);
 }
 
 SRF_TEST(node_accepts_int_parameters) {

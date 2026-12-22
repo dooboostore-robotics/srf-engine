@@ -150,6 +150,14 @@ void ControllerManagerNode::configure_controllers() {
         }
         return response;
       });
+  list_types_service_ = create_service<ListControllerTypesRequest, ListControllerTypesResponse>(
+      this->name() + "/list_controller_types", [this](const ListControllerTypesRequest&) {
+        ListControllerTypesResponse response;
+        response.types = registry_.names();
+        // chainable 컨트롤러가 없어 모두 ControllerInterface 다
+        response.base_classes.assign(response.types.size(), "controller_interface::ControllerInterface");
+        return response;
+      });
   load_service_ = create_service<LoadControllerRequest, LoadControllerResponse>(
       this->name() + "/load_controller", [this](const LoadControllerRequest& request) {
         LoadControllerResponse response;

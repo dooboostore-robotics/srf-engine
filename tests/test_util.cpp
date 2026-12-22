@@ -1,10 +1,15 @@
 #include <filesystem>
+#include <fstream>
 #include <cstdio>
 #include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
+#include "srf_engine/app_config.hpp"
+#include "srf_engine/context.hpp"
+#include "srf_engine/node.hpp"
+#include "srf_engine/context.hpp"
 #include "srf_engine/util/args.hpp"
 #include "srf_engine/util/base64.hpp"
 #include "srf_engine/util/hash.hpp"
@@ -196,4 +201,161 @@ SRF_TEST(math_roundtrip_and_compose) {
   const auto roundtrip = srf_engine::math::compose(math_translation(1.0, 2.0, 3.0), inverse);
   CHECK_NEAR(0.0, roundtrip.translation.x, 1e-12);
   CHECK_NEAR(0.0, roundtrip.translation.y, 1e-12);
+}
+
+namespace {
+std::filesystem::path yaml_dir(const std::string& name) {
+  const auto dir = std::filesystem::temp_directory_path() / ("srf_test_extends_" + name);
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir);
+  return dir;
+}
+void put(const std::filesystem::path& path, const std::string& text) {
+  std::filesystem::create_directories(path.parent_path());
+  std::ofstream(path) << text;
+}
+}  // namespace
+
+SRF_TEST(util_yaml_extends_chain_and_deep_merge) {
+  const auto dir = yaml_dir("chain");
+  put(dir / "base" / "root.yaml", "a: 1\nlist: [1, 2, 3]\nnested: {x: 1, y: 2, deep: {k: base}}\n");
+  put(dir / "base" / "mid.yaml", "extends: root.yaml\nb: 2\nnested: {y: 20}\n");  // root 는 mid 기준 상대 경로
+  put(dir / "robot" / "child.yaml", "extends: ../base/mid.yaml\nlist: [9]\nnested: {deep: {k: child}}\n");
+  const auto doc = srf_engine::yaml::load((dir / "robot" / "child.yaml").string());
+  CHECK(!doc.contains("extends"));
+  CHECK_EQ(1, doc["a"].as_int());
+  CHECK_EQ(2, doc["b"].as_int());
+  CHECK_EQ(1u, doc["list"].as_array().size());  // 목록은 바꾼다
+  CHECK_EQ(9, doc["list"].as_array()[0].as_int());
+  CHECK_EQ(1, doc["nested"]["x"].as_int());   // 맵은 키마다 합친다
+  CHECK_EQ(20, doc["nested"]["y"].as_int());
+  CHECK_EQ(std::string("child"), doc["nested"]["deep"]["k"].as_string());
+}
+
+SRF_TEST(util_yaml_extends_list_and_cycle) {
+  const auto dir = yaml_dir("list");
+  put(dir / "a.yaml", "v: a\nonly_a: 1\n");
+  put(dir / "b.yaml", "v: b\nonly_b: 2\n");
+  put(dir / "c.yaml", "extends: [a.yaml, b.yaml]\nown: 3\n");
+  const auto doc = srf_engine::yaml::load((dir / "c.yaml").string());
+  CHECK_EQ(std::string("b"), doc["v"].as_string());  // 뒤 부모가 이긴다
+  CHECK_EQ(1, doc["only_a"].as_int());
+  CHECK_EQ(2, doc["only_b"].as_int());
+  CHECK_EQ(3, doc["own"].as_int());
+  put(dir / "x.yaml", "extends: y.yaml\n");
+  put(dir / "y.yaml", "extends: ./x.yaml\n");
+  std::string message;
+  try {
+    (void)srf_engine::yaml::load((dir / "x.yaml").string());
+  } catch (const std::runtime_error& error) {
+    message = error.what();
+  }
+  CHECK(message.find("돌고 돈다") != std::string::npos);
+  CHECK(message.find("x.yaml → ") != std::string::npos && message.find("y.yaml") != std::string::npos);
+  CHECK_THROWS_AS(srf_engine::yaml::load((dir / "missing_base.yaml").string()), std::runtime_error);
+}
+
+
+SRF_TEST(util_app_config_lists_config_files) {
+  const auto root = yaml_dir("app");
+  put(root / "base" / "camera.yaml", "width: 424\nserial: \"base\"\n");
+  put(root / "robot" / "configs" / "app.yaml", "configs:\n  camera: camera.yaml\n  broken: missing.yaml\npackages:\n  demo: ../desc\n  abs: /opt/abs\n");
+  put(root / "robot" / "configs" / "camera.yaml", "extends: ../../base/camera.yaml\nserial: \"0123\"\n");
+  const auto app = srf_engine::AppConfig::load((root / "robot" / "configs" / "app.yaml").string());
+  const auto camera = app.config("camera");
+  CHECK(camera.has_value());
+  CHECK_EQ(424, (*camera)["width"].as_int());                       // base 에서
+  CHECK_EQ(std::string("0123"), (*camera)["serial"].as_string());  // 이 로봇 값
+  CHECK(!app.config("none").has_value());                          // 목록에 없음
+  CHECK_THROWS_AS(app.config("broken"), std::runtime_error);       // 목록에 있는데 파일이 없음
+  const auto packages = app.packages();
+  CHECK_EQ((root / "robot" / "desc").string(), packages.at("demo"));  // app.yaml 기준
+  CHECK_EQ(std::string("/opt/abs"), packages.at("abs"));
+  CHECK(!srf_engine::AppConfig().config("camera").has_value());    // 빈 설정
+  CHECK_THROWS_AS(srf_engine::AppConfig::load((root / "nothing.yaml").string()), std::runtime_error);
+}
+
+// network 절: 토큰은 파일로만 (app.yaml 기준 경로)
+SRF_TEST(util_app_config_reads_tokens_from_files) {
+  const auto root = yaml_dir("tokens");
+  const auto load = [&](const std::string& text) {
+    put(root / "configs" / "app.yaml", text);
+    return srf_engine::AppConfig::load((root / "configs" / "app.yaml").string());
+  };
+  put(root / "secrets" / "own", "s3cret-own-0123456789-0123456789-0123\n");
+  put(root / "secrets" / "viz", "s3cret-viz-0123456789-0123456789-0123  \r\n");
+  put(root / "secrets" / "empty", " \n");
+  put(root / "secrets" / "two", "a\nb\n");
+  put(root / "secrets" / "short", "s3cret\n");
+  const auto app = load("network:\n  token_file: ../secrets/own\n  servers:\n    - {host: 10.0.0.2, port: 9100, token_file: ../secrets/viz}\n    - host: 10.0.0.3\n");
+  CHECK_EQ(std::string("s3cret-own-0123456789-0123456789-0123"), app.token());
+  const auto servers = app.servers();
+  CHECK_EQ(std::size_t{2}, servers.size());
+  CHECK(servers.at(0).address == "10.0.0.2:9100" && servers.at(0).token == "s3cret-viz-0123456789-0123456789-0123");
+  CHECK(servers.at(1).address == "10.0.0.3:9000" && servers.at(1).token.empty());
+  CHECK(load("configs: {}\n").token().empty() && load("configs: {}\n").servers().empty() && srf_engine::AppConfig().token().empty());
+  srf_engine::net::PeerNetworkOptions options;
+  load("network:\n  token_file: ../secrets/own\n  apps:\n    pak: ../secrets/viz\n    \"#e2a643\": ../secrets/own\n").add_network(options);
+  CHECK(options.token.rfind("s3cret-own", 0) == 0 && options.apps.size() == 2);
+  CHECK(options.apps.at(0).app == "pak" && options.apps.at(0).token.rfind("s3cret-viz", 0) == 0 && options.apps.at(1).app == "#e2a643");
+  // 따옴표 없는 '#id' 는 주석으로 사라진다: 조용히 넘어가지 않는다
+  CHECK_THROWS_AS(load("network:\n  apps:\n    #e2a643: ../secrets/own\n"), std::runtime_error);
+  // 못 읽거나 비었으면 인증 없음으로 넘어가지 않고 알린다. 오류에 토큰 값은 없다
+  for (const char* file : {"empty", "two", "short", "missing"}) {
+    std::string reason;
+    try {
+      (void)load(std::string("network: {token_file: ../secrets/") + file + "}\n").token();
+    } catch (const std::runtime_error& error) {
+      reason = error.what();
+    }
+    CHECK(reason.find(file) != std::string::npos && reason.find("s3cret") == std::string::npos);
+  }
+  for (const char* text : {"network: {token: s3cret-inline}\n", "network:\n  servers:\n    - {host: a, token: s3cret-inline}\n"}) {
+    std::string reason;
+    try {
+      (void)load(text);
+    } catch (const std::runtime_error& error) {
+      reason = error.what();
+    }
+    CHECK(reason.find("token_file") != std::string::npos && reason.find("s3cret") == std::string::npos);
+  }
+  CHECK_THROWS_AS(load("network:\n  servers:\n    - {port: 9100}\n").servers(), std::runtime_error);
+  CHECK_THROWS_AS(load("network: [a]\n"), std::runtime_error);
+}
+
+// 설정 파일 → 노드 파라미터: 점 이름 · 타입 · extends · 노드가 받는다 (정수는 double 파라미터에 넓혀 받는다)
+SRF_TEST(util_load_parameters_feeds_a_node) {
+  const auto root = yaml_dir("params");
+  put(root / "base.yaml", "matcher:\n  tracking_device: cpu\n  relocalization_device: auto\nresolution: 0.05\nlayers: [0.6, 1.2]\n");
+  put(root / "node.yaml", "extends: base.yaml\nmatcher:\n  relocalization_device: cuda\nmax_iterations: 30\nscale: 2\nnames: [a, b]\nenabled: true\nskip: null\n");
+  const auto params = srf_engine::load_parameters((root / "node.yaml").string());
+  CHECK(std::get<std::string>(params.at("matcher.tracking_device")) == "cpu");      // base 에서
+  CHECK(std::get<std::string>(params.at("matcher.relocalization_device")) == "cuda");  // 덮음
+  CHECK_EQ(std::int64_t{30}, std::get<std::int64_t>(params.at("max_iterations")));
+  CHECK_NEAR(0.05, std::get<double>(params.at("resolution")), 1e-12);
+  CHECK(std::get<std::vector<double>>(params.at("layers")).size() == 2U);
+  CHECK(std::get<std::vector<std::string>>(params.at("names"))[1] == "b");
+  CHECK(std::get<bool>(params.at("enabled")));
+  CHECK(params.count("skip") == 0U);
+  srf_engine::Context context;
+  srf_engine::Node node(context, "params_node", params);
+  CHECK_NEAR(2.0, node.declare_parameter<double>("scale", 1.0).value(), 1e-12);  // 정수 2 → double
+  CHECK_EQ(std::int64_t{30}, node.declare_parameter<std::int64_t>("max_iterations", 10).value());
+  CHECK(node.declare_parameter<std::string>("matcher.relocalization_device", "auto").value() == "cuda");
+  put(root / "bad.yaml", "mixed: [1, a]\n");
+  CHECK_THROWS_AS(srf_engine::load_parameters((root / "bad.yaml").string()), std::runtime_error);
+}
+
+SRF_TEST(util_resolve_package_uri) {
+  const std::map<std::string, std::string> packages{{"demo", "/opt/demo"}};
+  CHECK_EQ(std::string("/opt/demo/meshes/a.stl"), srf_engine::resolve_package_uri(packages, "package://demo/meshes/a.stl").value());
+  CHECK_EQ(std::string("/x/b.stl"), srf_engine::resolve_package_uri(packages, "file:///x/b.stl").value());
+  CHECK_EQ(std::string("rel/c.stl"), srf_engine::resolve_package_uri(packages, "rel/c.stl").value());
+  CHECK(!srf_engine::resolve_package_uri(packages, "package://other/a.stl").has_value());  // 표에 없는 패키지
+  CHECK(!srf_engine::resolve_package_uri(packages, "package://demo").has_value());         // 경로 없음
+  CHECK(!srf_engine::resolve_package_uri(packages, "package://demo/").has_value());
+  srf_engine::Context::Options options;
+  options.packages = packages;
+  srf_engine::Context context(options);
+  CHECK_EQ(std::string("/opt/demo"), context.packages().at("demo"));
 }

@@ -1,20 +1,168 @@
 #include "srf_engine/topic.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <limits>
+#include <stdexcept>
 #include <utility>
+
+#include "srf_engine/log/log.hpp"
 
 namespace srf_engine {
 
+std::string to_string(const SubscriptionStats& stats) {
+  std::string out = "받음 " + std::to_string(stats.received) + " · 버림 " + std::to_string(stats.dropped + stats.expired);
+  if (stats.expired > 0) out += " (늦음 " + std::to_string(stats.expired) + ")";
+  if (stats.age_unknown) out += " · 나이 모름 (시계 차이를 못 쟀다)";
+  else if (stats.age >= 0.0) {
+    char text[32];
+    std::snprintf(text, sizeof(text), stats.age < 0.01 ? " · 나이 %.1f ms" : stats.age < 1.0 ? " · 나이 %.0f ms" : " · 나이 %.2f s", stats.age < 1.0 ? stats.age * 1e3 : stats.age);
+    out += text;
+  }
+  if (stats.deadline > 0.0) out += " · deadline 어김 " + std::to_string(stats.deadline_missed) + (stats.late ? " (지금 안 온다)" : "");
+  if (stats.incompatible > 0) out += " · deadline 이 안 맞아 이어지지 않음 " + std::to_string(stats.incompatible);
+  return out;
+}
+
 namespace detail {
 
+Delivery make_delivery(const void* message, const QoS& qos, double now) {
+  Delivery delivery;
+  delivery.origin = net::detail::receiving_origin();
+  delivery.sent = now;
+  delivery.deadline = qos.deadline;
+  double slack = 0.0;
+  if (const auto& received = net::detail::receiving_message(); received.message == message && message != nullptr) {
+    delivery.age_known = received.age_known;
+    if (received.age_known) delivery.sent = now - received.age, slack = received.uncertainty;
+  }
+  delivery.expires = qos.lifespan > 0.0 ? delivery.sent + qos.lifespan + slack : std::numeric_limits<double>::infinity();
+  return delivery;
+}
+
+void DeadlineWatch::touch(double now) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (started_ && now - mark_ > period_) missed_ += static_cast<std::uint64_t>((now - mark_) / period_);  // 타이머가 보기 전에 늦게 왔다 (알리기는 check 가)
+  started_ = true;
+  last_ = mark_ = now;
+}
+
+void DeadlineWatch::check() {
+  DeadlineCallback callback;
+  DeadlineMissed info;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!started_) return;
+    if (const double now = time_->monotonic(); now - mark_ > period_ + 1e-9) {
+      const double times = std::floor((now - mark_) / period_ + 1e-9);
+      missed_ += static_cast<std::uint64_t>(times);
+      mark_ += times * period_;
+    }
+    if (missed_ == told_) return;
+    info = {missed_, missed_ - told_};
+    told_ = missed_;
+    callback = callback_;
+  }
+  if (callback) callback(info);
+}
+
+void DeadlineWatch::set_callback(DeadlineCallback callback) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  callback_ = std::move(callback);
+}
+
+std::uint64_t DeadlineWatch::missed() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return missed_;
+}
+
+bool DeadlineWatch::late() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return started_ && time_->monotonic() - last_ > period_ + 1e-9;
+}
+
+void DeadlineWatch::rest() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  started_ = false;
+}
+
+std::shared_ptr<DeadlineWatch> DeadlineWatch::start(double period, const std::shared_ptr<TimeSource>& time, TimerManager* timers, std::shared_ptr<Strand> strand) {
+  if (!(period > 0.0) || timers == nullptr) return nullptr;
+  auto watch = std::make_shared<DeadlineWatch>(period, time);
+  watch->timer_ = timers->create(period / 4.0, [weak = std::weak_ptr<DeadlineWatch>(watch)] { if (const auto self = weak.lock()) self->check(); }, "deadline", std::move(strand));
+  return watch;
+}
+
 SubscriptionBase::SubscriptionBase(std::string topic, QoS qos, Executor& executor, std::shared_ptr<Strand> strand,
-                                   std::weak_ptr<TopicState> state, std::weak_ptr<ChannelBase> channel)
+                                   const std::shared_ptr<TopicState>& state, std::weak_ptr<ChannelBase> channel)
     : topic_(std::move(topic)),
       qos_(qos),
       executor_(executor),
       strand_(std::move(strand)),
-      state_(std::move(state)),
-      channel_(std::move(channel)) {}
+      state_(state),
+      channel_(std::move(channel)),
+      time_(state->time),
+      watch_(DeadlineWatch::start(qos.deadline, state->time, state->timers, strand_)) {}
+
+bool SubscriptionBase::accept(const Delivery& delivery, double now) {
+  if (qos_.deadline > 0.0 && !(delivery.deadline > 0.0 && delivery.deadline <= qos_.deadline)) {  // ROS 2 (DDS) 의 호환 규칙: offered <= requested
+    if (incompatible_.fetch_add(1, std::memory_order_relaxed) == 0) {
+      const std::string from = delivery.origin == 0 ? std::string("이 App") : net::app_name(delivery.origin);
+      char offered[48] = "없다";
+      if (delivery.deadline > 0.0) std::snprintf(offered, sizeof(offered), "%g 초로 더 길다", delivery.deadline);
+      system_log(LogLevel::Warn, "srf.topic", "'%s' 의 메시지를 받지 않는다 — 구독은 deadline %g 초를 바라는데 보내는 쪽 (%s) 의 deadline 이 %s. 보내는 쪽 QoS 에 deadline 을 %g 초 이하로 준다 (ROS 2 와 같은 규칙)",
+                 topic_.c_str(), qos_.deadline, from.c_str(), offered, qos_.deadline);
+    }
+    return false;
+  }
+  if (now > delivery.expires) {
+    expired_.fetch_add(1, std::memory_order_relaxed);
+    return false;
+  }
+  if (watch_) watch_->touch(now);
+  return true;
+}
+
+bool SubscriptionBase::deliver(const Delivery& delivery) {
+  const double now = time_->monotonic();
+  if (now > delivery.expires) {
+    expired_.fetch_add(1, std::memory_order_relaxed);
+    return false;
+  }
+  age_unknown_.store(!delivery.age_known, std::memory_order_relaxed);
+  lifespan_.store(std::isfinite(delivery.expires), std::memory_order_relaxed);
+  age_.store(delivery.age_known ? std::max(0.0, now - delivery.sent) : -1.0, std::memory_order_relaxed);
+  return true;
+}
+
+SubscriptionStats SubscriptionBase::stats() const {
+  SubscriptionStats stats;
+  stats.received = delivered();
+  stats.dropped = dropped();
+  stats.expired = expired_.load(std::memory_order_relaxed);
+  stats.incompatible = incompatible_.load(std::memory_order_relaxed);
+  stats.age = age_.load(std::memory_order_relaxed);
+  stats.age_unknown = age_unknown_.load(std::memory_order_relaxed);
+  stats.deadline = qos_.deadline;
+  if (watch_) stats.deadline_missed = watch_->missed(), stats.late = watch_->late();
+  return stats;
+}
+
+void SubscriptionBase::set_node(std::string node) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  node_ = std::move(node);
+}
+
+std::string SubscriptionBase::node() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return node_;
+}
+
+void SubscriptionBase::on_deadline_missed(DeadlineCallback callback) {
+  if (!watch_) throw std::logic_error("on_deadline_missed: '" + topic_ + "' 의 QoS 에 deadline 이 없다");
+  watch_->set_callback(std::move(callback));
+}
 
 void SubscriptionBase::schedule() {
   bool post = false;
@@ -49,6 +197,7 @@ void SubscriptionBase::start() {
 
 void SubscriptionBase::close() {
   closed_.store(true, std::memory_order_release);
+  if (watch_) watch_->stop();
   std::lock_guard<std::mutex> lock(mutex_);
   clear_queue_locked();
 }
@@ -57,6 +206,7 @@ void SubscriptionBase::cancel() {
   if (closed_.exchange(true, std::memory_order_acq_rel)) {
     return;
   }
+  if (watch_) watch_->stop();
   auto state = state_.lock();
   SubscriptionHook subscription_hook;
   if (state) {
@@ -110,14 +260,136 @@ void TopicRegistry::shutdown() {
   }
 }
 
+bool TopicRegistry::only_from_chosen_apps(const std::string& topic) const {
+  std::lock_guard<std::mutex> lock(state_->mutex);
+  const auto found = state_->channels.find(topic);
+  if (found == state_->channels.end()) return false;
+  std::lock_guard<std::mutex> channel_lock(found->second->mutex);
+  const auto& subscribers = *found->second->subscribers;
+  return !subscribers.empty() && std::all_of(subscribers.begin(), subscribers.end(), [](const auto& subscriber) { return subscriber->only_from.load(); });
+}
+
+std::vector<TopicEndpoint> TopicRegistry::endpoints() const {
+  std::lock_guard<std::mutex> lock(state_->mutex);
+  std::vector<TopicEndpoint> result;
+  for (const auto& [name, channel] : state_->channels) {
+    std::lock_guard<std::mutex> channel_lock(channel->mutex);
+    for (const auto& [node, qos] : channel->publishers) {
+      TopicEndpoint endpoint{name, channel->type_name, node, true, qos};
+      if (const auto gate = state_->gate_locked(name, node)) endpoint.parameter = gate->parameter, endpoint.on = gate->on.load();
+      result.push_back(std::move(endpoint));
+    }
+    for (const auto& subscriber : *channel->subscribers) {
+      result.push_back({name, channel->type_name, subscriber->node(), false, subscriber->qos(), subscriber->stats()});
+    }
+  }
+  return result;
+}
+
+void TopicRegistry::add_switch(const std::string& topic, const std::string& node, std::string parameter, bool on, bool clear) {
+  std::lock_guard<std::mutex> lock(state_->mutex);
+  if (state_->gate_locked(topic, node)) return;
+  auto gate = std::make_shared<detail::PublishGate>();
+  gate->parameter = std::move(parameter);
+  gate->clear = clear;
+  gate->on = on;
+  state_->gates[topic].emplace_back(node, std::move(gate));
+}
+
+bool TopicRegistry::set_publishing(const std::string& topic, const std::string& node, bool on) {
+  std::shared_ptr<detail::PublishGate> gate;
+  bool alone = true;  // 이 토픽을 내는 (켜진) 다른 노드가 없다
+  {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    gate = state_->gate_locked(topic, node);
+    if (!gate) return false;
+    if (const auto channel = state_->channels.find(topic); channel != state_->channels.end()) {
+      std::lock_guard<std::mutex> channel_lock(channel->second->mutex);
+      for (const auto& [other, qos] : channel->second->publishers) {
+        const auto theirs = state_->gate_locked(topic, other);
+        if (other != node && (!theirs || theirs->on.load())) alone = false;
+      }
+    }
+  }
+  std::vector<std::shared_ptr<const void>> messages;
+  std::function<void(const std::shared_ptr<const void>&)> send;
+  net::AppFilter to;
+  {
+    std::lock_guard<std::mutex> lock(gate->mutex);
+    if (gate->on.exchange(on) == on) return false;  // 문을 먼저 닫는다: 아래의 0 뒤에 다른 스레드의 속도가 나가지 않게
+    send = gate->send;
+    if (on) {
+      messages.assign(gate->kept.end() - static_cast<std::ptrdiff_t>(gate->unsent), gate->kept.end());
+      gate->unsent = 0;
+    } else {
+      for (const auto& weak : gate->watches) if (const auto watch = weak.lock()) watch->rest();
+      if (!gate->statuses.empty()) {
+        msgs::DiagnosticArray array;
+        array.header.stamp = state_->time->now();
+        for (const auto& name : gate->statuses) array.status.push_back({0, name, DIAGNOSTIC_OFF, "", {}});
+        messages.push_back(std::make_shared<const msgs::DiagnosticArray>(std::move(array)));
+        gate->statuses.clear();
+      } else if (gate->moving) {
+        messages.push_back(nullptr);
+        to = gate->to;
+        gate->moving = false;
+      } else if (gate->clear && !gate->kept.empty() && alone) {  // 다른 노드도 내고 있으면 그 값을 덮지 않는다
+        messages.push_back(nullptr);
+        gate->unsent = gate->kept.size();
+      }
+    }
+  }
+  const net::detail::PublishTargetScope scope(to);  // 이 스레드에 걸린 대상 (viz 가 보는 로봇) 이 아니라 원래 보내던 곳으로
+  for (const auto& message : messages) if (send) send(message);
+  return true;
+}
+
+bool TopicRegistry::publishing(const std::string& topic, std::string_view node) const {
+  std::lock_guard<std::mutex> lock(state_->mutex);
+  const auto gate = state_->gate_locked(topic, node);
+  return !gate || gate->on.load();
+}
+
+bool TopicRegistry::silenced(const std::string& topic) const {
+  std::lock_guard<std::mutex> lock(state_->mutex);
+  const auto channel = state_->channels.find(topic);
+  if (channel == state_->channels.end()) return false;
+  std::lock_guard<std::mutex> channel_lock(channel->second->mutex);
+  const auto& publishers = channel->second->publishers;
+  return !publishers.empty() && std::all_of(publishers.begin(), publishers.end(), [&](const auto& entry) {
+    const auto gate = state_->gate_locked(topic, entry.first);
+    return gate && !gate->on.load();
+  });
+}
+
+void TopicRegistry::forget_publisher(std::string_view node) {
+  std::lock_guard<std::mutex> lock(state_->mutex);
+  for (const auto& [name, channel] : state_->channels) {
+    std::lock_guard<std::mutex> channel_lock(channel->mutex);
+    std::erase_if(channel->publishers, [node](const auto& entry) { return entry.first == node; });
+  }
+}
+
 std::vector<TopicRegistry::TopicInfo> TopicRegistry::topic_info() const {
   std::lock_guard<std::mutex> lock(state_->mutex);
   std::vector<TopicInfo> result;
   result.reserve(state_->channels.size());
   for (const auto& [name, channel] : state_->channels) {
     std::lock_guard<std::mutex> channel_lock(channel->mutex);
-    result.push_back(TopicInfo{name, channel->type_name, channel->subscribers->size(),
-                               channel->messages.load(std::memory_order_relaxed)});
+    TopicInfo info{name, channel->type_name, channel->subscribers->size(), channel->messages.load(std::memory_order_relaxed)};
+    for (const auto& subscriber : *channel->subscribers) {
+      const SubscriptionStats one = subscriber->stats();
+      info.stats.received += one.received;
+      info.stats.dropped += one.dropped;
+      info.stats.expired += one.expired;
+      info.stats.deadline_missed += one.deadline_missed;
+      info.stats.incompatible += one.incompatible;
+      info.stats.late = info.stats.late || one.late;
+      info.stats.age_unknown = info.stats.age_unknown || one.age_unknown;
+      if (one.deadline > 0.0 && (info.stats.deadline == 0.0 || one.deadline < info.stats.deadline)) info.stats.deadline = one.deadline;
+      if (one.age >= 0.0 && (info.stats.age < 0.0 || one.age < info.stats.age)) info.stats.age = one.age;
+    }
+    result.push_back(std::move(info));
   }
   std::sort(result.begin(), result.end(), [](const TopicInfo& a, const TopicInfo& b) { return a.topic < b.topic; });
   return result;

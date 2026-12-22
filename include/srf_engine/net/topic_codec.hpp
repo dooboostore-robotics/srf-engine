@@ -76,7 +76,10 @@ void fill_routing(TopicType& type) {
 //       [](srf_engine::net::RpcWriter& w, const BatteryState& m) { w.f64(m.voltage); w.f64(m.percent); },
 //       [](srf_engine::net::RpcReader& r, BatteryState& m) { m.voltage = r.f64(); m.percent = r.f64(); return true; });
 //
-// to_json(선택)을 주면 srf bag export로도 내보낼 수 있다.
+// to_json(선택)을 주면 화면 (토픽 창 · srf topic echo) 에 내용이 보이고 srf bag export로도 내보낼 수 있다.
+//   필드 이름은 메시지 정의 그대로. 바이트 배열은 내용 대신 크기만: out += "\"data\":" + json_bytes(m.data.size()) → "data":"<921600 bytes>"
+[[nodiscard]] std::string json_bytes(std::size_t size);  // "<N bytes>" (따옴표까지)
+
 template <class T>
 void register_topic_type(std::uint8_t kind, void (*encode)(RpcWriter&, const T&), bool (*decode)(RpcReader&, T&),
                          void (*to_json)(std::string&, const T&) = nullptr) {

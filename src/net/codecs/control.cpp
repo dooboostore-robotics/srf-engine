@@ -24,6 +24,21 @@ void register_controller_rpc_codecs() {
         value.state = decode_strings(r);
         return true;
       });
+  net::register_rpc_codec<srf_engine::control::ListControllerTypesRequest>(
+      "controller_manager_msgs/srv/ListControllerTypes_Request",
+      [](net::RpcWriter&, const srf_engine::control::ListControllerTypesRequest&) {},
+      [](net::RpcReader&, srf_engine::control::ListControllerTypesRequest&) { return true; });
+  net::register_rpc_codec<srf_engine::control::ListControllerTypesResponse>(
+      "controller_manager_msgs/srv/ListControllerTypes_Response",
+      [](net::RpcWriter& w, const srf_engine::control::ListControllerTypesResponse& value) {
+        encode_strings(w, value.types);
+        encode_strings(w, value.base_classes);
+      },
+      [](net::RpcReader& r, srf_engine::control::ListControllerTypesResponse& value) {
+        value.types = decode_strings(r);
+        value.base_classes = decode_strings(r);
+        return true;
+      });
   net::register_rpc_codec<srf_engine::control::LoadControllerRequest>(
       "controller_manager_msgs/srv/LoadController_Request",
       [](net::RpcWriter& w, const srf_engine::control::LoadControllerRequest& value) {

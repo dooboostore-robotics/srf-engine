@@ -6,6 +6,8 @@
 #include <thread>
 #include <vector>
 
+#include "srf_engine/action.hpp"
+#include "srf_engine/app.hpp"
 #include "srf_engine/context.hpp"
 #include "srf_engine/executor.hpp"
 #include "srf_engine/node.hpp"
@@ -152,4 +154,124 @@ SRF_TEST(topic_default_qos_matches_ros2) {
   CHECK_EQ(5u, *srf_engine::QOS_SENSOR_DATA.depth);
   CHECK_EQ(1000u, *srf_engine::QOS_PARAMETER_EVENTS.depth);
   CHECK(!srf_engine::QOS_KEEP_ALL.depth.has_value());
+}
+
+namespace {
+srf_engine::Context::Options remapped(std::vector<srf_engine::Remapping> rules) {
+  srf_engine::Context::Options options;
+  options.remappings = std::move(rules);
+  return options;
+}
+}  // namespace
+
+SRF_TEST(remap_all_nodes_every_topic_path) {
+  srf_engine::Context context(remapped({{"scan", "scan_front"}}));
+  srf_engine::Node node(context, "lidar");
+  std::vector<std::string> raw, seen;
+  // 레지스트리에 바로 붙은 구독은 규칙을 타지 않는다: 실제로 나간 이름을 본다
+  auto wire = context.topics().subscribe<srf_engine::msgs::String>("scan_front", [&](const srf_engine::msgs::String& m) { raw.push_back(m.data); });
+  auto plain = node.subscribe<srf_engine::msgs::String>("scan", [&](const srf_engine::msgs::String& m) { seen.push_back(m.data); });
+  auto filtered = node.subscribe<srf_engine::msgs::String>("scan", [&](const srf_engine::msgs::String& m) { seen.push_back("f" + m.data); },
+                                                           srf_engine::QOS_DEFAULT, [](const srf_engine::msgs::String& m) { return m.data == "1"; });
+  auto publisher = node.create_publisher<srf_engine::msgs::String>("scan");
+  publisher.publish(srf_engine::msgs::String{"1"});
+  node.publish("scan", srf_engine::msgs::String{"2"});
+  node.publish("scan", std::make_shared<const srf_engine::msgs::String>(srf_engine::msgs::String{"3"}));
+  node.publish("scan", srf_engine::msgs::String{"4"}, srf_engine::QOS_DEFAULT, srf_engine::net::AppFilter{});
+  CHECK_EQ(std::string("scan_front"), publisher.topic());
+  CHECK_EQ(std::string("scan_front"), plain.topic());
+  CHECK_EQ(std::string("scan_front"), node.resolve_name("scan"));
+  CHECK_EQ(std::string("other"), node.resolve_name("other"));
+  CHECK_EQ(4u, raw.size());
+  CHECK_EQ(5u, seen.size());  // plain 4 + filtered 1
+  for (const auto& info : context.topics().topic_info()) CHECK(info.topic != "scan");
+  for (const auto& interface : node.interfaces()) CHECK(interface.name != "scan");  // diagnostics 는 실제 이름
+}
+
+SRF_TEST(remap_does_not_copy_the_message) {
+  srf_engine::Context context(remapped({{"cloud", "cloud_front"}}));
+  srf_engine::Node node(context, "camera");
+  const srf_engine::msgs::String* received = nullptr;
+  auto subscription = node.subscribe<srf_engine::msgs::String>("cloud", [&](const srf_engine::msgs::String& m) { received = &m; });
+  const auto message = std::make_shared<const srf_engine::msgs::String>(srf_engine::msgs::String{"x"});
+  node.publish("cloud", message);
+  CHECK(received == message.get());
+}
+
+SRF_TEST(remap_first_matching_rule_wins_like_ros2) {
+  // 노드 규칙을 앞에 적으면 그 노드만 다르게
+  srf_engine::Context first(remapped({{"cmd_vel", "cmd_vel_nav", "controller"}, {"cmd_vel", "cmd_vel_all"}}));
+  srf_engine::Node controller(first, "controller"), teleop(first, "teleop");
+  CHECK_EQ(std::string("cmd_vel_nav"), controller.resolve_name("cmd_vel"));
+  CHECK_EQ(std::string("cmd_vel_all"), teleop.resolve_name("cmd_vel"));
+  // 전체 규칙이 앞이면 노드 규칙은 쓰이지 않는다 (rcl_remap_first_match 와 같다)
+  srf_engine::Context second(remapped({{"cmd_vel", "cmd_vel_all"}, {"cmd_vel", "cmd_vel_nav", "controller"}}));
+  srf_engine::Node late(second, "controller");
+  CHECK_EQ(std::string("cmd_vel_all"), late.resolve_name("cmd_vel"));
+  CHECK_EQ(1u, second.unused_remappings().size());
+  CHECK_EQ(std::string("controller:cmd_vel:=cmd_vel_nav"), second.unused_remappings()[0]);
+}
+
+SRF_TEST(remap_is_applied_once_and_can_swap) {
+  srf_engine::Context context(remapped({{"a", "b"}, {"b", "a"}, {"x", "y"}, {"y", "z"}}));
+  srf_engine::Node node(context, "swap");
+  CHECK_EQ(std::string("b"), node.resolve_name("a"));
+  CHECK_EQ(std::string("a"), node.resolve_name("b"));
+  CHECK_EQ(std::string("y"), node.resolve_name("x"));
+}
+
+SRF_TEST(remap_services_and_actions) {
+  using srf_engine::msgs::String;
+  srf_engine::Context context(remapped({{"mode", "robot1/mode"}, {"pick", "robot1/pick"}, {"arm/get_parameters", "arm/read"}}));
+  srf_engine::Node server(context, "arm"), client(context, "viz");
+  auto service = server.create_service<String, String>("mode", [](const String& request) { return String{request.data + "!"}; });
+  CHECK_EQ(std::string("robot1/mode"), service.name());
+  CHECK_EQ(std::string("go!"), (client.call_service<String, String>("mode", String{"go"}).data));
+  CHECK(context.services().has_service("arm/read"));  // 파라미터 서비스도 노드의 서비스다
+  CHECK(!context.services().has_service("arm/get_parameters"));
+  srf_engine::ActionServer<String, String, String> action(server, "pick", [](srf_engine::ServerGoalHandle<String, String>& handle) { return handle.goal(); });
+  srf_engine::ActionClient<String, String, String> caller(client, "pick");
+  CHECK_EQ(std::string("robot1/pick"), action.name());
+  CHECK(context.services().has_service("robot1/pick/send_goal"));
+  const auto result = caller.send_goal(String{"can"})->result(5.0);
+  CHECK(result.status == srf_engine::GoalStatus::Succeeded);
+}
+
+SRF_TEST(remap_latched_tf_static_rosout_and_parameter_events) {
+  using namespace srf_engine;
+  Context context(remapped({{"map", "map_office"}, {"tf_static", "robot1/tf_static"}, {ROSOUT_TOPIC_NAME, "robot1/log"}, {"parameter_events", "robot1/events", "mapper"}}));
+  int events = 0, logs = 0, transforms = 0;
+  std::string late;
+  auto event_tap = context.topics().subscribe<ParameterEvent>("robot1/events", [&](const ParameterEvent& event) { events += event.name == "size"; });
+  auto log_tap = context.topics().subscribe<msgs::Log>("robot1/log", [&](const msgs::Log&) { ++logs; });
+  Node node(context, "mapper");
+  node.declare_parameter<double>("size", 1.0);
+  node.logger().info("hello");
+  node.publish("map", msgs::String{"office"}, QOS_LATCHED);
+  node.publish("tf_static", msgs::TFMessage{}, QOS_TF_STATIC);
+  Node viewer(context, "viewer");  // 나중에 온 구독자도 바뀐 이름의 마지막 값을 받는다
+  viewer.subscribe<msgs::String>("map", [&](const msgs::String& m) { late = m.data; }, QOS_LATCHED);
+  viewer.subscribe<msgs::TFMessage>("tf_static", [&](const msgs::TFMessage&) { ++transforms; }, QOS_TF_STATIC);
+  CHECK_EQ(1, events);
+  CHECK_EQ(1, logs);
+  CHECK_EQ(std::string("office"), late);
+  CHECK_EQ(1, transforms);
+  CHECK(context.unused_remappings().empty());
+}
+
+SRF_TEST(remap_unused_rules_are_reported_and_empty_names_rejected) {
+  srf_engine::App app(
+      [](srf_engine::Context& context) {
+        std::vector<std::unique_ptr<srf_engine::Node>> nodes;
+        nodes.push_back(std::make_unique<srf_engine::Node>(context, "one"));
+        nodes[0]->create_publisher<srf_engine::msgs::String>("scan");
+        return nodes;
+      },
+      remapped({{"scan", "scan2"}, {"scna", "scan3"}, {"scan", "scan4", "two"}}));
+  const auto unused = app.context().unused_remappings();
+  CHECK_EQ(2u, unused.size());
+  CHECK_EQ(std::string("scna:=scan3"), unused[0]);
+  CHECK_EQ(std::string("two:scan:=scan4"), unused[1]);
+  CHECK_THROWS_AS(srf_engine::Context(remapped({{"scan", ""}})), std::invalid_argument);
+  CHECK_THROWS_AS(srf_engine::Context(remapped({{"", "scan"}})), std::invalid_argument);
 }

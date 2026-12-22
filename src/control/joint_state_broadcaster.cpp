@@ -13,6 +13,7 @@ bool JointStateBroadcaster::on_init(ControllerContext& context) {
   if (!Controller::on_init(context)) {
     return false;
   }
+  context.node->switch_topic("joint_states", {.parameter = context.name + ".enable_joint_states", .warning = "관절 자세를 쓰는 tf · 팔 계획 · 바퀴 위치가 멎는다"});
   joints_parameter_ = context.node->declare_parameter<std::vector<std::string>>(
       context.name + ".joints", std::vector<std::string>{}, msgs::rcl_interfaces::ParameterDescriptor{.read_only = true});
   const auto configured = joints_parameter_.value();
@@ -59,7 +60,7 @@ bool JointStateBroadcaster::on_activate() {
 
 void JointStateBroadcaster::update(double time, double period) {
   (void)period;
-  if (joints_.empty()) {
+  if (joints_.empty() || !context().node->publishes("joint_states")) {
     return;
   }
   msgs::JointState message;

@@ -1,4 +1,5 @@
 #include "srf_engine/net/topic_codec.hpp"
+#include "srf_engine/msgs/nvblox_msgs.hpp"
 #include "srf_engine/parameter.hpp"
 
 #include <array>
@@ -89,15 +90,15 @@ void encode(Writer& w, const msgs::LaserScan& message) {
   w.f32s(message.intensities.data(), message.intensities.size());
 }
 
-// depth(16UC1) 는 압축 없이 보내면 Wi-Fi 를 먹는다: 선 위에서만 zlib 으로 줄이고 (encoding "16UC1;zlib") 받는 쪽 decode 가 되돌린다.
-// 프로세스 안 구독자는 늘 원래 16UC1 을 본다. 브라우저(viz-web camera.js)는 DecompressionStream("deflate") 로 푼다.
+// 브라우저 · bag 으로 가는 depth(16UC1) 는 zlib 으로 줄이고 (encoding "16UC1;zlib") decode 가 되돌린다: 프로세스 안 구독자는 늘 원래 16UC1 을 본다.
+// 브라우저(viz-web camera.js)는 DecompressionStream("deflate") 로 푼다. App 사이에서는 쓰지 않는다 (RpcWriter::deflate_depth).
 constexpr const char* kDepthZlib = "16UC1;zlib";
 
 void encode(Writer& w, const msgs::Image& message) {
   encode(w, message.header);
   w.u32(message.width);
   w.u32(message.height);
-  if (message.encoding == "16UC1" && !message.data.empty()) {
+  if (w.deflate_depth && message.encoding == "16UC1" && !message.data.empty()) {
     uLongf size = compressBound(message.data.size());
     std::vector<std::uint8_t> packed(size);
     if (compress2(packed.data(), &size, message.data.data(), message.data.size(), Z_BEST_SPEED) == Z_OK && size < message.data.size()) {
@@ -135,6 +136,88 @@ void encode(Writer& w, const msgs::PointCloud2& message) {
   w.u8(message.is_dense ? 1 : 0);
 }
 
+// Mesh 는 화면이 받는 큰 것이라 줄여 쓴다 (좌표 16 비트: 블록의 꼭짓점을 담는 상자를 65535 로 나눈 만큼 — 24 cm 면 0.004 mm · 법선 8 비트 · 색 8 비트).
+//   header · u32 seq · f32 block_size_m · u8 clear · u8 번호 바이트 수 (2 · 4) · u32 블록 수
+//   블록마다 (45 바이트): i32 x y z · u32 꼭짓점 수 · u32 삼각형 수 · u8 있는 것 (1 법선 · 2 색) · f32 가장 작은 자리 x y z · f32 크기 x y z
+//   그다음 모든 블록의 것을 값마다 모아서 (압축이 잘 되게): x 낮은 바이트들 · x 높은 바이트들 · y … · z … · 법선 x y z (i8) · 색 r g b a (u8) · 번호 (블록 안에서 앞 번호와의 차, 낮은 바이트들부터)
+void encode(Writer& w, const msgs::nvblox_msgs::Mesh& message) {
+  encode(w, message.header);
+  w.u32(message.seq);
+  w.f32(message.block_size_m);
+  w.u8(message.clear ? 1 : 0);
+  const std::size_t blocks = std::min(message.blocks.size(), message.block_indices.size());
+  const auto has_normals = [](const msgs::nvblox_msgs::MeshBlock& b) { return b.normals.size() == b.vertices.size(); };
+  const auto has_colors = [](const msgs::nvblox_msgs::MeshBlock& b) { return b.colors.size() == b.vertices.size(); };
+  std::size_t vertices = 0, normals = 0, colors = 0, indices = 0, most = 0;
+  for (std::size_t b = 0; b < blocks; ++b) {
+    const auto& block = message.blocks[b];
+    vertices += block.vertices.size(), most = std::max(most, block.vertices.size()), indices += block.triangles.size() / 3 * 3;
+    if (has_normals(block)) normals += block.vertices.size();
+    if (has_colors(block)) colors += block.vertices.size();
+  }
+  const std::size_t index_bytes = most > 65536 ? 4 : 2;
+  w.u8(static_cast<std::uint8_t>(index_bytes));
+  w.u32(static_cast<std::uint32_t>(blocks));
+  w.data.reserve(w.data.size() + blocks * 45 + vertices * 6 + normals * 3 + colors * 4 + indices * index_bytes);
+  std::vector<std::array<float, 6>> boxes(blocks);
+  for (std::size_t b = 0; b < blocks; ++b) {
+    const auto& block = message.blocks[b];
+    const auto& at = message.block_indices[b];
+    auto& box = boxes[b];
+    if (!block.vertices.empty()) box = {block.vertices[0].x, block.vertices[0].y, block.vertices[0].z, block.vertices[0].x, block.vertices[0].y, block.vertices[0].z};
+    for (const auto& v : block.vertices) {
+      const std::array<float, 3> p{v.x, v.y, v.z};
+      for (std::size_t k = 0; k < 3; ++k) box[k] = std::min(box[k], p[k]), box[3 + k] = std::max(box[3 + k], p[k]);
+    }
+    for (std::size_t k = 0; k < 3; ++k) box[3 + k] -= box[k];
+    for (const auto i : {at.x, at.y, at.z}) w.u32(static_cast<std::uint32_t>(i));
+    w.u32(static_cast<std::uint32_t>(block.vertices.size()));
+    w.u32(static_cast<std::uint32_t>(block.triangles.size() / 3));
+    w.u8(static_cast<std::uint8_t>((has_normals(block) ? 1 : 0) | (has_colors(block) ? 2 : 0)));
+    w.f32s(box.data(), box.size());
+  }
+  const std::size_t start = w.data.size();
+  w.data.resize(start + vertices * 6 + normals * 3 + colors * 4 + indices * index_bytes);
+  std::uint8_t* out = w.data.data() + start;
+  for (std::size_t axis = 0; axis < 3; ++axis, out += 2 * vertices) {
+    std::size_t n = 0;
+    for (std::size_t b = 0; b < blocks; ++b)
+      for (const auto& v : message.blocks[b].vertices) {
+        const float p = axis == 0 ? v.x : axis == 1 ? v.y : v.z, size = boxes[b][3 + axis];
+        const float q = size > 0.0F ? (p - boxes[b][axis]) / size * 65535.0F : 0.0F;
+        const auto u = static_cast<std::uint16_t>(q > 0.0F ? std::min(q + 0.5F, 65535.0F) : 0.0F);  // NaN 은 0
+        out[n] = static_cast<std::uint8_t>(u & 255U), out[vertices + n] = static_cast<std::uint8_t>(u >> 8U), ++n;
+      }
+  }
+  const auto byte = [](float v, float scale) { return static_cast<std::uint8_t>(v > 0.0F ? std::min(v * scale + 0.5F, scale) : 0.0F); };
+  std::size_t n = 0;
+  for (std::size_t b = 0; b < blocks; ++b)
+    if (has_normals(message.blocks[b]))
+      for (const auto& v : message.blocks[b].normals) {
+        const std::array<float, 3> p{v.x, v.y, v.z};
+        for (std::size_t k = 0; k < 3; ++k) out[k * normals + n] = static_cast<std::uint8_t>(p[k] < 0.0F ? -static_cast<int>(byte(-p[k], 127.0F)) : static_cast<int>(byte(p[k], 127.0F)));
+        ++n;
+      }
+  out += 3 * normals, n = 0;
+  for (std::size_t b = 0; b < blocks; ++b)
+    if (has_colors(message.blocks[b]))
+      for (const auto& c : message.blocks[b].colors) {
+        const std::array<float, 4> p{c.r, c.g, c.b, c.a};
+        for (std::size_t k = 0; k < 4; ++k) out[k * colors + n] = byte(p[k], 255.0F);
+        ++n;
+      }
+  out += 4 * colors, n = 0;
+  for (std::size_t b = 0; b < blocks; ++b) {
+    std::uint32_t last = 0;
+    const auto& triangles = message.blocks[b].triangles;
+    for (std::size_t i = 0; i < triangles.size() / 3 * 3; ++i, ++n) {
+      const auto index = static_cast<std::uint32_t>(triangles[i]), step = index - last;
+      last = index;
+      for (std::size_t k = 0; k < index_bytes; ++k) out[k * indices + n] = static_cast<std::uint8_t>(step >> (8 * k));
+    }
+  }
+}
+
 void encode(Writer& w, const msgs::Imu& message) {
   encode(w, message.header);
   encode(w, message.orientation);
@@ -143,6 +226,36 @@ void encode(Writer& w, const msgs::Imu& message) {
   w.f64s(message.angular_velocity_covariance.data(), message.angular_velocity_covariance.size());
   encode(w, message.linear_acceleration);
   w.f64s(message.linear_acceleration_covariance.data(), message.linear_acceleration_covariance.size());
+}
+
+void encode(Writer& w, const msgs::NavSatFix& message) {
+  encode(w, message.header);
+  w.u8(static_cast<std::uint8_t>(message.status.status));
+  w.u16(message.status.service);
+  w.f64(message.latitude);
+  w.f64(message.longitude);
+  w.f64(message.altitude);
+  w.f64s(message.position_covariance.data(), message.position_covariance.size());
+  w.u8(message.position_covariance_type);
+}
+
+void encode(Writer& w, const msgs::CameraInfo& message) {
+  encode(w, message.header);
+  w.u32(message.height);
+  w.u32(message.width);
+  w.str(message.distortion_model);
+  w.u32(static_cast<std::uint32_t>(message.d.size()));
+  w.f64s(message.d.data(), message.d.size());
+  w.f64s(message.k.data(), message.k.size());
+  w.f64s(message.r.data(), message.r.size());
+  w.f64s(message.p.data(), message.p.size());
+  w.u32(message.binning_x);
+  w.u32(message.binning_y);
+  w.u32(message.roi.x_offset);
+  w.u32(message.roi.y_offset);
+  w.u32(message.roi.height);
+  w.u32(message.roi.width);
+  w.u8(message.roi.do_rectify ? 1 : 0);
 }
 
 void encode(Writer& w, const msgs::Odometry& message) {
@@ -412,6 +525,75 @@ std::optional<msgs::PointCloud2> decode_point_cloud(Reader& r) {
   return r.ok() ? std::optional<msgs::PointCloud2>(std::move(message)) : std::nullopt;
 }
 
+std::optional<msgs::nvblox_msgs::Mesh> decode_mesh(Reader& r) {
+  msgs::nvblox_msgs::Mesh message;
+  message.header = decode_header(r);
+  message.seq = r.u32();
+  message.block_size_m = r.f32();
+  message.clear = r.u8() != 0;
+  const std::size_t index_bytes = r.u8();
+  const std::size_t blocks = r.u32();
+  constexpr std::size_t kBlockHead = 45;
+  if (!r.ok() || (index_bytes != 2 && index_bytes != 4) || blocks > r.remaining() / kBlockHead) return std::nullopt;
+  struct Part {
+    std::size_t vertices = 0, indices = 0;
+    std::uint8_t has = 0;
+    std::array<float, 6> box{};
+  };
+  std::vector<Part> parts(blocks);
+  message.block_indices.resize(blocks), message.blocks.resize(blocks);
+  std::size_t vertices = 0, normals = 0, colors = 0, indices = 0;
+  for (std::size_t b = 0; b < blocks; ++b) {
+    auto& part = parts[b];
+    for (auto* i : {&message.block_indices[b].x, &message.block_indices[b].y, &message.block_indices[b].z}) *i = static_cast<std::int32_t>(r.u32());
+    part.vertices = r.u32(), part.indices = std::size_t{r.u32()} * 3, part.has = r.u8();
+    r.f32s(part.box.data(), part.box.size());
+    vertices += part.vertices, indices += part.indices;
+    if (part.has & 1U) normals += part.vertices;
+    if (part.has & 2U) colors += part.vertices;
+  }
+  // 수를 믿고 잡기 전에 남은 바이트와 견준다 (32 비트 수 × 블록 수라 64 비트를 넘치지 않는다)
+  if (!r.ok() || r.remaining() != vertices * 6 + normals * 3 + colors * 4 + indices * index_bytes) return std::nullopt;
+  const std::uint8_t* in = r.rest();
+  for (std::size_t b = 0; b < blocks; ++b) message.blocks[b].vertices.resize(parts[b].vertices);
+  for (std::size_t axis = 0; axis < 3; ++axis, in += 2 * vertices) {
+    std::size_t n = 0;
+    for (std::size_t b = 0; b < blocks; ++b)
+      for (auto& v : message.blocks[b].vertices) {
+        const float p = parts[b].box[axis] + static_cast<float>(in[n] | in[vertices + n] << 8U) / 65535.0F * parts[b].box[3 + axis];
+        (axis == 0 ? v.x : axis == 1 ? v.y : v.z) = p, ++n;
+      }
+  }
+  std::size_t n = 0;
+  for (std::size_t b = 0; b < blocks; ++b)
+    if (parts[b].has & 1U)
+      for (std::size_t i = 0; i < parts[b].vertices; ++i, ++n) {
+        const auto value = [&](std::size_t k) { return static_cast<float>(static_cast<std::int8_t>(in[k * normals + n])) / 127.0F; };
+        message.blocks[b].normals.push_back({value(0), value(1), value(2)});
+      }
+  in += 3 * normals, n = 0;
+  for (std::size_t b = 0; b < blocks; ++b)
+    if (parts[b].has & 2U)
+      for (std::size_t i = 0; i < parts[b].vertices; ++i, ++n) {
+        const auto value = [&](std::size_t k) { return static_cast<float>(in[k * colors + n]) / 255.0F; };
+        message.blocks[b].colors.push_back({value(0), value(1), value(2), value(3)});
+      }
+  in += 4 * colors, n = 0;
+  for (std::size_t b = 0; b < blocks; ++b) {
+    std::uint32_t last = 0;
+    message.blocks[b].triangles.resize(parts[b].indices);
+    for (auto& index : message.blocks[b].triangles) {
+      for (std::size_t k = 0; k < index_bytes; ++k) last += std::uint32_t{in[k * indices + n]} << (8 * k);
+      ++n;
+      if (index_bytes == 2) last &= 0xFFFFU;
+      if (last >= parts[b].vertices) return std::nullopt;  // 없는 꼭짓점
+      index = static_cast<std::int32_t>(last);
+    }
+  }
+  r.skip(r.remaining());
+  return message;
+}
+
 std::optional<msgs::Imu> decode_imu(Reader& r) {
   msgs::Imu message;
   message.header = decode_header(r);
@@ -422,6 +604,42 @@ std::optional<msgs::Imu> decode_imu(Reader& r) {
   message.linear_acceleration = decode_vector3(r);
   r.f64s(message.linear_acceleration_covariance.data(), message.linear_acceleration_covariance.size());
   return r.ok() ? std::optional<msgs::Imu>(std::move(message)) : std::nullopt;
+}
+
+std::optional<msgs::NavSatFix> decode_nav_sat_fix(Reader& r) {
+  msgs::NavSatFix message;
+  message.header = decode_header(r);
+  message.status.status = static_cast<std::int8_t>(r.u8());
+  message.status.service = r.u16();
+  message.latitude = r.f64();
+  message.longitude = r.f64();
+  message.altitude = r.f64();
+  r.f64s(message.position_covariance.data(), message.position_covariance.size());
+  message.position_covariance_type = r.u8();
+  return r.ok() ? std::optional<msgs::NavSatFix>(std::move(message)) : std::nullopt;
+}
+
+std::optional<msgs::CameraInfo> decode_camera_info(Reader& r) {
+  msgs::CameraInfo message;
+  message.header = decode_header(r);
+  message.height = r.u32();
+  message.width = r.u32();
+  message.distortion_model = r.str();
+  const std::uint32_t count = r.u32();
+  if (!r.ok() || count > 64) return std::nullopt;  // 가장 긴 모델 (rational_polynomial) 도 14 개
+  message.d.resize(count);
+  r.f64s(message.d.data(), message.d.size());
+  r.f64s(message.k.data(), message.k.size());
+  r.f64s(message.r.data(), message.r.size());
+  r.f64s(message.p.data(), message.p.size());
+  message.binning_x = r.u32();
+  message.binning_y = r.u32();
+  message.roi.x_offset = r.u32();
+  message.roi.y_offset = r.u32();
+  message.roi.height = r.u32();
+  message.roi.width = r.u32();
+  message.roi.do_rectify = r.u8() != 0;
+  return r.ok() ? std::optional<msgs::CameraInfo>(std::move(message)) : std::nullopt;
 }
 
 std::optional<msgs::Odometry> decode_odometry(Reader& r) {
@@ -754,12 +972,11 @@ class JObject {
   ~JObject() { out_ += '}'; }
   JObject(const JObject&) = delete;
   JObject& operator=(const JObject&) = delete;
-  std::string& key(const char* name) {
+  std::string& key(std::string_view name) {
     if (!first_) out_ += ',';
     first_ = false;
-    out_ += '"';
-    out_ += name;
-    out_ += "\":";
+    jstr(out_, name);  // 진단 values · 마커 properties 는 사용자가 정한 글이 키다
+    out_ += ':';
     return out_;
   }
  private:
@@ -813,6 +1030,16 @@ void json(std::string& o, const msgs::Twist& t) {
   json(j.key("linear"), t.linear);
   json(j.key("angular"), t.angular);
 }
+void json(std::string& o, const msgs::PoseWithCovariance& p) {
+  JObject j(o);
+  json(j.key("pose"), p.pose);
+  jarray(j.key("covariance"), p.covariance, jnum_item);
+}
+void json(std::string& o, const msgs::TwistWithCovariance& t) {
+  JObject j(o);
+  json(j.key("twist"), t.twist);
+  jarray(j.key("covariance"), t.covariance, jnum_item);
+}
 void json(std::string& o, const msgs::TransformStamped& t) {
   JObject j(o);
   json(j.key("header"), t.header);
@@ -845,12 +1072,7 @@ void json(std::string& o, const msgs::PoseStamped& m) {
 void json(std::string& o, const msgs::PoseWithCovarianceStamped& m) {
   JObject j(o);
   json(j.key("header"), m.header);
-  {
-    std::string& out = j.key("pose");
-    JObject pj(out);
-    json(pj.key("pose"), m.pose.pose);
-    jarray(pj.key("covariance"), m.pose.covariance, jnum_item);
-  }
+  json(j.key("pose"), m.pose);
 }
 void json(std::string& o, const msgs::LaserScan& m) {
   JObject j(o);
@@ -870,29 +1092,87 @@ void json(std::string& o, const msgs::Image& m) {
   jint(j.key("height"), m.height);
   jstr(j.key("encoding"), m.encoding);
   jint(j.key("step"), m.step);
-  jint(j.key("data_bytes"), static_cast<long long>(m.data.size()));  // 픽셀은 내보내지 않는다
+  j.key("data") += json_bytes(m.data.size());
 }
 void json(std::string& o, const msgs::PointCloud2& m) {
   JObject j(o);
   json(j.key("header"), m.header);
   jint(j.key("height"), m.height);
   jint(j.key("width"), m.width);
+  jarray(j.key("fields"), m.fields, [](std::string& out, const msgs::PointField& f) {
+    JObject fj(out);
+    jstr(fj.key("name"), f.name);
+    jint(fj.key("offset"), f.offset);
+    jint(fj.key("datatype"), f.datatype);
+    jint(fj.key("count"), f.count);
+  });
+  jbool(j.key("is_bigendian"), m.is_bigendian);
   jint(j.key("point_step"), m.point_step);
-  jint(j.key("data_bytes"), static_cast<long long>(m.data.size()));  // 점은 내보내지 않는다
+  jint(j.key("row_step"), m.row_step);
+  j.key("data") += json_bytes(m.data.size());
+  jbool(j.key("is_dense"), m.is_dense);
+}
+void json(std::string& o, const msgs::nvblox_msgs::Mesh& m) {  // 크기만: 면의 바이트를 글로 풀지 않는다
+  std::size_t vertices = 0, triangles = 0;
+  for (const auto& block : m.blocks) vertices += block.vertices.size(), triangles += block.triangles.size() / 3;
+  JObject j(o);
+  json(j.key("header"), m.header);
+  jnum(j.key("block_size_m"), static_cast<double>(m.block_size_m));
+  jbool(j.key("clear"), m.clear);
+  jint(j.key("seq"), m.seq);
+  jint(j.key("blocks"), m.blocks.size());
+  jint(j.key("vertices"), vertices);
+  jint(j.key("triangles"), triangles);
 }
 void json(std::string& o, const msgs::Imu& m) {
   JObject j(o);
   json(j.key("header"), m.header);
   json(j.key("orientation"), m.orientation);
+  jarray(j.key("orientation_covariance"), m.orientation_covariance, jnum_item);
   json(j.key("angular_velocity"), m.angular_velocity);
+  jarray(j.key("angular_velocity_covariance"), m.angular_velocity_covariance, jnum_item);
   json(j.key("linear_acceleration"), m.linear_acceleration);
+  jarray(j.key("linear_acceleration_covariance"), m.linear_acceleration_covariance, jnum_item);
+}
+void json(std::string& o, const msgs::NavSatFix& m) {
+  JObject j(o);
+  json(j.key("header"), m.header);
+  {
+    JObject status(j.key("status"));
+    jint(status.key("status"), m.status.status);
+    jint(status.key("service"), m.status.service);
+  }
+  jnum(j.key("latitude"), m.latitude);
+  jnum(j.key("longitude"), m.longitude);
+  jnum(j.key("altitude"), m.altitude);  // 모르면 (NaN) null
+  jarray(j.key("position_covariance"), m.position_covariance, jnum_item);
+  jint(j.key("position_covariance_type"), m.position_covariance_type);
+}
+void json(std::string& o, const msgs::CameraInfo& m) {
+  JObject j(o);
+  json(j.key("header"), m.header);
+  jint(j.key("height"), m.height);
+  jint(j.key("width"), m.width);
+  jstr(j.key("distortion_model"), m.distortion_model);
+  jarray(j.key("d"), m.d, jnum_item);
+  jarray(j.key("k"), m.k, jnum_item);
+  jarray(j.key("r"), m.r, jnum_item);
+  jarray(j.key("p"), m.p, jnum_item);
+  jint(j.key("binning_x"), m.binning_x);
+  jint(j.key("binning_y"), m.binning_y);
+  JObject roi(j.key("roi"));
+  jint(roi.key("x_offset"), m.roi.x_offset);
+  jint(roi.key("y_offset"), m.roi.y_offset);
+  jint(roi.key("height"), m.roi.height);
+  jint(roi.key("width"), m.roi.width);
+  jbool(roi.key("do_rectify"), m.roi.do_rectify);
 }
 void json(std::string& o, const msgs::Odometry& m) {
   JObject j(o);
   json(j.key("header"), m.header);
   jstr(j.key("child_frame_id"), m.child_frame_id);
-  json(j.key("pose"), m.pose.pose);
-  json(j.key("twist"), m.twist.twist);
+  json(j.key("pose"), m.pose);
+  json(j.key("twist"), m.twist);
 }
 void json(std::string& o, const msgs::JointState& m) {
   JObject j(o);
@@ -908,6 +1188,7 @@ void json(std::string& o, const msgs::OccupancyGrid& m) {
   {
     std::string& out = j.key("info");
     JObject ij(out);
+    jnum(ij.key("map_load_time"), m.info.map_load_time);
     jnum(ij.key("resolution"), m.info.resolution);
     jint(ij.key("width"), m.info.width);
     jint(ij.key("height"), m.info.height);
@@ -923,7 +1204,7 @@ void json(std::string& o, const msgs::Path& m) {
 void json_properties(std::string& o, const std::vector<msgs::KeyValue>& properties) {
   JObject j(o);
   for (const auto& kv : properties) {
-    jstr(j.key(kv.key.c_str()), kv.value);
+    jstr(j.key(kv.key), kv.value);
   }
 }
 void json(std::string& o, const msgs::MapMarkers& m) {
@@ -967,7 +1248,7 @@ void json(std::string& o, const msgs::DiagnosticStatus& s) {
   std::string& values = sj.key("values");
   JObject vj(values);
   for (const auto& kv : s.values) {
-    jstr(vj.key(kv.key.c_str()), kv.value);
+    jstr(vj.key(kv.key), kv.value);
   }
 }
 void json(std::string& o, const msgs::DiagnosticArray& m) {
@@ -1045,6 +1326,9 @@ struct Registry {
              entry<msgs::MapMarkers>(Kind::MapMarkers, [](Reader& r) { return decode_map_markers(r); }),
              entry<msgs::DiagnosticStatus>(Kind::DiagnosticStatus, [](Reader& r) { return decode_diagnostic_status(r); }),
              entry<msgs::PointCloud2>(Kind::PointCloud, [](Reader& r) { return decode_point_cloud(r); }),
+             entry<msgs::NavSatFix>(Kind::NavSatFix, [](Reader& r) { return decode_nav_sat_fix(r); }),
+             entry<msgs::CameraInfo>(Kind::CameraInfo, [](Reader& r) { return decode_camera_info(r); }),
+             entry<msgs::nvblox_msgs::Mesh>(Kind::Mesh, [](Reader& r) { return decode_mesh(r); }),
          }) {
       add_locked(type);
     }
@@ -1071,6 +1355,8 @@ Registry& registry() {
 }
 
 }  // namespace
+
+std::string json_bytes(std::size_t size) { return "\"<" + std::to_string(size) + " bytes>\""; }
 
 const TopicType* find_topic_type(Kind kind) {
   auto& r = registry();

@@ -23,6 +23,8 @@ using ParamValue =
 
 [[nodiscard]] std::string param_type_name(const ParamValue& value);
 [[nodiscard]] std::string param_to_string(const ParamValue& value);
+// 글 파라미터 (wanted) 에 숫자 · 참거짓을 준 타입 오류에 덧붙일 말: yaml 의 0.15 는 숫자라 따옴표로 감싸야 글이다. 다른 경우는 ""
+[[nodiscard]] std::string param_quote_hint(const ParamValue& wanted, const ParamValue& given);
 
 class ParameterNotDeclaredError : public std::runtime_error {
  public:
@@ -117,9 +119,16 @@ class ParameterManager {
       }
     }
     if (chosen) {
+      // 정수 → 실수만 넓혀 받는다 (yaml 의 "1" 은 정수 — double 파라미터에 넣어도 된다). 반대 (실수 → 정수) 는 값이 깎이니 타입 오류
+      if (std::holds_alternative<double>(default_param) && std::holds_alternative<std::int64_t>(*chosen)) {
+        chosen = static_cast<double>(std::get<std::int64_t>(*chosen));
+      } else if (std::holds_alternative<std::vector<double>>(default_param) && std::holds_alternative<std::vector<std::int64_t>>(*chosen)) {
+        const auto& ints = std::get<std::vector<std::int64_t>>(*chosen);
+        chosen = std::vector<double>(ints.begin(), ints.end());
+      }
       if (chosen->index() != default_param.index()) {
         throw ParameterTypeError(node + "." + name + "는 " + param_type_name(default_param) + " 타입이다: " +
-                                 param_to_string(*chosen) + " (" + param_type_name(*chosen) + ")");
+                                 param_to_string(*chosen) + " (" + param_type_name(*chosen) + ")" + param_quote_hint(default_param, *chosen));
       }
       declared_value = *chosen;
     }
@@ -171,6 +180,9 @@ class ParameterManager {
   void set(const std::string& node, const std::string& name, const T& value) {
     set(node, name, ParamValue{value});
   }
+
+  // 이미 선언된 파라미터가 바뀔 때 부를 것을 더한다 (선언한 on_change 뒤에)
+  void add_on_change(const std::string& node, const std::string& name, std::function<void(const ParamValue&)> callback);
 
   [[nodiscard]] std::map<std::string, ParamValue> declared(const std::string& node) const;
   [[nodiscard]] bool read_only(const std::string& node, const std::string& name) const;

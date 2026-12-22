@@ -58,6 +58,7 @@ class MuxNode : public Node {
         out_(declare_parameter<std::string>(out_param, default_out)),
         topics_(declare_parameter<std::vector<std::string>>("topics", default_topics, msgs::rcl_interfaces::ParameterDescriptor{.read_only = true})),
         locks_(declare_parameter<std::vector<std::string>>("locks", std::vector<std::string>{}, msgs::rcl_interfaces::ParameterDescriptor{.read_only = true})) {
+    if (!out_.value().empty()) switch_topic(out_.value(), {.parameter = "enable_" + out_param, .warning = "아래쪽이 명령을 받지 못한다"});
     started_ = now();
     for (const auto& input_name : topics_.value()) {
       std::string default_topic = input_name;

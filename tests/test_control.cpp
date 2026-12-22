@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -225,6 +226,19 @@ SRF_TEST(control_manager_jsb_jtc_and_switch) {
   CHECK_EQ(4u, list.name.size());
   CHECK_EQ(4u, list.type.size());
   CHECK_EQ(4u, list.state.size());
+
+  // 등록된 내장 컨트롤러 타입이 모두 나오고 base class 가 한 칸씩 붙는다
+  const auto types = context.services().call<srf_engine::control::ListControllerTypesRequest,
+                                              srf_engine::control::ListControllerTypesResponse>(
+      "controller_manager/list_controller_types", {});
+  CHECK_EQ(types.types.size(), types.base_classes.size());
+  for (const char* type : {"joint_state_broadcaster/JointStateBroadcaster",
+                           "joint_trajectory_controller/JointTrajectoryController",
+                           "forward_command_controller/ForwardCommandController",
+                           "diff_drive_controller/DiffDriveController"}) {
+    CHECK(std::find(types.types.begin(), types.types.end(), type) != types.types.end());
+  }
+  for (const auto& base : types.base_classes) CHECK_EQ(std::string("controller_interface::ControllerInterface"), base);
 
   srf_engine::ActionClient<srf_engine::msgs::control::FollowJointTrajectoryGoal,
                               srf_engine::msgs::control::FollowJointTrajectoryFeedback,

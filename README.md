@@ -2,7 +2,7 @@ English · [한국어](README_KO.md)
 
 # srf-engine — the SRF core library
 
-The core of [SRF (Simple Robot Framework)](https://github.com/dooboostore-robotics/srf#readme): nodes, topics with QoS, the executor and per-node strands, timers, parameters, services, actions, URDF, messages, logging, diagnostics (every node reports its own status), the PeerNetwork that links processes and machines, hardware control and the built-in nodes (command muxes, diagnostic aggregator). It is one static library, `srf_engine` (CMake target `srf_engine::srf_engine`), written in C++20 against **only the standard library + pthread** (zlib compresses depth images and peer topic links on the wire). TF ([srf-tf](https://github.com/dooboostore-robotics/srf-tf)), odometry and EKF ([srf-localization](https://github.com/dooboostore-robotics/srf-localization)), navigation ([srf-nav](https://github.com/dooboostore-robotics/srf-nav)), arm planning ([srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation)), the viewers, simulator, `srf` command, ROS 2 bridge and hardware drivers live in [their own repos](https://github.com/dooboostore-robotics/srf#the-srf-family) and build on top of this one.
+The core of [SRF (Simple Robot Framework)](https://github.com/dooboostore-robotics/srf#readme): nodes, topics with QoS, the executor and per-node strands, timers, parameters, services, actions, URDF, messages, logging, diagnostics (every node reports its own status), the PeerNetwork that links processes and machines, hardware control and the built-in nodes (command muxes, diagnostic aggregator). It is one static library, `srf_engine` (CMake target `srf_engine::srf_engine`), written in C++20 against **only the standard library + pthread** (zstd compresses topics between Apps, zlib depth images for the browser). TF ([srf-tf](https://github.com/dooboostore-robotics/srf-tf)), odometry and EKF ([srf-localization](https://github.com/dooboostore-robotics/srf-localization)), navigation ([srf-nav](https://github.com/dooboostore-robotics/srf-nav)), arm planning ([srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation)), the viewers, simulator, `srf` command, ROS 2 bridge and hardware drivers live in [their own repos](https://github.com/dooboostore-robotics/srf#the-srf-family) and build on top of this one.
 
 ## Getting started
 
@@ -10,19 +10,19 @@ Copy the blocks in order. Each one was run as written on macOS and on clean Ubun
 
 ### 1. Prerequisites
 
-CMake 3.25 or newer, a C++20 compiler, git and zlib — nothing else.
+CMake 3.25 or newer, a C++20 compiler, git, zlib and zstd — nothing else.
 
 **macOS** — the Xcode Command Line Tools (compiler, git, zlib) and [Homebrew](https://brew.sh) for CMake:
 
 ```bash
 xcode-select --install
-brew install cmake
+brew install cmake zstd
 ```
 
 **Ubuntu 24.04 / 26.04**:
 
 ```bash
-sudo apt update && sudo apt install -y build-essential cmake git zlib1g-dev
+sudo apt update && sudo apt install -y build-essential cmake git zlib1g-dev libzstd-dev
 ```
 
 Tested with Apple Clang 21 (Xcode 27) + CMake 3.28 on macOS, GCC 13 + CMake 3.28 (Ubuntu 24.04) and GCC 15 + CMake 4.2 (Ubuntu 26.04).
@@ -39,7 +39,7 @@ git clone https://github.com/dooboostore-robotics/srf-engine.git && cd srf-engin
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 ```
 
-The engine depends on nothing but the standard library, pthread and zlib, so nothing is downloaded. Tests (`SRF_BUILD_TESTS`) are on because the engine is the top-level project. For faster builds add `-G Ninja` (`brew install ninja` / `sudo apt install ninja-build`).
+The engine depends on nothing but the standard library, pthread, zlib and zstd, so nothing is downloaded. OpenCL is optional: when CMake finds it, the GPU device picker `srf_engine/compute/opencl_device.hpp` (cuda → gpu → mps) is built in and `SRF_ENGINE_HAS_OPENCL` is defined. Tests (`SRF_BUILD_TESTS`) are on because the engine is the top-level project. For faster builds add `-G Ninja` (`brew install ninja` / `sudo apt install ninja-build`).
 
 ### 4. Build
 
@@ -89,6 +89,7 @@ Add the engine before any other srf library: they all use the `srf_engine::srf_e
 
 - **`CMake 3.25 or higher is required`** — your CMake is too old (Ubuntu 22.04 ships 3.22). Install a newer one from [Kitware's APT repository](https://apt.kitware.com/) or with `pip install cmake`.
 - **`Could NOT find ZLIB`** — install `zlib1g-dev` (Ubuntu). On macOS zlib comes with the Command Line Tools; run `xcode-select --install` again after a macOS update.
+- **`Could not find ZSTD_LIBRARY`** (or `ZSTD_INCLUDE_DIR`) — install `libzstd-dev` (Ubuntu) / `zstd` (`brew install zstd`).
 - **`No CMAKE_CXX_COMPILER could be found`** — the compiler is missing: `build-essential` (Ubuntu) or the Command Line Tools (macOS).
 - **Strange errors after switching compilers or CMake versions** — the build directory caches them; configure into a new directory (`cmake -S . -B build2 …`) or delete `build/`.
 - **Race detection** — see [Tests](#tests) for the ThreadSanitizer / AddressSanitizer builds.
@@ -182,7 +183,8 @@ Node C strand: [c1, c2]     ─┘
 |---|---|---|
 | `QOS_DEFAULT` | Last 10 | General topics |
 | `QOS_SENSOR_DATA` | Last 5 | Sensors. Slow subscribers skip stale values |
-| `QOS_COMMAND` | Last 1 | Values where only the latest matters, like velocity commands |
+| `QOS_COMMAND` | Last 1 | Values where only the latest matters |
+| `QOS_CMD_VEL` | Last 1 | Velocity commands: only the latest, dropped once older than 0.3 s |
 | `QOS_LATCHED` | Remembers last 1 | Values late subscribers must still receive, like maps and robot models |
 | `QOS_TF` / `QOS_TF_STATIC` | Remembers 100 / 100 | Coordinate transforms |
 | `QOS_PARAMETER_EVENTS` | Last 1000 | Parameter change events |
@@ -190,6 +192,8 @@ Node C strand: [c1, c2]     ─┘
 
 - A topic's type is fixed to the first type used. Publishing or subscribing with a different type throws.
 - For frequently published topics, use a `create_publisher<T>(topic, qos)` handle to avoid a name lookup on every publish.
+- **Time limits** (ROS 2 `lifespan` · `deadline`, off by default): `qos.lifespan = 0.3` drops messages older than 0.3 s, also across PCs whose clocks differ; `qos.deadline = 0.2` tells you when nothing comes for 0.2 s ([details](docs/README.md#lifespan-and-deadline)).
+- **Remapping** (ROS 2 `from:=to`): `options.remappings = {{"scan", "scan_front"}, {"cmd_vel", "cmd_vel_nav", "controller_server"}};` renames the topics, services and actions of all nodes, or of one node, without touching their code. The first matching rule wins and is applied once ([details](docs/README.md#remapping-names)).
 
 ## Multiple processes · Multiple machines (PeerNetwork)
 
@@ -207,14 +211,16 @@ srf_engine::App app(create_nodes, network);
 ```
 
 - **Only topics the peer subscribes to** are sent. If nobody is watching, nothing is even serialized.
-- **QoS travels along.** Each frame carries the publisher's history depth and latch flag (3 bytes), and the receiver republishes with the same settings.
+- **Topics are compressed on the way, without loss** (zstd; point clouds and raw images are rearranged first and shrink to about half). The receiver gets the original bytes. `network.compression_level = 0` turns it off ([how, and what it costs](docs/peer-network.md#62b-compressed-peer-topic-type-9)).
+- **QoS travels along.** Each frame carries the publisher's history depth, latch flag, lifespan, deadline and publishing time, and the receiver republishes with the same settings.
 - **The send queue holds only as many messages per topic as the publisher's depth.** Commands send only the latest one, and `tf`, written by many publishers, never has one publisher overwrite another.
 - Latched topics are remembered up to their depth and **resent to peers that join later** (all static transforms from every publisher).
 - If a service is not local, the call is forwarded to a remote peer and the response is matched by `request_id` (default 5 s timeout). Actions and parameter services use the same connection.
 - **Version check**: protocol versions are exchanged right after connecting; on a mismatch the connection is dropped with a clear message like "peer v1, local v2 — build both with the same srf version" (no silent misinterpretation).
-- **Token authentication (optional)**: set the same `network.token = "..."` on both sides and only peers with the same token can attach. Leave it empty (the default) to connect without authentication. It is an HMAC-SHA256 challenge-response (fresh nonce per connection, constant-time comparison), so the token itself never goes over the network. **Traffic is not encrypted** (not TLS) — this is access control against accidental or casual connections.
-- **Fleet-wide flooding**: received topics are relayed to every subscribing peer except the sender (chain and star topologies). Even when connected in a loop (A–B–C–A), each frame carries the original publisher ID and sequence number, so **each message arrives exactly once**. Subscriptions, services and actions are routed through middle peers too, so in `A ← B ← C` the robot A sends each frame once, to B ([peer-network.md §9](docs/peer-network.md#9-spreading-across-the-fleet--relaying-and-loop-prevention)).
-- **Auto-discovery**: a listening app announces its name and port on UDP 9099 every second (disable with `announce = false`). `srf discover` lists them, and `--robot auto` attaches to the only robot found.
+- **Token authentication (optional)**: give an App a token (`network.token`, read from a file) and it handles only what is confirmed with that token — topics, subscriptions, services, actions, parameters, also through other Apps. Each App it talks to has its own (`add_server(host, port, token)`, `add_app(name, token)`). Leave it empty (the default) to connect without authentication. It is an HMAC-SHA256 challenge-response (fresh nonce per connection, constant-time comparison), so the token itself never goes over the network. **Traffic is not encrypted** (not TLS), and camera images and point clouds can still be forged by an App in the middle ([peer-network.md §5](docs/peer-network.md#5-security)).
+- **Fleet-wide flooding** (`relay = true`, off by default): received topics are relayed to every subscribing peer except the sender (chain and star topologies). Even when connected in a loop (A–B–C–A), each frame carries the original publisher ID and sequence number, so **each message arrives exactly once**. Subscriptions, services and actions are routed through middle peers too, so in `A ← B ← C` the robot A sends each frame once, to B ([peer-network.md §9](docs/peer-network.md#9-spreading-across-the-fleet--relaying-and-loop-prevention)).
+- **Several robots on one hub**: with `relay` on, `relay_filter = {"viz"}` in the App in the middle passes messages only to and from the listed Apps, so one robot's `cmd_vel` never drives another. `srf app run router --relay-filter viz` runs such an App by itself. An entry between slashes is a regular expression that must match the **whole** App name (`"/robot.*/"`; for a part of it, `"/.*viz.*/"`). The filter chooses routes, it is not security: Apps name themselves.
+- **Auto-discovery**: a listening app announces its name and port on UDP 9099 every second (disable with `announce = false`). `srf app list` lists them, and the Apps behind them, and `--robot auto` attaches to the only robot found.
 - **Large messages and commands**: to cut worst-case command latency while streaming a camera over a slow link like WiFi, enable two knobs together: `fragment_threshold = 128 * 1024` (split large frames into 64 KiB fragments interleaved with small frames) + `socket_send_buffer = 128 * 1024` (shrink the kernel send buffer). On a 100 Mbps link with a 10 fps camera, command round-trip p99 drops from 87 ms → 30 ms, at the cost of the median going from 0.15 ms → 19 ms. Enabling fragmentation alone gives no benefit and only slows large-message round-trips (Linux 1 MiB 1.7 → 2.5 ms), so **both are off by default**.
 - To send and record your own message type over the network, register it once with `srf_engine::net::register_topic_type<T>(kind, encode, decode)` ([example](https://github.com/dooboostore-robotics/srf/blob/main/docs/bag.md#recording-your-own-message-types)).
 
@@ -350,6 +356,7 @@ docs/          the engine guide, built-in nodes, control, peer networking
 |---|---|
 | [Engine guide](docs/README.md) | Context · Node · Topics and QoS · Executor and per-node strands · Timers · Parameters · Services · Actions · math · URDF · Messages · Logging · Extensions · Utilities |
 | [**Peer networking (PeerNetwork)**](docs/peer-network.md) | Robot to robot, process to process: discovery · connection lifecycle · security · byte-level message layout · send scheduling · fleet-wide flooding and loop prevention · services and actions · validation · comparison with ROS 2 |
+| [**Clocks of several PCs**](docs/clock-sync.md) | How far apart the clocks of the PCs are, and setting them with chrony without Internet |
 
 ### Built-in nodes
 

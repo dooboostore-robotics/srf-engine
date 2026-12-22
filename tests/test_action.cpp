@@ -47,6 +47,24 @@ SRF_TEST(action_server_runs_one_goal_at_a_time_by_default) { CHECK_EQ(1, max_run
 
 SRF_TEST(action_server_with_workers_runs_goals_concurrently) { CHECK_EQ(2, max_running_with(2)); }
 
+SRF_TEST(action_cancel_all_goals_stops_goals_of_other_clients_and_queued_ones) {
+  srf_engine::Context context;
+  std::atomic<int> ran{0};
+  StringServer server(context, "cancel_all_test", [&](srf_engine::ServerGoalHandle<srf_engine::msgs::String, srf_engine::msgs::String>& handle) {
+    ++ran;
+    while (!handle.is_cancel_requested()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    return srf_engine::msgs::String{"stopped"};
+  });
+  StringClient mine(context, "cancel_all_test"), other(context, "cancel_all_test");
+  CHECK(!mine.cancel_all_goals());  // 아무것도 없다
+  auto running = other.send_goal(srf_engine::msgs::String{"a"});
+  auto queued = other.send_goal(srf_engine::msgs::String{"b"});
+  CHECK(mine.cancel_all_goals());
+  CHECK(running->result(5.0).status == srf_engine::GoalStatus::Canceled);
+  CHECK(queued->result(5.0).status == srf_engine::GoalStatus::Canceled);
+  CHECK(ran.load() <= 1);  // 기다리던 것은 시작하지 않는다
+}
+
 SRF_TEST(action_client_sends_goal_only_to_the_chosen_app) {
   srf_engine::Context context;
   StringServer server(context, "targeted_test",

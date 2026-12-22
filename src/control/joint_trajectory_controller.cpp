@@ -44,6 +44,8 @@ bool JointTrajectoryController::on_init(ControllerContext& context) {
   state_topic_ = context.node->declare_parameter<std::string>(context.name + ".state_topic",
                                                               context.name + "/state");
   command_topic_ = context.node->declare_parameter<std::string>(context.name + ".command_topic", "", msgs::rcl_interfaces::ParameterDescriptor{.read_only = true});
+  context.node->switch_topic(state_topic_.value(), {.parameter = context.name + ".enable_state"});
+  if (!command_topic_.value().empty()) context.node->switch_topic(command_topic_.value(), {.parameter = context.name + ".enable_command", .warning = "팔이 궤적을 따라가지 않는다"});
   goal_time_tolerance_ = context.node->declare_parameter<double>(
       context.name + ".goal_time_tolerance", 0.5, [](double value) { return value >= 0.0; });
   std::string action_name = action_name_.value();
@@ -255,6 +257,7 @@ void JointTrajectoryController::publish_state(double time, const std::vector<dou
     return;
   }
   last_state_time_ = time;
+  if (!context().node->publishes(state_topic_.value())) return;
   msgs::control::JointTrajectoryControllerState message;
   message.header.stamp = time;
   message.header.frame_id.clear();

@@ -24,17 +24,25 @@ endif()
 option(SRF_BUILD_TESTS "Build srf engine tests" ${PROJECT_IS_TOP_LEVEL})
 
 find_package(Threads REQUIRED)
-find_package(ZLIB REQUIRED)  # topic_codec: depth(16UC1) 이미지를 선 위에서 압축
+find_package(ZLIB REQUIRED)  # topic_codec: 브라우저 · bag 으로 가는 depth(16UC1)
+find_path(ZSTD_INCLUDE_DIR zstd.h HINTS /opt/homebrew/include /usr/local/include REQUIRED)  # pack: App 사이의 토픽
+find_library(ZSTD_LIBRARY zstd HINTS /opt/homebrew/lib /usr/local/lib REQUIRED)
 
 add_library(srf_engine STATIC
   src/cloud_io.cpp
+  src/nvblox_msgs.cpp
+  src/keyframe_cloud_io.cpp
+  src/app_config.cpp
   src/context.cpp
   src/executor.cpp
   src/app.cpp
   src/log/log.cpp
   src/net/topic_codec.cpp
+  src/net/topic_detail.cpp
   src/net/net_protocol.cpp
   src/net/net_peer.cpp
+  src/net/pack.cpp
+  src/net/session.cpp
   src/net/rpc.cpp
   src/net/codecs/builtin.cpp
   src/net/origin.cpp
@@ -80,14 +88,30 @@ target_include_directories(srf_engine
     $<INSTALL_INTERFACE:include>
 )
 
-target_link_libraries(srf_engine PUBLIC Threads::Threads PRIVATE ZLIB::ZLIB)
+target_link_libraries(srf_engine PUBLIC Threads::Threads PRIVATE ZLIB::ZLIB ${ZSTD_LIBRARY})
+target_include_directories(srf_engine PRIVATE ${ZSTD_INCLUDE_DIR})
 target_compile_features(srf_engine PUBLIC cxx_std_20)
 target_compile_options(srf_engine PRIVATE -Wall -Wextra -Wpedantic)
+
+# 무거운 계산의 GPU 고르기 (compute/opencl_device.hpp: cuda → gpu → mps, 못 쓰면 부르는 쪽이 cpu). OpenCL 이 없으면 빠진다
+find_package(OpenCL QUIET)
+if(OpenCL_FOUND)
+  target_sources(srf_engine PRIVATE src/compute/opencl_device.cpp)
+  target_link_libraries(srf_engine PUBLIC OpenCL::OpenCL)
+  target_compile_definitions(srf_engine PUBLIC SRF_ENGINE_HAS_OPENCL=1)
+  message(STATUS "srf_engine: OpenCL found — GPU device auto = cuda → gpu → mps → cpu")
+else()
+  message(STATUS "srf_engine: no OpenCL — heavy computation on cpu only")
+endif()
 
 if(SRF_BUILD_TESTS)
   add_executable(srf_engine_tests
     tests/test_main.cpp
     tests/test_topics.cpp
+    tests/test_qos_time.cpp
+    tests/test_topic_detail.cpp
+    tests/test_app_select.cpp
+    tests/test_topic_switch.cpp
     tests/test_cloud_io.cpp
     tests/test_timers.cpp
     tests/test_parameters.cpp
@@ -95,6 +119,9 @@ if(SRF_BUILD_TESTS)
     tests/test_nodes.cpp
     tests/test_util.cpp
     tests/test_net.cpp
+    tests/test_nvblox_msgs.cpp
+    tests/test_pack.cpp
+    tests/test_session.cpp
     tests/test_control.cpp
     tests/test_managers.cpp
     tests/test_action.cpp

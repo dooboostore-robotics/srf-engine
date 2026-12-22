@@ -59,7 +59,8 @@ bool DiffDriveController::on_init(ControllerContext& context) {
       context.name + ".jump_threshold", 1.0, [](double value) { return value > 0.0; });
   odom_publish_rate_ = context.node->declare_parameter<double>(
       context.name + ".odom_publish_rate", 20.0, [](double value) { return value > 0.0; });
-  publish_tf_ = context.node->declare_parameter<bool>(context.name + ".publish_tf", false);
+  context.node->switch_topic(odom_topic_.value(), {.parameter = context.name + ".enable_odom", .warning = "위치 추정 · 주행이 바퀴 위치를 못 받는다"});
+  context.node->switch_topic("tf", {.parameter = context.name + ".publish_tf", .on = false, .warning = "odom → base 를 다른 노드가 내지 않으면 위치 · SLAM · 주행이 멎는다"});
   pose_covariance_ = context.node->declare_parameter<std::vector<double>>(
       context.name + ".pose_covariance_diagonal",
       std::vector<double>{0.001, 0.001, 1e6, 1e6, 1e6, 0.01}, valid_diagonal);
@@ -173,25 +174,27 @@ void DiffDriveController::update(double time, double period) {
 }
 
 void DiffDriveController::publish_odometry(double time, double linear, double angular) {
-  msgs::Odometry odometry;
-  odometry.header.stamp = time;
-  odometry.header.frame_id = odom_frame_.value();
-  odometry.child_frame_id = base_frame_.value();
-  odometry.pose.pose.position = {x_, y_, 0.0};
-  odometry.pose.pose.orientation = math::from_yaw(yaw_);
-  odometry.pose.covariance = covariance_matrix(pose_covariance_.value());
-  std::vector<double> twist = twist_covariance_.value();
-  if (linear == 0.0 && angular == 0.0 && twist.size() == 6) {
-    twist[0] = kStoppedVariance;
-    twist[1] = kStoppedVariance;
-    twist[5] = kStoppedVariance;
+  if (context().node->publishes(odom_topic_.value())) {
+    msgs::Odometry odometry;
+    odometry.header.stamp = time;
+    odometry.header.frame_id = odom_frame_.value();
+    odometry.child_frame_id = base_frame_.value();
+    odometry.pose.pose.position = {x_, y_, 0.0};
+    odometry.pose.pose.orientation = math::from_yaw(yaw_);
+    odometry.pose.covariance = covariance_matrix(pose_covariance_.value());
+    std::vector<double> twist = twist_covariance_.value();
+    if (linear == 0.0 && angular == 0.0 && twist.size() == 6) {
+      twist[0] = kStoppedVariance;
+      twist[1] = kStoppedVariance;
+      twist[5] = kStoppedVariance;
+    }
+    odometry.twist.twist.linear.x = linear;
+    odometry.twist.twist.angular.z = angular;
+    odometry.twist.covariance = covariance_matrix(twist);
+    context().node->publish(odom_topic_.value(), std::move(odometry), QOS_DEFAULT);
   }
-  odometry.twist.twist.linear.x = linear;
-  odometry.twist.twist.angular.z = angular;
-  odometry.twist.covariance = covariance_matrix(twist);
-  context().node->publish(odom_topic_.value(), std::move(odometry), QOS_DEFAULT);
 
-  if (publish_tf_.value()) {
+  if (context().node->publishes("tf")) {
     // odom → base TF: tf 토픽에 바로 낸다 (srf-tf 의 TransformBroadcaster 와 같은 토픽 · QoS — 엔진은 srf-tf 에 의존하지 않는다)
     msgs::TransformStamped transform;
     transform.header.stamp = time;

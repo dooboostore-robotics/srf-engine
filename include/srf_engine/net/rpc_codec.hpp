@@ -23,6 +23,7 @@ inline constexpr bool kLittleEndianHost = std::endian::native == std::endian::li
 class RpcWriter {
  public:
   std::vector<std::uint8_t> data;
+  bool deflate_depth = true;  // Image 16UC1 을 "16UC1;zlib" 으로 (브라우저 · bag). App 사이는 연결이 누르므로 (src/net/pack.hpp) 끈다
 
   void u8(std::uint8_t value) { data.push_back(value); }
   void u16(std::uint16_t value) { put(value); }

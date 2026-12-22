@@ -23,6 +23,13 @@ struct ListControllersResponse {
   std::vector<std::string> state;
 };
 
+// ROS2 와 같이 등록된 타입과 그 base class 를 나란히 준다.
+struct ListControllerTypesRequest {};
+struct ListControllerTypesResponse {
+  std::vector<std::string> types;
+  std::vector<std::string> base_classes;
+};
+
 struct LoadControllerRequest {
   std::string name;
 };
@@ -53,7 +60,7 @@ struct SwitchControllerResponse {
 
 // control controller_manager 흉내.
 //   hardware(plugin) -> state/command interfaces -> controller(plugin) -> update loop.
-//   서비스: list_controllers / load_controller / configure_controller / switch_controller.
+//   서비스: list_controllers / list_controller_types / load_controller / configure_controller / switch_controller.
 //   실제 ROS2와 같이 command interface 하나를 두 컨트롤러가 동시에 쓸 수 없다.
 class ControllerManagerNode final : public Node {
  public:
@@ -132,6 +139,7 @@ class ControllerManagerNode final : public Node {
   std::string hardware_status_ = "unconfigured";
   Timer update_timer_;
   ServiceServer list_service_;
+  ServiceServer list_types_service_;
   ServiceServer load_service_;
   ServiceServer configure_service_;
   ServiceServer switch_service_;

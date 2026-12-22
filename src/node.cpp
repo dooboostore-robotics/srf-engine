@@ -34,6 +34,7 @@ Node::Node(Context& context, std::string name, std::map<std::string, ParamValue>
         return level.value_or(LogLevel::Info);
       });
   create_parameter_services();
+  for (const char* topic : {ROSOUT_TOPIC_NAME, DIAGNOSTICS_TOPIC_NAME, "parameter_events"}) switch_topic(topic);
   diagnostics_period_ = context_.parameters().declare<double>(
       name_, "node_diagnostics_period", 5.0, [](const double& period) { return period >= 0.0; },
       [this](const double& period) { restart_diagnostics(period); });
@@ -43,6 +44,66 @@ Node::Node(Context& context, std::string name, std::map<std::string, ParamValue>
 std::vector<Node::Interface> Node::interfaces() const {
   std::lock_guard<std::mutex> lock(interfaces_mutex_);
   return interfaces_;
+}
+
+namespace {
+std::string switch_name(const std::string& node, std::string topic) {
+  if (topic == "tf") return "publish_tf";  // ROS 2 의 이름
+  if (topic.rfind(node + "/", 0) == 0) topic.erase(0, node.size() + 1);
+  std::replace(topic.begin(), topic.end(), '/', '_');
+  return "enable_" + topic;
+}
+}  // namespace
+
+void Node::record_publisher(const std::string& topic, const std::string& resolved, std::string_view type) {
+  {
+    std::lock_guard<std::mutex> lock(interfaces_mutex_);
+    for (const auto& known : interfaces_) if (known.name == resolved && known.kind == "publisher") return;
+  }
+  switch_topic(topic);
+  record_interface("publisher", resolved, type);
+}
+
+void Node::switch_topic(const std::string& topic, TopicSwitch options) {
+  const std::string resolved = context_.resolve_name(name_, topic);
+  std::lock_guard<std::recursive_mutex> lock(switches_mutex_);
+  for (const auto& known : switches_) if (known.topic == resolved) return;
+  if (options.parameter.empty()) options.parameter = switch_name(name_, topic);
+  const std::string parameter = options.parameter;
+  const bool shared = std::any_of(switches_.begin(), switches_.end(), [&](const Switch& known) { return known.options.parameter == parameter; });
+  bool on = options.on;
+  try {
+    if (!shared) {
+      const auto changed = [this, parameter](const auto&) { apply_switch(parameter); };
+      msgs::rcl_interfaces::ParameterDescriptor description;
+      description.description = "'" + topic + "' 토픽을 낸다 (끄면 내지 않는다)";
+      if (context_.parameters().declared(name_).count(parameter) != 0) context_.parameters().add_on_change(name_, parameter, changed);  // 노드가 이미 선언한 bool
+      else declare_parameter<bool>(parameter, on, description, {}, changed);
+    }
+    on = get_parameter_as<bool>(parameter);
+  } catch (const std::exception& error) {  // 발행 중에 던지지 않는다
+    system_log(LogLevel::Error, name_.c_str(), "'%s' 의 스위치 %s 를 만들지 못했다 — 늘 켜져 있다: %s", topic.c_str(), parameter.c_str(), error.what());
+    return;
+  }
+  context_.topics().add_switch(resolved, name_, parameter, on, options.clear);
+  switches_.push_back({resolved, std::move(options)});
+}
+
+void Node::apply_switch(const std::string& parameter) {
+  std::vector<Switch> mine;
+  {
+    std::lock_guard<std::recursive_mutex> lock(switches_mutex_);
+    for (const auto& entry : switches_) if (entry.options.parameter == parameter) mine.push_back(entry);
+  }
+  for (const auto& entry : mine) {
+    // 두 곳에서 한꺼번에 바꿔도 마지막에는 파라미터의 지금 값과 같게 (인자를 믿지 않고 다시 읽는다)
+    for (bool on = get_parameter_as<bool>(parameter); context_.topics().set_publishing(entry.topic, name_, on); on = get_parameter_as<bool>(parameter)) {
+      if (on) logger().info("'%s' 를 켰다 (%s)", entry.topic.c_str(), parameter.c_str());
+      else if (entry.options.warning.empty()) logger().info("'%s' 를 껐다 (%s)", entry.topic.c_str(), parameter.c_str());
+      else logger().warn("'%s' 를 껐다 (%s) — %s", entry.topic.c_str(), parameter.c_str(), entry.options.warning.c_str());
+      if (entry.options.on_change) entry.options.on_change(on);
+    }
+  }
 }
 
 void Node::record_interface(std::string_view kind, const std::string& name, std::string_view type) {
@@ -69,10 +130,46 @@ msgs::DiagnosticStatus Node::diagnostic_status() const {
   for (const auto& [kind, count] : counts) {
     status.message += (status.message.empty() ? "" : " · ") + kind + " " + std::to_string(count);
   }
+  std::vector<std::shared_ptr<detail::SubscriptionBase>> subscriptions;
+  std::vector<std::pair<std::string, std::weak_ptr<detail::DeadlineWatch>>> watches;
+  {
+    std::lock_guard<std::mutex> lock(interfaces_mutex_);
+    subscriptions = subscriptions_;
+    watches = watches_;
+  }
+  const auto warn = [&status](const std::string& topic, const char* why) {
+    status.level = 1;
+    status.message += " · " + topic + " " + why;
+  };
+  for (const auto& subscription : subscriptions) {
+    if (subscription->closed()) continue;
+    const SubscriptionStats stats = subscription->stats();
+    status.values.push_back({"qos/" + subscription->topic(), to_string(stats)});
+    if (stats.late && !context_.topics().silenced(subscription->topic())) warn(subscription->topic(), "deadline 안에 안 온다");
+    if (stats.incompatible > 0) warn(subscription->topic(), "deadline 이 안 맞는다");
+    if (stats.age_unknown && subscription->last_had_lifespan()) warn(subscription->topic(), "나이를 못 재 lifespan 을 못 지킨다");
+  }
+  for (const auto& [topic, weak] : watches) {
+    const auto watch = weak.lock();
+    if (!watch) continue;
+    status.values.push_back({"qos/publish/" + topic, "deadline 어김 " + std::to_string(watch->missed()) + (watch->late() ? " (지금 못 낸다)" : "")});
+    if (watch->late()) warn(topic, "deadline 안에 못 낸다");
+  }
   for (const auto& [parameter, value] : context_.parameters().declared(name_)) {
     status.values.push_back({"param/" + parameter, param_to_string(value)});
   }
   return status;
+}
+
+void Node::keep_subscription(std::shared_ptr<detail::SubscriptionBase> subscription) {
+  subscription->set_node(name_);
+  std::lock_guard<std::mutex> lock(interfaces_mutex_);
+  subscriptions_.push_back(std::move(subscription));
+}
+
+void Node::keep_watch(const std::string& topic, const std::shared_ptr<detail::DeadlineWatch>& watch) {
+  std::lock_guard<std::mutex> lock(interfaces_mutex_);
+  watches_.emplace_back(topic, watch);
 }
 
 void Node::restart_diagnostics(double period) {
@@ -85,6 +182,7 @@ void Node::restart_diagnostics(double period) {
 }
 
 void Node::publish_diagnostics() {
+  if (!publishes(DIAGNOSTICS_TOPIC_NAME)) return;
   msgs::DiagnosticArray array;
   array.header.stamp = now();
   array.status.push_back(diagnostic_status());
@@ -235,12 +333,17 @@ void Node::shutdown() {
     timer.cancel();
   }
   timers_.clear();
-  for (auto& subscription : subscriptions_) {  // 먼저 끊는다: 기다린 뒤에 끊으면 그 사이에 온 메시지의 콜백이 또 줄을 선다
+  std::vector<std::shared_ptr<detail::SubscriptionBase>> subscriptions;
+  {
+    std::lock_guard<std::mutex> lock(interfaces_mutex_);
+    subscriptions.swap(subscriptions_);
+  }
+  for (auto& subscription : subscriptions) {  // 먼저 끊는다: 기다린 뒤에 끊으면 그 사이에 온 메시지의 콜백이 또 줄을 선다
     subscription->cancel();
   }
+  context_.topics().forget_publisher(name_);
   // 아직 도는 콜백이 노드 멤버를 만지고 있을 수 있다 (소멸자에서 멤버를 지우기 전에 기다린다).
   strand_->wait_idle(2.0);
-  subscriptions_.clear();
   for (auto& service : services_) {
     service.destroy();
   }

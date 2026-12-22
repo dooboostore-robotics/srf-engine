@@ -2,7 +2,7 @@
 
 # srf-engine — SRF 핵심 라이브러리
 
-[SRF (Simple Robot Framework)](https://github.com/dooboostore-robotics/srf#readme)의 핵심입니다: node, QoS가 붙은 topic, executor와 node별 strand, timer, parameter, service, action, URDF, 메시지, 로깅, 진단(node마다 자기 상태를 냄), 프로세스와 머신을 잇는 PeerNetwork, 하드웨어 제어, 그리고 내장 node(명령 mux, diagnostic aggregator). 정적 라이브러리 하나 `srf_engine`(CMake target `srf_engine::srf_engine`)이며, C++20으로 **표준 라이브러리 + pthread만** 사용해 작성했습니다(네트워크로 보낼 때 zlib으로 depth 이미지와 peer topic 링크를 압축). TF([srf-tf](https://github.com/dooboostore-robotics/srf-tf)), odometry와 EKF([srf-localization](https://github.com/dooboostore-robotics/srf-localization)), 내비게이션([srf-nav](https://github.com/dooboostore-robotics/srf-nav)), 팔 경로 계획([srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation)), 뷰어, 시뮬레이터, `srf` 명령, ROS 2 브리지, 하드웨어 드라이버는 [각자의 저장소](https://github.com/dooboostore-robotics/srf#the-srf-family)에 있고 이 라이브러리 위에 만들어집니다.
+[SRF (Simple Robot Framework)](https://github.com/dooboostore-robotics/srf#readme)의 핵심입니다: node, QoS가 붙은 topic, executor와 node별 strand, timer, parameter, service, action, URDF, 메시지, 로깅, 진단(node마다 자기 상태를 냄), 프로세스와 머신을 잇는 PeerNetwork, 하드웨어 제어, 그리고 내장 node(명령 mux, diagnostic aggregator). 정적 라이브러리 하나 `srf_engine`(CMake target `srf_engine::srf_engine`)이며, C++20으로 **표준 라이브러리 + pthread만** 사용해 작성했습니다(앱 사이의 topic은 zstd로, 브라우저로 가는 depth 이미지는 zlib으로 압축). TF([srf-tf](https://github.com/dooboostore-robotics/srf-tf)), odometry와 EKF([srf-localization](https://github.com/dooboostore-robotics/srf-localization)), 내비게이션([srf-nav](https://github.com/dooboostore-robotics/srf-nav)), 팔 경로 계획([srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation)), 뷰어, 시뮬레이터, `srf` 명령, ROS 2 브리지, 하드웨어 드라이버는 [각자의 저장소](https://github.com/dooboostore-robotics/srf#the-srf-family)에 있고 이 라이브러리 위에 만들어집니다.
 
 ## 시작하기
 
@@ -10,19 +10,19 @@
 
 ### 1. 준비물
 
-CMake 3.25 이상, C++20 컴파일러, git, zlib — 이것뿐입니다.
+CMake 3.25 이상, C++20 컴파일러, git, zlib, zstd — 이것뿐입니다.
 
 **macOS** — Xcode Command Line Tools(컴파일러, git, zlib)와 CMake 설치용 [Homebrew](https://brew.sh):
 
 ```bash
 xcode-select --install
-brew install cmake
+brew install cmake zstd
 ```
 
 **Ubuntu 24.04 / 26.04**:
 
 ```bash
-sudo apt update && sudo apt install -y build-essential cmake git zlib1g-dev
+sudo apt update && sudo apt install -y build-essential cmake git zlib1g-dev libzstd-dev
 ```
 
 macOS에서 Apple Clang 21 (Xcode 27) + CMake 3.28, Ubuntu 24.04에서 GCC 13 + CMake 3.28, Ubuntu 26.04에서 GCC 15 + CMake 4.2로 테스트했습니다.
@@ -39,7 +39,7 @@ git clone https://github.com/dooboostore-robotics/srf-engine.git && cd srf-engin
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 ```
 
-엔진은 표준 라이브러리, pthread, zlib 외에는 아무것에도 의존하지 않으므로 다운로드하는 것이 없습니다. 엔진이 최상위 프로젝트이므로 테스트(`SRF_BUILD_TESTS`)가 켜집니다. 빌드를 더 빠르게 하려면 `-G Ninja`를 추가하세요(`brew install ninja` / `sudo apt install ninja-build`).
+엔진은 표준 라이브러리, pthread, zlib, zstd 외에는 아무것에도 의존하지 않으므로 다운로드하는 것이 없습니다. OpenCL은 있으면 씁니다: CMake가 찾으면 GPU 장치 고르기 `srf_engine/compute/opencl_device.hpp`(cuda → gpu → mps)가 들어가고 `SRF_ENGINE_HAS_OPENCL`이 정의됩니다. 엔진이 최상위 프로젝트이므로 테스트(`SRF_BUILD_TESTS`)가 켜집니다. 빌드를 더 빠르게 하려면 `-G Ninja`를 추가하세요(`brew install ninja` / `sudo apt install ninja-build`).
 
 ### 4. 빌드
 
@@ -89,6 +89,7 @@ target_link_libraries(my_robot PRIVATE srf_engine::srf_engine)
 
 - **`CMake 3.25 or higher is required`** — CMake가 너무 오래됐습니다(Ubuntu 22.04에는 3.22가 들어 있습니다). [Kitware APT 저장소](https://apt.kitware.com/)나 `pip install cmake`로 새 버전을 설치하세요.
 - **`Could NOT find ZLIB`** — `zlib1g-dev`를 설치하세요(Ubuntu). macOS에서는 zlib이 Command Line Tools에 들어 있습니다. macOS를 업데이트한 뒤라면 `xcode-select --install`을 다시 실행하세요.
+- **`Could not find ZSTD_LIBRARY`** (또는 `ZSTD_INCLUDE_DIR`) — `libzstd-dev`(Ubuntu) / `zstd`(`brew install zstd`)를 설치하세요.
 - **`No CMAKE_CXX_COMPILER could be found`** — 컴파일러가 없습니다: `build-essential`(Ubuntu) 또는 Command Line Tools(macOS)를 설치하세요.
 - **컴파일러나 CMake 버전을 바꾼 뒤 이상한 오류가 남** — 빌드 디렉터리가 이전 설정을 캐시하고 있습니다. 새 디렉터리로 설정하거나(`cmake -S . -B build2 …`) `build/`를 지우세요.
 - **경쟁 상태(race) 검출** — ThreadSanitizer / AddressSanitizer 빌드는 [테스트](#테스트)를 보세요.
@@ -182,7 +183,8 @@ Node C strand: [c1, c2]     ─┘
 |---|---|---|
 | `QOS_DEFAULT` | 최근 10개 | 일반 topic |
 | `QOS_SENSOR_DATA` | 최근 5개 | 센서. 느린 subscriber는 오래된 값을 건너뜀 |
-| `QOS_COMMAND` | 최근 1개 | 속도 명령처럼 최신 값만 중요한 경우 |
+| `QOS_COMMAND` | 최근 1개 | 최신 값만 중요한 경우 |
+| `QOS_CMD_VEL` | 최근 1개 | 속도 명령: 최신만, 0.3초 넘게 늦은 것은 버린다 |
 | `QOS_LATCHED` | 마지막 1개 기억 | 지도, 로봇 모델처럼 늦게 구독한 쪽도 받아야 하는 값 |
 | `QOS_TF` / `QOS_TF_STATIC` | 100개 / 100개 기억 | 좌표 변환 |
 | `QOS_PARAMETER_EVENTS` | 최근 1000개 | parameter 변경 이벤트 |
@@ -190,6 +192,8 @@ Node C strand: [c1, c2]     ─┘
 
 - topic의 타입은 처음 사용한 타입으로 고정됩니다. 다른 타입으로 publish하거나 subscribe하면 예외가 발생합니다.
 - 자주 publish하는 topic은 `create_publisher<T>(topic, qos)` 핸들을 써서 publish할 때마다 이름을 찾는 비용을 피하세요.
+- **시간 제한** (ROS 2 의 `lifespan` · `deadline`, 기본은 꺼짐): `qos.lifespan = 0.3` 은 0.3 초보다 묵은 메시지를 버리고(시계가 다른 PC 사이에서도), `qos.deadline = 0.2` 는 0.2 초 동안 안 오면 알려 줍니다([자세히](docs/README.md#lifespan-and-deadline)).
+- **이름 바꾸기 (remapping)** (ROS 2 의 `from:=to`): `options.remappings = {{"scan", "scan_front"}, {"cmd_vel", "cmd_vel_nav", "controller_server"}};` 로 모든 node 또는 한 node의 topic · service · action 이름을 코드를 고치지 않고 바꿉니다. 처음 맞는 규칙 하나를 한 번만 씁니다([자세히](docs/README.md#remapping-names)).
 
 ## 여러 프로세스 · 여러 머신 (PeerNetwork)
 
@@ -207,14 +211,16 @@ srf_engine::App app(create_nodes, network);
 ```
 
 - **peer가 구독하는 topic만** 보냅니다. 보는 쪽이 없으면 직렬화조차 하지 않습니다.
-- **QoS도 함께 전달됩니다.** 각 프레임에 publisher의 history depth와 latch 플래그(3바이트)가 실려 있고, 받는 쪽은 같은 설정으로 다시 publish합니다.
+- **topic은 가는 길에 손실 없이 압축됩니다**(zstd. 점 구름과 압축 안 된 영상은 먼저 재배열해서 절반쯤으로 줄어듭니다). 받는 쪽은 원본 바이트 그대로 받습니다. `network.compression_level = 0`이면 끕니다([방법과 드는 시간](docs/peer-network.md#62b-compressed-peer-topic-type-9)).
+- **QoS도 함께 전달됩니다.** 각 프레임에 publisher의 history depth, latch 플래그, lifespan, deadline과 보낸 시각이 실려 있고, 받는 쪽은 같은 설정으로 다시 publish합니다.
 - **송신 큐는 topic마다 publisher의 depth만큼만 메시지를 담습니다.** 명령은 최신 것 하나만 보내고, 여러 publisher가 쓰는 `tf`에서는 한 publisher가 다른 publisher의 값을 덮어쓰는 일이 없습니다.
 - latched topic은 depth만큼 기억해 두었다가 **나중에 합류한 peer에게 다시 보냅니다**(모든 publisher의 static transform 전부).
 - service가 로컬에 없으면 호출을 원격 peer로 넘기고 응답은 `request_id`로 짝을 맞춥니다(기본 타임아웃 5초). action과 parameter service도 같은 연결을 씁니다.
 - **버전 확인**: 연결 직후 프로토콜 버전을 교환하고, 맞지 않으면 "peer v1, local v2 — build both with the same srf version" 같은 명확한 메시지와 함께 연결을 끊습니다(조용히 잘못 해석하는 일이 없습니다).
-- **토큰 인증(선택)**: 양쪽에 같은 `network.token = "..."`을 설정하면 같은 토큰을 가진 peer만 붙을 수 있습니다. 비워 두면(기본값) 인증 없이 연결합니다. HMAC-SHA256 challenge-response 방식(연결마다 새 nonce, 상수 시간 비교)이라 토큰 자체는 네트워크로 나가지 않습니다. **트래픽은 암호화되지 않습니다**(TLS 아님) — 실수로 또는 가볍게 붙는 연결을 막는 접근 제어입니다.
-- **플릿 전체 flooding**: 받은 topic은 보낸 쪽을 뺀 모든 peer에게 중계됩니다(체인, 스타 토폴로지). 루프로 연결되어 있어도(A–B–C–A) 각 프레임에 원래 publisher ID와 시퀀스 번호가 실려 있어 **각 메시지는 정확히 한 번만 도착합니다**. service와 action은 직접 연결된 peer에게만 갑니다(한 홉).
-- **자동 탐색**: listen 중인 앱은 매초 UDP 9099로 자기 이름과 포트를 알립니다(`announce = false`로 끔). `srf discover`가 목록을 보여 주고, `--robot auto`는 하나만 발견된 로봇에 붙습니다.
+- **토큰 인증(선택)**: 앱에 토큰(`network.token`, 파일에서 읽음)을 주면 그 토큰으로 확인된 것만 처리합니다(토픽 · 구독 · 서비스 · 액션 · 파라미터, 다른 앱을 거쳐 와도). 말을 걸 앱마다 그 앱의 토큰을 따로 줍니다(`add_server(host, port, token)`, `add_app(name, token)`). 비워 두면(기본값) 인증 없이 연결합니다. HMAC-SHA256 challenge-response 방식(연결마다 새 nonce, 상수 시간 비교)이라 토큰 자체는 네트워크로 나가지 않습니다. **트래픽은 암호화되지 않습니다**(TLS 아님). 카메라 영상과 점 구름은 가운데 앱이 아직 지어낼 수 있습니다([peer-network.md §5](docs/peer-network.md#5-security)).
+- **플릿 전체 flooding**(`relay = true`, 기본은 끔): 받은 topic은 보낸 쪽을 뺀 모든 peer에게 중계됩니다(체인, 스타 토폴로지). 루프로 연결되어 있어도(A–B–C–A) 각 프레임에 원래 publisher ID와 시퀀스 번호가 실려 있어 **각 메시지는 정확히 한 번만 도착합니다**. service와 action은 직접 연결된 peer에게만 갑니다(한 홉).
+- **허브 하나에 로봇 여러 대**: 가운데 앱의 `relay_filter = {"viz"}`는 목록의 앱이 보내거나 받는 것만 넘깁니다. 한 로봇의 `cmd_vel`이 다른 로봇을 몰지 않습니다. `srf app run router --relay-filter viz`는 그런 앱만 따로 띄웁니다. 앞뒤를 `/`로 감싼 항목은 regex이고 앱 이름 **전체**에 맞아야 합니다(`"/robot.*/"`, 일부만 맞추려면 `"/.*viz.*/"`). 이 필터는 길을 고르는 것이지 보안이 아닙니다. 이름은 앱이 스스로 붙입니다.
+- **자동 탐색**: listen 중인 앱은 매초 UDP 9099로 자기 이름과 포트를 알립니다(`announce = false`로 끔). `srf app list`가 그 앱들과 그 너머의 앱을 보여 주고, `--robot auto`는 하나만 발견된 로봇에 붙습니다.
 - **큰 메시지와 명령**: WiFi처럼 느린 링크로 카메라를 스트리밍하면서 최악의 명령 지연을 줄이려면 두 옵션을 함께 켜세요: `fragment_threshold = 128 * 1024`(큰 프레임을 64 KiB 조각으로 나눠 작은 프레임 사이에 끼워 보냄) + `socket_send_buffer = 128 * 1024`(커널 송신 버퍼 축소). 100 Mbps 링크에 10 fps 카메라 조건에서 명령 왕복 p99가 87 ms → 30 ms로 줄지만, 대신 중앙값은 0.15 ms → 19 ms로 늘어납니다. 조각 나누기만 켜면 이득은 없고 큰 메시지 왕복만 느려지므로(Linux 1 MiB 1.7 → 2.5 ms) **둘 다 기본으로 꺼져 있습니다**.
 - 직접 만든 메시지 타입을 네트워크로 보내고 기록하려면 `srf_engine::net::register_topic_type<T>(kind, encode, decode)`로 한 번 등록하세요([예제](https://github.com/dooboostore-robotics/srf/blob/main/docs/bag.md#recording-your-own-message-types)).
 
@@ -350,6 +356,7 @@ docs/          the engine guide, built-in nodes, control, peer networking
 |---|---|
 | [엔진 가이드](docs/README.md) | Context · Node · Topic과 QoS · Executor와 node별 strand · Timer · Parameter · Service · Action · 수학 · URDF · 메시지 · 로깅 · Extension · 유틸리티 |
 | [**Peer 네트워킹 (PeerNetwork)**](docs/peer-network.md) | 로봇과 로봇, 프로세스와 프로세스: 탐색 · 연결 수명 주기 · 보안 · 바이트 단위 메시지 구성 · 송신 스케줄링 · 플릿 전체 flooding과 루프 방지 · service와 action · 검증 · ROS 2와 비교 |
+| [**여러 PC 의 시계**](docs/clock-sync.md) | PC 들의 시계가 얼마나 어긋났는지 보기, 인터넷 없이 chrony로 맞추기 |
 
 ### 내장 노드
 

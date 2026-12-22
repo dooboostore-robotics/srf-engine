@@ -9,8 +9,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- `ServerGoalHandle::origin()`: the App that sent the goal (`net::message_origin().id` while `send_goal` is handled; `0` = sent inside this App). For a goal from another App it is the App on the connection that handed the request over, the same id as in `PeerNetwork::peers()`, so a server can drop goals whose sender went away.
-- Link compression: `PeerNetworkOptions::compression_level` (default 5; 0 = off, 1–9 = zlib) and `compression_min_size`. On by default: measured on simulator topics level 5 and 9 shrink alike and 9 is slower; a 2D map goes to 10 %, a raw colour image to 48 %, a camera point cloud to 67 %, map_surface barely shrinks (frames that do not shrink go plain). Topic bodies are zlib-compressed on the wire (new frame type 9, QoS header left in clear) and restored byte-for-byte by the receiver (size and checksum verified, a failure drops the link). Negotiated through `pack=1` in the hello (a level-0 peer says `pack=0`), so peers that cannot unpack or have it off are sent plain frames; one compression is shared by every peer a frame fans out to.
+- `write_ply` / `read_ply` hold faces next to the points (`PlyMesh`, filled faces marked), and `keyframe_cloud_io.hpp` reads and writes `keyframe_clouds.bin`, the clouds and sensor poses of a map's keyframes. `ply_has_faces` reads only the header. Constant `MAP_MESH_LOADED_TOPIC_NAME`, `msgs::nvblox_msgs::split_mesh`.
+- Giving a number or bool to a text parameter now says how to fix it: `… — 글이니 따옴표로 감싼다: '0.15'` (quote it in yaml).
+- Every topic a node publishes can be switched off and on while it runs, with a bool parameter of that node (`enable_<topic>`, `publish_tf`) through the standard `<node>/set_parameters`. `Node::switch_topic` sets its name, first value and behaviour, `Node::publishes` lets a node skip work, and `topic_detail` reports the parameter and state.
+- An App with a token handles only what is confirmed with that token, end to end: topics, subscriptions, services, actions and parameters, also through Apps in the middle, which can no longer change, forge or repeat them. Apps that talk to it get its token with `add_server` or, behind other Apps, `add_app(name, token)` / `network.apps`. Not covered yet: forged `Image` and `PointCloud2`; nothing is encrypted ([docs/peer-network.md](docs/peer-network.md#5-security)).
+- Each server has its own token: `add_server(host, port, token)`. `AppConfig` reads a `network` section with `token_file` and `servers`, and `net::read_token_file` / `net::token_argument` read tokens from files.
+- `Publisher::get_subscription_count()`: subscriptions in this App plus the other Apps that subscribe, so a node can skip costly work nobody receives.
+- `nvblox_msgs::Mesh` (a colored mesh in blocks, as in isaac_ros_nvblox, plus `seq`), a wire topic type (Kind 24), and `nvblox_msgs::make_mesh`, which splits a whole mesh into blocks. `msgs::Point32`, `msgs::ColorRGBA`.
+- `msgs::CameraInfo` and `msgs::RegionOfInterest` (`sensor_msgs`, fields as in ROS 2), a wire topic type (Kind 23).
+- `msgs::NavSatFix` and `msgs::NavSatStatus` (`sensor_msgs`, fields and constants as in ROS 2), a wire topic type (Kind 22). An unknown altitude is NaN, and `null` in JSON.
+- `GoalStatus::Unknown`: a client waiting for an action result is released when the App that took the goal is no longer reachable, instead of waiting forever; send a new goal after the reconnect. `SendGoalResponse` carries the server's App id. `TopicRegistry::on_origin_gone` tells when an App is gone.
+- `net::message_origin()` works while an action goal is executed: `{id, name}` of the App that sent the goal. `ServerGoalHandle::origin()` is the same id, kept with the goal (`0` = sent inside this App).
+- `PeerNetworkOptions::relay_filter`: with `relay` on, pass topics, subscriptions, services and actions on only when the sending or the receiving App is in the list (`{"viz"}`: robots reach the viewer but not each other). Judged by the first sender and the final receiver, so it also works through several relaying Apps. An entry between slashes is a regular expression for the whole App name (`"/robot.*/"`).
+- One text for choosing an App — `name`, `name#id`, `#id` — read by `net::parse_app` and written by `net::app_tag`. An id that fits several Apps is refused with the candidates.
+- Publishing to a chosen App reaches Apps behind a relay, not only direct peers.
+- Topic details, the content of `ros2 topic info -v`: `net::topic_detail(context, topic)` lists every publisher and subscription of a topic in this App and all Apps it can reach, with node name, QoS and, for subscriptions, what that App counted (received, dropped by a full queue, dropped by lifespan, age, missed and incompatible deadlines). Each App is asked through its `srf/apps/<id>` service, only when called. `TopicRegistry::endpoints()` gives this App's own.
+- `QOS_CMD_VEL`: the QoS of velocity commands (keep last 1, lifespan 0.3 s), so commands held up by a blocked Wi-Fi are not executed when it recovers.
+- QoS `lifespan` and `deadline` (seconds, ROS 2 meaning, off by default): expired messages are not given to callbacks — the queue, the latched history and the network count, and the age is corrected by the measured clock offset — and a missed interval calls `on_deadline_missed` on the `Subscription` or `Publisher`. Offered / requested deadlines must match as in ROS 2, and the log says why when they don't. Counts and the age of the last message: `Subscription::stats()`, `TopicInfo::stats`, `qos/<topic>` in node diagnostics. Publishing and receiving a message costs about 35 ns more.
+- Clock offsets between PCs: every link measures how far the other App's system clock is from this one (NTP's four times, best sample of the last minute), relayed Apps included: `PeerNetwork::clocks()`, `network/clock` on `diagnostics`, `clocks` in `srf/apps`. Warns beyond `PeerNetworkOptions::clock_warn_sec` (default 50 ms); it never sets a clock — [docs/clock-sync.md](docs/clock-sync.md) shows how with chrony. Peer protocol v10: build all Apps from the same version.
+- Name remapping (ROS 2 `from:=to`): `Context::Options::remappings` (`{from, to, node}`) renames the topics, services and actions nodes use, for every node or for one. The first matching rule wins and is applied once; rules no node used are logged by `App` (`Context::unused_remappings()`). `Node::resolve_name(name)` gives the resolved name to code that goes around the node.
+- Link compression, lossless and on by default: `PeerNetworkOptions::compression_level` (zstd level, default 1; 0 = off) and `compression_min_size`. Point clouds and raw images are rearranged first, so they get smaller than with zlib 5 (a real D435 cloud to 53 %, depth to 41 %, colour to 54 %) in a tenth of the time. JPEG images are left alone. One compression is shared by every peer a frame goes to, an App in the middle passes it on without unpacking, and a broken frame is dropped without closing the link ([format and measurements](docs/peer-network.md#62b-compressed-peer-topic-type-9)). **New dependency: zstd** (`libzstd-dev`, `brew install zstd`).
 
 - Read-only parameters (ROS 2 `ParameterDescriptor.read_only`): `Node::declare_parameter(name, default, descriptor, validator, on_change)` takes a `msgs::rcl_interfaces::ParameterDescriptor`. A read-only parameter is fixed once declared: `<node>/set_parameters` (and the node's own `set_parameter`) reject it with a reason, and `<node>/describe_parameters` now reports `read_only` and `description`. Use it for wiring set at startup (topic and frame names, plugin selectors, file paths); every other parameter should take effect when it is set.
 - `msgs::PointCloud2` and `msgs::PointField` (`sensor_msgs/PointCloud2`), a wire topic type (Kind 21).
@@ -23,6 +41,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- `PeerNetworkOptions::token` is this App's own. It is no longer used for servers this App connects to: give each its own.
+- `DiffDriveController` publishes `odom` and `tf` through switches (`<controller>.enable_odom`, `<controller>.publish_tf`).
+- `to_json` of the built-in message types follows the message definition: a byte array is `"data": "<921600 bytes>"` (was `data_bytes`), `Odometry` has `pose.pose` / `twist.twist` with their covariances, and `Imu` covariances, `PointCloud2` `fields`, `row_step`, `is_bigendian`, `is_dense` and `map_load_time` are no longer missing. `net::json_bytes(size)` writes a byte array for user types.
+- `PeerNetworkOptions::relay` is off by default. An App that joins others (`srf app run router`, a viewer other Apps connect to) sets it.
+- Tokens have at least 32 characters.
+- Peer protocol v13: build all Apps from the same version. Beacons carry the App id, subscriptions name the subscribing App, requests name the calling App.
+- `relay = false` now also stops services, actions and parameters between the Apps connected to this one (they used to pass). What tells Apps apart (`srf/apps`, `srf/apps/<id>`, names, clock offsets) always passes, now including the `srf/apps` topic.
+- `message_origin()` in a service handler is the App that made the call, not the peer that forwarded it.
+- An App name containing `#` is refused.
+- Topics created after connecting are announced within 2 s, also beyond relaying Apps.
 - Built-in nodes apply parameter changes at runtime: the command muxes read `<input>.timeout` / `.priority` and `<lock>.timeout` / `.priority` when they decide; `controller_manager` `update_rate` and `diagnostic_aggregator` `period` rebuild their timers. Their topic lists, topic names, `hardware.*`, `controller_plugins`, `<controller>.type` / `.auto_activate`, and the controllers' joint lists, wheel joints, topic and action names are read-only.
 - Passing a literal `{}` as the third argument of `declare_parameter` is now ambiguous (validator or descriptor); pass `nullptr` for "no validator".
 
@@ -34,6 +62,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Peer links: the hello is queued before the read thread starts. On a busy machine the read thread could answer the peer's hello first, so another frame went out ahead of ours and the peer refused the link ("no protocol version") — it reconnected a second later.
 - `ResourceMonitor`: closing a terminal no longer deadlocks — the pty is closed before waiting for the shell (on macOS a dying shell blocks in exit until the pty's unread output drains, which stalled every timer and service). `terminal_idle_s` is now a node parameter. `serial.cpp` includes `<cstdint>` (failed to build with GCC).
 
 ### Added

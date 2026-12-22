@@ -149,6 +149,7 @@ Only Active controllers receive `update(time, period)`. `time` is the node clock
 | Name | Request | Response |
 |---|---|---|
 | `<node>/list_controllers` | (none) | `name[]`, `type[]`, `state[]` (`unconfigured` · `inactive` · `active` · `finalized`) |
+| `<node>/list_controller_types` | (none) | `types[]`, `base_classes[]` (all `controller_interface::ControllerInterface`) |
 | `<node>/load_controller` | `name` | `ok`, `message` (`"loaded"` / `"load failed"`) |
 | `<node>/configure_controller` | `name` | `ok`, `message` |
 | `<node>/switch_controller` | `start_controllers[]`, `stop_controllers[]`, `strictness` (0 = best effort, 1 = strict), `start_asap`, `timeout` | `ok`, `message` (`"switched"` / `"switch failed"`) |

@@ -15,6 +15,7 @@ enum class GoalStatus {
   Canceled,
   Aborted,
   Rejected,
+  Unknown,  // 받은 App 과 끊겼다: 어떻게 됐는지 모른다 (goal 은 그쪽에서 계속될 수 있다). 다시 붙으면 새 goal 을 보낸다 (ROS 2 STATUS_UNKNOWN)
 };
 
 struct SendGoalRequest {
@@ -23,9 +24,10 @@ struct SendGoalRequest {
 };
 struct SendGoalResponse {
   bool accepted = false;
+  std::uint64_t server = 0;  // goal 을 받은 App 의 id — 끊기면 보낸 쪽이 안다
 };
 struct CancelGoalRequest {
-  std::string goal_id;
+  std::string goal_id;  // 비면 그 서버의 goal 모두 (누가 보냈든) — ROS 2 와 같다
 };
 struct CancelGoalResponse {
   bool canceled = false;

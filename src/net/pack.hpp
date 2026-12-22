@@ -1,0 +1,19 @@
+#pragma once
+
+// App 사이 토픽 본문의 압축 (무손실): 앞손질 + zstd. 형식은 docs/peer-network.md 6.2b
+#include <cstddef>
+#include <memory>
+#include <optional>
+
+#include "srf_engine/net/net_protocol.hpp"
+
+namespace srf_engine::net {
+
+constexpr std::size_t kQosHeaderSize = 39;  // 피어 토픽 본문 앞의 머리 (net_peer.cpp). 압축해도 그대로 둔다: 보내기 큐 · 중계가 풀지 않고 읽는다
+
+// kFramePeerTopic → kFramePeerTopicPacked. 본문이 min_size 보다 작거나, 이미 눌린 것 (JPEG) 이거나, 작아지지 않으면 받은 프레임 그대로
+[[nodiscard]] std::shared_ptr<const Frame> pack_frame(const std::shared_ptr<const Frame>& frame, int level, std::size_t min_size);
+// 반대로. 남이 보낸 바이트다: 크기 · 앞손질 값 · zstd 체크섬이 하나라도 맞지 않으면 nullopt (깨진 본문을 구독자에게 주지 않는다)
+[[nodiscard]] std::optional<Frame> unpack_frame(const Frame& frame);
+
+}  // namespace srf_engine::net
