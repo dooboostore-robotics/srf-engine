@@ -1590,6 +1590,38 @@ SRF_TEST(net_message_origin_names_the_sending_app) {
   server.shutdown();
 }
 
+// goal 손잡이가 보낸 App 을 안다: 다른 App 이 보낸 goal = 그 App 의 id (peers() 의 id 와 같다), 이 App 안에서 보낸 goal = 0
+SRF_TEST(net_action_goal_handle_knows_the_sending_app) {
+  register_test_action_codec();
+  srf_engine::Context server(peer_server_options("goal_origin_robot"));
+  srf_engine::Context client(peer_client_options("goal_origin_viz", server.peer_network()->port()));
+  std::atomic<std::uint64_t> seen{~std::uint64_t{0}};
+  srf_engine::ActionServer<int, int, int> action_server(server, "test_action", [&](srf_engine::ServerGoalHandle<int, int>& handle) {
+    seen.store(handle.origin());
+    return handle.goal();
+  });
+  srf_engine::ActionClient<int, int, int> remote(client, "test_action");
+  srf_engine::ActionClient<int, int, int> local(server, "test_action");
+  CHECK(eventually([&] {
+    const auto services = client.peer_network()->remote_services();
+    return std::count(services.begin(), services.end(), "test_action/send_goal") == 1;
+  }));
+
+  CHECK(remote.send_goal(1)->result(3.0).status == srf_engine::GoalStatus::Succeeded);
+  CHECK(seen.load() == client.id());
+  bool listed = false;
+  for (const auto& peer : server.peer_network()->peers()) listed = listed || peer.id == seen.load();
+  CHECK(listed);
+  CHECK(local.send_goal(2)->result(3.0).status == srf_engine::GoalStatus::Succeeded);
+  CHECK(seen.load() == 0);
+
+  remote.shutdown();
+  local.shutdown();
+  action_server.shutdown();
+  client.shutdown();
+  server.shutdown();
+}
+
 // 실제 구성: 로봇들이 가운데 viz (서버) 로 접속한다. 고른 로봇만 받고, viz 가 다른 로봇에게 되넘기지 않는다
 SRF_TEST(net_publish_to_reaches_only_the_chosen_app_when_robots_connect_to_the_server) {
   using srf_engine::msgs::String;

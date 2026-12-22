@@ -52,11 +52,15 @@ class ServerGoalHandle {
  public:
   using FeedbackPublisher = std::function<void(const std::string&, const Feedback&)>;
 
-  ServerGoalHandle(std::string goal_id, Goal goal, FeedbackPublisher publish)
-      : goal_id_(std::move(goal_id)), goal_(std::move(goal)), publish_(std::move(publish)) {}
+  ServerGoalHandle(std::string goal_id, Goal goal, FeedbackPublisher publish, std::uint64_t origin = 0)
+      : goal_id_(std::move(goal_id)), goal_(std::move(goal)), publish_(std::move(publish)), origin_(origin) {}
 
   [[nodiscard]] const std::string& goal_id() const { return goal_id_; }
   [[nodiscard]] const Goal& goal() const { return goal_; }
+  // 이 goal 을 보낸 App 의 id (send_goal 을 받을 때의 net::message_origin().id). 0 = 이 App 안에서 보냈다.
+  //   다른 App 에서 왔으면 그 요청을 건네 준 연결의 App 이다 (PeerNetwork::peers() 의 id) — 보낸 쪽이 끊기면 goal 을 거둘 때 쓴다
+  //   message_origin 과 같은 규칙이라, 다른 App 의 메시지를 받은 콜백 안에서 이 App 이 보낸 goal 도 그 App 이 된다
+  [[nodiscard]] std::uint64_t origin() const { return origin_; }
   [[nodiscard]] bool is_cancel_requested() const { return cancel_.load(std::memory_order_acquire); }
   void request_cancel() { cancel_.store(true, std::memory_order_release); }
   void publish_feedback(const Feedback& feedback) {
@@ -69,6 +73,7 @@ class ServerGoalHandle {
   std::string goal_id_;
   Goal goal_;
   FeedbackPublisher publish_;
+  std::uint64_t origin_ = 0;
   std::atomic<bool> cancel_{false};
 };
 
@@ -158,7 +163,8 @@ class ActionServer {
           event.has_feedback = true;
           event.feedback = feedback;
           publish(event);
-        });
+        },
+        net::message_origin().id);
     {
       std::lock_guard<std::mutex> lock(mutex_);
       handles_[request.goal_id] = handle;

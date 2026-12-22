@@ -518,6 +518,8 @@ handle->cancel();
 
 Goal ids are `goal_<random per process>_<sequence>`, so several processes (viewer, CLI, other robots) can send to the same server without collisions. Remotely, PeerNetwork forwards the same services and topics, so the API is identical.
 
+`handle.origin()` is the App that sent the goal: the id `net::message_origin()` gives while `send_goal` is handled, `0` when the goal was sent inside this App. For a goal from another App it is the App on the connection that handed the request over, the same id as in `PeerNetwork::peers()`, so a server can tell when the sender's link is gone and drop its goal. It follows the `message_origin()` rule, so a goal this App sends from inside a callback for another App's message carries that App's id.
+
 ### Execution flow
 
 ```mermaid
