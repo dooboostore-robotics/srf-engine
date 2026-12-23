@@ -26,12 +26,14 @@ namespace srf_engine::net {
 constexpr std::uint8_t kRpcRequest = 0;
 constexpr std::uint8_t kRpcOk = 1;
 constexpr std::uint8_t kRpcError = 2;
+constexpr std::uint8_t kRpcProgress = 3;  // 답이 아니다: 이 부름의 큰 요청이나 답이 아직 오가는 중이니 더 기다린다
 
 struct RpcEnvelope {
   std::uint32_t request_id = 0;
   std::uint8_t status = kRpcRequest;
   std::string request_type;
   std::string response_type;
+  bool packed = false;  // payload 가 zstd 로 눌렸다 (토픽과 같은 설정). 도장은 푼 본문의 것이고, 가운데 App 은 풀지 않고 넘긴다
   std::vector<std::uint8_t> payload;
   std::string error;
   std::uint8_t hops = 0;     // 중계한 수 (고리에서 도는 요청을 끊는다)

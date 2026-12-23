@@ -126,6 +126,19 @@ void arrange(const std::uint8_t* in, std::uint8_t* out, std::size_t size, const 
   run(in + layout.at, out + layout.at, records, layout.width);
 }
 
+// out 뒤에 zstd 프레임 (원래 크기 · 체크섬이 들어 있다) 을 붙인다. 못 했으면 false
+bool compress(std::vector<std::uint8_t>& out, const std::uint8_t* body, std::size_t size, int level) {
+  const std::size_t head = out.size();
+  out.resize(head + ZSTD_compressBound(size));
+  const std::unique_ptr<ZSTD_CCtx, decltype(&ZSTD_freeCCtx)> context(ZSTD_createCCtx(), &ZSTD_freeCCtx);
+  ZSTD_CCtx_setParameter(context.get(), ZSTD_c_compressionLevel, level);
+  ZSTD_CCtx_setParameter(context.get(), ZSTD_c_checksumFlag, 1);
+  const std::size_t packed = ZSTD_compress2(context.get(), out.data() + head, out.size() - head, body, size);
+  if (ZSTD_isError(packed)) return false;
+  out.resize(head + packed);
+  return true;
+}
+
 }  // namespace
 
 // payload = [QoS 머리 (그대로)] [u8 옵션 개수 n] [(u8 키, u32 값) × n] [zstd 프레임 (원래 크기 · 체크섬이 들어 있다)]. 옵션 = 앞손질의 1 자리 · 2 폭 · 3 낱말 (n = 0: 앞손질 없음)
@@ -148,14 +161,7 @@ std::shared_ptr<const Frame> pack_frame(const std::shared_ptr<const Frame>& fram
     body = arranged.data();
     out.u8(3), out.u8(1), out.u32(layout->at), out.u8(2), out.u32(layout->width), out.u8(3), out.u32(layout->word);
   }
-  const std::size_t head = out.data.size();
-  out.data.resize(head + ZSTD_compressBound(size));
-  const std::unique_ptr<ZSTD_CCtx, decltype(&ZSTD_freeCCtx)> context(ZSTD_createCCtx(), &ZSTD_freeCCtx);
-  ZSTD_CCtx_setParameter(context.get(), ZSTD_c_compressionLevel, level);
-  ZSTD_CCtx_setParameter(context.get(), ZSTD_c_checksumFlag, 1);
-  const std::size_t packed = ZSTD_compress2(context.get(), out.data.data() + head, out.data.size() - head, body, size);
-  if (ZSTD_isError(packed) || head - kQosHeaderSize + packed >= size) return frame;
-  out.data.resize(head + packed);
+  if (!compress(out.data, body, size, level) || out.data.size() >= frame->payload.size()) return frame;
   return std::make_shared<const Frame>(Frame{kFramePeerTopicPacked, frame->topic, frame->kind, std::move(out.data)});
 }
 
@@ -184,6 +190,28 @@ std::optional<Frame> unpack_frame(const Frame& frame, std::size_t max_size) {
   arrange(arranged.data(), body, size, layout, false);
   if (layout_of(out) != layout) return std::nullopt;  // 옵션은 체크섬 밖이다: 메시지가 말하는 모양과 같은지 본다
   return out;
+}
+
+bool pack_body(std::vector<std::uint8_t>& body, int level, std::size_t min_size) {
+  if (level <= 0 || body.size() < std::max<std::size_t>(min_size, 1)) return false;
+  std::vector<std::uint8_t> out;
+  constexpr std::size_t kTaste = 64 * 1024;
+  if (body.size() >= 16 * kTaste) {  // 이미 눌린 큰 파일 (PNG · 압축본): 가운데 조금만 눌러 보고 3 % 도 안 줄면 그만둔다
+    if (!compress(out, body.data() + body.size() / 2, kTaste, level) || out.size() * 100 > kTaste * 97) return false;
+    out.clear();
+  }
+  if (!compress(out, body.data(), body.size(), level) || out.size() >= body.size()) return false;
+  body = std::move(out);
+  return true;
+}
+
+bool unpack_body(std::vector<std::uint8_t>& body, std::size_t max_size) {
+  const unsigned long long size = ZSTD_getFrameContentSize(body.data(), body.size());  // 모름 · 오류는 아주 큰 수다
+  if (size > std::min<std::size_t>(max_size, kMaxMessage)) return false;
+  std::vector<std::uint8_t> out(size);
+  if (ZSTD_decompress(out.data(), size, body.data(), body.size()) != size) return false;
+  body = std::move(out);
+  return true;
 }
 
 }  // namespace srf_engine::net

@@ -63,6 +63,7 @@ class Context {
   [[nodiscard]] TopicRegistry& topics() { return *topics_; }
   [[nodiscard]] ServiceRegistry& services() { return *services_; }
   [[nodiscard]] TimerManager& timers() { return *timers_; }
+  [[nodiscard]] TimerManager& wall_timers() { return *wall_timers_; }  // 벽시계로 도는 타이머 (Node::create_wall_timer)
   [[nodiscard]] ParameterManager& parameters() { return *parameters_; }
   // 하드웨어 노드가 자기 Sensor 를 붙이는 곳 (시간 원천은 이 Context 의 것). Control 은 srf-control 의 ControlManager 에.
   // 노드는 만들 때 add, 소멸할 때 remove 하고, 앱은 노드를 다 만든 뒤 start 한다.
@@ -106,6 +107,8 @@ class Context {
   std::unique_ptr<TopicRegistry> topics_;
   std::unique_ptr<ServiceRegistry> services_;
   std::unique_ptr<TimerManager> timers_;
+  SystemTimeSource wall_time_;
+  std::unique_ptr<TimerManager> wall_timers_;
   std::unique_ptr<ParameterManager> parameters_;
   std::unique_ptr<sensor::SensorManager> sensors_;
   mutable std::mutex node_mutex_;

@@ -211,7 +211,7 @@ srf_engine::App app(create_nodes, network);
 ```
 
 - **Only topics the peer subscribes to** are sent. If nobody is watching, nothing is even serialized.
-- **Topics are compressed on the way, without loss** (zstd; point clouds and raw images are rearranged first and shrink to about half). The receiver gets the original bytes. `network.compression_level = 0` turns it off ([how, and what it costs](docs/peer-network.md#62b-compressed-peer-topic-type-9)).
+- **Topics, service requests and answers are compressed on the way, without loss** (zstd; point clouds and raw images are rearranged first and shrink to about half). The receiver gets the original bytes. `network.compression_level = 0` turns it off ([how, and what it costs](docs/peer-network.md#62b-compressed-peer-topic-type-9)).
 - **QoS travels along.** Each frame carries the publisher's history depth, latch flag, lifespan, deadline and publishing time, and the receiver republishes with the same settings.
 - **The send queue holds only as many messages per topic as the publisher's depth.** Commands send only the latest one, and `tf`, written by many publishers, never has one publisher overwrite another.
 - Latched topics are remembered up to their depth and **resent to peers that join later** (all static transforms from every publisher).

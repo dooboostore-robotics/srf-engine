@@ -172,7 +172,8 @@ Node(Context& context, std::string name = {}, std::map<std::string, ParamValue> 
 | `subscribe<T>(topic, callback, qos = QOS_DEFAULT, group = MutuallyExclusive)` | Subscribe |
 | `create_publisher<T>(topic, qos = QOS_DEFAULT)` | Publisher handle (for frequently published topics) |
 | `publish<T>(topic, message, qos = QOS_DEFAULT)` | One-off publish (value or `shared_ptr<const T>`) |
-| `create_timer(period, callback, group = MutuallyExclusive)` | Periodic callback |
+| `create_timer(period, callback, group = MutuallyExclusive)` | Periodic callback, on the App's clock |
+| `create_wall_timer(period, callback, group = MutuallyExclusive)` | The same on the wall clock: goes on while a simulated or replayed clock stands still |
 | `create_service<Req, Res>(name, handler)` | Service server |
 | `call_service<Req, Res>(name, request)` | Service call (synchronous) |
 | `declare_parameter<T>(name, default, validator = {}, on_change = {})` | Declare a parameter |

@@ -75,8 +75,11 @@ const ActionCodec* find_action_codec_locked(const std::string& action_name) {
 
 std::vector<std::uint8_t> encode_rpc_envelope(const RpcEnvelope& envelope) {
   RpcWriter writer;
+  // 큰 답 뒤에 몇 바이트를 더 쓰다가 버퍼가 두 배로 자라지 않게 (고정 칸은 64 바이트 안)
+  writer.data.reserve(envelope.request_type.size() + envelope.response_type.size() + envelope.payload.size() + envelope.error.size() + envelope.seal.size() + 64);
   writer.u32(envelope.request_id);
   writer.u8(envelope.status);
+  writer.u8(envelope.packed ? 1 : 0);
   writer.str(envelope.request_type);
   writer.str(envelope.response_type);
   writer.u32(static_cast<std::uint32_t>(envelope.payload.size()));
@@ -95,6 +98,7 @@ std::optional<RpcEnvelope> decode_rpc_envelope(const std::vector<std::uint8_t>& 
   RpcEnvelope envelope;
   envelope.request_id = reader.u32();
   envelope.status = reader.u8();
+  envelope.packed = reader.u8() != 0;
   envelope.request_type = reader.str();
   envelope.response_type = reader.str();
   const std::uint32_t length = reader.u32();

@@ -10,17 +10,20 @@ namespace {
 std::uint32_t rotl(std::uint32_t x, int n) { return (x << n) | (x >> (32 - n)); }
 std::uint32_t rotr(std::uint32_t x, int n) { return (x >> n) | (x << (32 - n)); }
 
-// 64바이트 블록으로 채운 메시지 (0x80, 0, 길이 64비트 big-endian)
-std::vector<std::uint8_t> padded(std::string_view data) {
-  std::vector<std::uint8_t> message(data.begin(), data.end());
+// 64바이트 블록마다 use(블록): 가득 찬 블록은 data 에서 바로 (100 MB 를 복사하지 않게), 끝만 채운다 (0x80, 0, 길이 64비트 big-endian)
+template <class Use>
+void each_block(std::string_view data, const Use& use) {
+  const std::size_t whole = data.size() / 64 * 64;
+  for (std::size_t at = 0; at < whole; at += 64) use(reinterpret_cast<const std::uint8_t*>(data.data()) + at);
+  std::vector<std::uint8_t> message(data.begin() + static_cast<std::ptrdiff_t>(whole), data.end());
   const std::uint64_t bits = static_cast<std::uint64_t>(data.size()) * 8;
   message.push_back(0x80);
   while (message.size() % 64 != 56) message.push_back(0);
   for (int i = 7; i >= 0; --i) message.push_back(static_cast<std::uint8_t>((bits >> (8 * i)) & 0xFF));
-  return message;
+  for (std::size_t at = 0; at < message.size(); at += 64) use(message.data() + at);
 }
 
-std::uint32_t word(const std::vector<std::uint8_t>& m, std::size_t at) {
+std::uint32_t word(const std::uint8_t* m, std::size_t at) {
   return (std::uint32_t{m[at]} << 24) | (std::uint32_t{m[at + 1]} << 16) | (std::uint32_t{m[at + 2]} << 8) | m[at + 3];
 }
 
@@ -36,10 +39,9 @@ std::array<std::uint8_t, Words * 4> bytes(const std::array<std::uint32_t, Words>
 
 Sha1 sha1(std::string_view data) {
   std::array<std::uint32_t, 5> h{0x67452301u, 0xEFCDAB89u, 0x98BADCFEu, 0x10325476u, 0xC3D2E1F0u};
-  const auto m = padded(data);
-  for (std::size_t chunk = 0; chunk < m.size(); chunk += 64) {
+  each_block(data, [&h](const std::uint8_t* m) {
     std::array<std::uint32_t, 80> w{};
-    for (std::size_t i = 0; i < 16; ++i) w[i] = word(m, chunk + i * 4);
+    for (std::size_t i = 0; i < 16; ++i) w[i] = word(m, i * 4);
     for (std::size_t i = 16; i < 80; ++i) w[i] = rotl(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
     std::uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
     for (std::size_t i = 0; i < 80; ++i) {
@@ -53,7 +55,7 @@ Sha1 sha1(std::string_view data) {
       a = t;
     }
     h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e;
-  }
+  });
   return bytes(h);
 }
 
@@ -69,10 +71,9 @@ Sha256 sha256(std::string_view data) {
       0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
   std::array<std::uint32_t, 8> h{0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
                                  0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
-  const auto m = padded(data);
-  for (std::size_t chunk = 0; chunk < m.size(); chunk += 64) {
+  each_block(data, [&h](const std::uint8_t* m) {
     std::array<std::uint32_t, 64> w{};
-    for (std::size_t i = 0; i < 16; ++i) w[i] = word(m, chunk + i * 4);
+    for (std::size_t i = 0; i < 16; ++i) w[i] = word(m, i * 4);
     for (std::size_t i = 16; i < 64; ++i) {
       const std::uint32_t s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
       const std::uint32_t s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
@@ -92,7 +93,7 @@ Sha256 sha256(std::string_view data) {
       a = t1 + t2;
     }
     h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
-  }
+  });
   return bytes(h);
 }
 

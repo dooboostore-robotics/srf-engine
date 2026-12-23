@@ -85,3 +85,20 @@ SRF_TEST(timer_manager_stats) {
     CHECK_EQ(1u, stats[0].calls);
   }
 }
+
+SRF_TEST(wall_timer_runs_while_the_clock_of_the_app_stands_still) {
+  srf_engine::Context::Options options;
+  options.time_source = std::make_shared<srf_engine::SimulatedTimeSource>(5.0);
+  srf_engine::Context context(options);
+  std::atomic<int> wall{0}, app{0};
+  {
+    srf_engine::Node node(context, "node");
+    node.create_wall_timer(0.01, [&] { ++wall; });
+    node.create_timer(0.01, [&] { ++app; });
+    for (int i = 0; i < 300 && wall < 3; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK(wall >= 3 && app == 0);
+  }
+  const int last = wall;
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  CHECK_EQ(last, wall.load());  // 노드와 함께 멈춘다
+}

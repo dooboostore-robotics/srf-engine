@@ -85,6 +85,7 @@ constexpr std::uint8_t kPeerControl = kFramePeerControl;
 // v13: 본문 압축이 zlib 에서 앞손질 + zstd 로 (pack.hpp). 중계는 풀지 않고 넘긴다. depth 를 따로 누르지 않는다
 // v14: 토픽 머리 끝에 낸 노드의 번호 (u32). 번호의 이름 · 클래스는 __nodes 로 한 번
 // v15: SaveMap 의 답에 message (지도는 저장했지만 빠진 것의 까닭)
+// v16: RPC 의 "아직 가는 중" 알림 (kRpcProgress), RPC 본문의 압축 (봉투의 packed 칸), 지도 파일 · 재구성 메시를 한 번에 받는 서비스
 //   지금 값은 kPeerProtocolVersion (net_peer.hpp)
 constexpr int kMaxHops = 8;  // 이보다 먼 구독 · 서비스는 광고하지 않고, RPC 는 이만큼 넘게 중계하지 않는다 (고리에서 사라진 것이 계속 돌지 않게)
 constexpr std::size_t kMaxPendingPerHost = 4;  // 한 주소에서 핸드셰이크 중인 연결 상한 (한 곳이 전체 상한을 다 쥐지 않게)
@@ -106,6 +107,7 @@ constexpr auto kHandshakeTimeout = std::chrono::seconds(5);   // 이 안에 read
 constexpr std::size_t kMaxPendingPeers = 16;                  // 핸드셰이크 중인 들어온 연결 수 상한
 constexpr auto kBackpressureTimeout = std::chrono::seconds(2);
 constexpr std::size_t kWriteBatch = 256;
+constexpr auto kProgressEvery = std::chrono::milliseconds(200);  // 큰 RPC 가 가는 동안 기다리는 쪽에 알리는 간격 (rpc_timeout_sec 보다 훨씬 짧게)
 constexpr std::size_t kAlwaysFragment = kMaxFrame / 2;  // fragment_threshold 를 꺼도 이보다 크면 조각으로 (프레임 하나의 상한을 넘지 않게)
 // 큰 프레임(PeerNetworkOptions::fragment_threshold 초과)은 64 KiB 조각으로 나눠, 루프마다 "작은 프레임 전부 → 조각 하나" 순서로 보낸다.
 // 그래서 1 MiB 이미지를 보내는 중에도 명령(cmd_vel 등)은 조각 하나만큼만 기다린다.
@@ -325,6 +327,18 @@ std::size_t queue_keep(const Frame& frame) {
 //   큐의 바이트 상한에 넣지 않는다 — 토픽 · 낸 App 마다 depth 개까지라 느린 상대에게도 그만큼만 쌓이고, 본문은 latched 에 둔 것을 같이 가리킨다
 bool must_arrive(const Frame& frame) { return queue_keep(frame) > 0 && frame.payload[2] != 0; }
 
+bool is_rpc(const Frame& frame) { return frame.type == kFrameRpcRequest || frame.type == kFrameRpcResponse; }
+// 큐의 바이트 상한에 세는가. RPC 도 뺀다: 지도 파일 하나 (수십 MB) 가 가는 동안 명령이 "큐가 가득" 으로 버려지지 않게 (부르는 쪽 수만큼만 쌓인다)
+bool counts(const Frame& frame) { return !must_arrive(frame) && !is_rpc(frame); }
+std::uint32_t rpc_id(const Frame& frame) { return RpcReader(frame.payload.data(), frame.payload.size()).u32(); }  // 봉투의 첫 칸
+bool rpc_packed(const Frame& frame) { return frame.payload.size() > 5 && frame.payload[5] != 0; }  // 번호 (4) · 상태 (1) 다음 칸
+constexpr const char* kBrokenRpc = "압축을 풀 수 없다 (깨졌거나, 푼 크기가 max_message_size 를 넘는다)";
+std::shared_ptr<const Frame> rpc_progress(std::uint32_t id) {
+  RpcEnvelope envelope;
+  envelope.request_id = id, envelope.status = kRpcProgress;
+  return std::make_shared<const Frame>(Frame{kFrameRpcResponse, {}, Kind::Rpc, encode_rpc_envelope(envelope)});
+}
+
 // 받는 App 을 적은 토픽 프레임: topic = "토픽\0" + App 마다 id (8 바이트) + App 마다 도장 (kSealSize). 가운데 App 은 적힌 App 쪽으로만 넘긴다 (받을 수 없는 App 에게 새지 않게).
 //   본문 밖에 두므로 압축과 상관없다. 도장의 번호가 0 이면 도장 없이 받는 App 만 적은 것이다
 using Address = std::vector<std::pair<std::uint64_t, Seal>>;
@@ -420,6 +434,7 @@ struct Peer : public std::enable_shared_from_this<Peer> {
   std::uint64_t lost = 0;          // 버리면 안 되는데 못 보낸 것 (queue_mutex): dropped 와 달리 KEEP_LAST 로 새 것에 밀린 것은 세지 않는다
   std::size_t queued_bytes = 0;
   std::unordered_map<std::string, std::size_t> queued_per_topic;  // KEEP_LAST 대기 프레임 수 (keep_key: 토픽 + 낸 App)
+  std::chrono::steady_clock::time_point told_progress{};  // 쓰기 스레드만
   std::uint64_t dropped = 0;
   std::atomic<std::uint64_t> tx_bytes{0};  // 보내려고 큐에 넣은 바이트 (뒤에 KEEP_LAST 로 밀려 버린 것도 셈 — dropped 참고) — srf app graph
   std::atomic<std::uint64_t> rx_bytes{0};  // 받은 바이트
@@ -560,6 +575,7 @@ struct PeerNetwork::Impl {
   // ---- RPC ----
   std::atomic<std::uint32_t> next_rpc_id{1};
   struct PendingRpc {
+    std::chrono::steady_clock::time_point heard{};  // 마지막 기척: 부른 때 · 큰 요청이나 답이 가고 있다는 알림
     bool done = false;
     bool ok = false;
     std::string response_type;
@@ -1100,6 +1116,27 @@ struct PeerNetwork::Impl {
     const auto now = std::chrono::steady_clock::now();
     std::lock_guard<std::mutex> lock(rpc_mutex);
     for (auto it = rpc_relayed.begin(); it != rpc_relayed.end();) it = it->second.deadline < now ? rpc_relayed.erase(it) : std::next(it);
+  }
+
+  std::chrono::steady_clock::time_point relay_deadline() const {
+    return std::chrono::steady_clock::now() + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(std::max(60.0, 2.0 * options.rpc_timeout_sec)));
+  }
+
+  // 이 부름의 큰 요청이나 답이 아직 가고 있다: 기다림을 처음부터 다시 센다. 중계한 것이면 요청한 쪽에 잇는다
+  //   도장은 없다: 가운데 App 이 지어내면 부른 쪽이 더 기다릴 뿐이다
+  void rpc_moving(std::uint32_t id) {
+    std::shared_ptr<Peer> requester;
+    std::uint32_t their_id = 0;
+    {
+      std::lock_guard<std::mutex> lock(rpc_mutex);
+      if (const auto pending = rpc_pending.find(id); pending != rpc_pending.end()) {
+        pending->second.heard = std::chrono::steady_clock::now();
+      } else if (const auto relayed = rpc_relayed.find(id); relayed != rpc_relayed.end()) {
+        relayed->second.deadline = relay_deadline();
+        requester = relayed->second.requester.lock(), their_id = relayed->second.request_id;
+      }
+    }
+    if (requester && requester->usable()) requester->send(rpc_progress(their_id), false);
   }
 
   // 지금 닿는 App 모두 (직접 붙은 것 + 거쳐 닿는 것 — App 마다 내는 srf/apps/<id> 의 주인)
@@ -2501,15 +2538,16 @@ struct PeerNetwork::Impl {
       }
     }
     envelope.target = target;
+    const std::size_t plain_size = envelope.payload.size();  // 상한은 푼 크기로 본다 (받는 쪽도 그렇게 막는다)
+    envelope.packed = pack_body(envelope.payload, options.compression_level, options.compression_min_size);
+    const auto frame = std::make_shared<const Frame>(Frame{kFrameRpcRequest, service, Kind::Rpc, encode_rpc_envelope(envelope)});
+    envelope = {};  // 큰 요청을 두 벌 쥐지 않는다
+    if (const std::size_t size = std::max(plain_size, frame->payload.size()); size > options.max_message_size) throw std::runtime_error("service '" + service + "': 요청이 " + std::to_string(size) + " 바이트로 max_message_size (" + std::to_string(options.max_message_size) + ") 를 넘는다");
+    waiting.heard = std::chrono::steady_clock::now();
     {
       std::lock_guard<std::mutex> lock(rpc_mutex);
       rpc_pending[request_id] = std::move(waiting);
     }
-    Frame frame;
-    frame.type = kFrameRpcRequest;
-    frame.topic = service;
-    frame.kind = Kind::Rpc;
-    frame.payload = encode_rpc_envelope(envelope);
     for (const auto& peer : targets) {
       peer->send(frame);
     }
@@ -2517,18 +2555,17 @@ struct PeerNetwork::Impl {
     PendingRpc result;
     {
       std::unique_lock<std::mutex> lock(rpc_mutex);
-      auto it = rpc_pending.find(request_id);
-      if (!rpc_cv.wait_for(lock, std::chrono::duration<double>(timeout), [&] {
-            return it == rpc_pending.end() || it->second.done;
-          })) {
-        rpc_pending.erase(request_id);
-        throw std::runtime_error("service '" + service + "' timeout");
+      PendingRpc& pending = rpc_pending.at(request_id);  // 지우는 것은 이 함수뿐이다
+      while (!pending.done) {
+        const auto until = pending.heard + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(timeout));
+        if (std::chrono::steady_clock::now() >= until) {
+          rpc_pending.erase(request_id);
+          throw std::runtime_error("service '" + service + "' timeout");
+        }
+        rpc_cv.wait_until(lock, until);
       }
-      if (it == rpc_pending.end()) {
-        throw std::runtime_error("service '" + service + "' 취소됨");
-      }
-      result = std::move(it->second);
-      rpc_pending.erase(it);
+      result = std::move(pending);
+      rpc_pending.erase(request_id);
     }
     if (!result.ok) {
       throw std::runtime_error(result.error.empty() ? "remote service failed" : result.error);
@@ -2597,14 +2634,17 @@ struct PeerNetwork::Impl {
       envelope.status = kRpcOk;
       envelope.request_type = task.request_type;
       envelope.response_type = *response_name;
-      envelope.payload = payload;
+      envelope.payload = std::move(payload);
       if (task.seal.present()) {
         if (const auto seal = sessions.answer(task.caller, task.seal, answer_digest(envelope))) envelope.seal = seal_bytes(*seal);
       }
-      Frame frame;
-      frame.type = kFrameRpcResponse;
-      frame.kind = Kind::Rpc;
-      frame.payload = encode_rpc_envelope(envelope);
+      const std::size_t plain_size = envelope.payload.size();
+      envelope.packed = pack_body(envelope.payload, options.compression_level, options.compression_min_size);
+      const auto frame = std::make_shared<const Frame>(Frame{kFrameRpcResponse, {}, Kind::Rpc, encode_rpc_envelope(envelope)});
+      if (const std::size_t size = std::max(plain_size, frame->payload.size()); size > options.max_message_size) {
+        send_rpc_error(task.peer, task.request_id, task.request_type, "답이 " + std::to_string(size) + " 바이트로 max_message_size 를 넘는다: " + task.service, task.caller, task.seal);
+        continue;
+      }
       if (task.peer) {
         task.peer->send(frame);
       }
@@ -2829,18 +2869,26 @@ struct PeerNetwork::Impl {
       return;
     }
     // 조각으로 오던 토픽이 통째로 왔다: 보내는 쪽이 옛 것을 버리고 새 것으로 갈아탔다 (같은 토픽은 순서대로 나간다)
-    if (!peer.assembling.empty() && queue_topic(peer.assembling.begin()->second.frame.topic) == queue_topic(frame.topic)) peer.drop_assembly();
+    if (!is_rpc(frame) && !peer.assembling.empty() && !is_rpc(peer.assembling.begin()->second.frame) && queue_topic(peer.assembling.begin()->second.frame.topic) == queue_topic(frame.topic)) peer.drop_assembly();
     if (frame.type == kFrameSession) {
       on_session(peer, frame);
       return;
     }
     if (frame.type == kFrameRpcResponse) {
       auto envelope = decode_rpc_envelope(frame.payload);
+      frame.payload = std::vector<std::uint8_t>();  // 큰 답을 두 벌 쥐지 않는다
       if (!envelope) {
         return;
       }
+      if (envelope->status == kRpcProgress) return rpc_moving(envelope->request_id);
       std::shared_ptr<Peer> relay_to;  // 중계한 요청의 응답: 잠금을 놓은 뒤 요청한 peer 에게 (보내다 기다려도 다른 RPC 를 막지 않게)
       std::uint32_t relay_id = 0;
+      if (envelope->packed) {  // 내가 부른 것의 답만 푼다 (잠금 밖에서)
+        std::unique_lock<std::mutex> lock(rpc_mutex);
+        const bool mine = rpc_pending.count(envelope->request_id) != 0;
+        lock.unlock();
+        if (mine && !unpack_body(envelope->payload, options.max_message_size)) envelope->status = kRpcError, envelope->error = std::string("답의 ") + kBrokenRpc, envelope->payload.clear();
+      }
       {
         std::unique_lock<std::mutex> lock(rpc_mutex);
         const auto found = rpc_pending.find(envelope->request_id);
@@ -2875,16 +2923,13 @@ struct PeerNetwork::Impl {
       }
       if (relay_to && relay_to->usable()) {
         envelope->request_id = relay_id;
-        Frame out;
-        out.type = kFrameRpcResponse;
-        out.kind = Kind::Rpc;
-        out.payload = encode_rpc_envelope(*envelope);
-        relay_to->send(out);
+        relay_to->send(std::make_shared<const Frame>(Frame{kFrameRpcResponse, {}, Kind::Rpc, encode_rpc_envelope(*envelope)}));
       }
       return;
     }
     if (frame.type == kFrameRpcRequest) {
       auto envelope = decode_rpc_envelope(frame.payload);
+      frame.payload = std::vector<std::uint8_t>();
       if (!envelope || envelope->status != kRpcRequest) {
         return;
       }
@@ -2901,20 +2946,16 @@ struct PeerNetwork::Impl {
         }
         ++envelope->hops;
         const std::uint32_t id = next_rpc_id.fetch_add(1);
-        const double timeout = options.rpc_timeout_sec > 0.0 ? options.rpc_timeout_sec : 5.0;
         {
           std::lock_guard<std::mutex> lock(rpc_mutex);
-          rpc_relayed[id] = RelayedRpc{peer.shared_from_this(), envelope->request_id,
-                                       std::chrono::steady_clock::now() + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                                                                              std::chrono::duration<double>(std::max(60.0, 2.0 * timeout)))};
+          rpc_relayed[id] = RelayedRpc{peer.shared_from_this(), envelope->request_id, relay_deadline()};
         }
         envelope->request_id = id;
-        Frame out;
-        out.type = kFrameRpcRequest;
-        out.topic = frame.topic;
-        out.kind = Kind::Rpc;
-        out.payload = encode_rpc_envelope(*envelope);
-        route->send(out);
+        route->send(std::make_shared<const Frame>(Frame{kFrameRpcRequest, frame.topic, Kind::Rpc, encode_rpc_envelope(*envelope)}));
+        return;
+      }
+      if (envelope->packed && !unpack_body(envelope->payload, options.max_message_size)) {
+        send_rpc_error(peer.shared_from_this(), envelope->request_id, envelope->request_type, std::string("요청의 ") + kBrokenRpc);
         return;
       }
       RpcTask task;
@@ -2932,7 +2973,7 @@ struct PeerNetwork::Impl {
       task.request_id = envelope->request_id;
       task.service = frame.topic;
       task.request_type = envelope->request_type;
-      task.payload = envelope->payload;
+      task.payload = std::move(envelope->payload);
       task.caller = envelope->caller;
       {
         std::lock_guard<std::mutex> lock(rpc_queue_mutex);
@@ -3154,14 +3195,15 @@ void Peer::send(const Frame& frame) {
 }
 
 void Peer::push_locked(std::shared_ptr<const Frame> frame) {
-  if (!must_arrive(*frame)) queued_bytes += frame->payload.size();
+  if (counts(*frame)) queued_bytes += frame->payload.size();
   if (queue_keep(*frame) > 0) {
     ++queued_per_topic[keep_key(*frame)];
   }
   auto in_bulk = bulk_per_topic.find(queue_topic(frame->topic));
   const std::size_t threshold = owner.options.fragment_threshold > 0 ? std::min(owner.options.fragment_threshold, kAlwaysFragment) : kAlwaysFragment;
   const bool names = frame->type == kPeerControl && frame->topic == "__nodes";  // 커도 앞 줄로: 뒤따르는 작은 토픽이 이름표를 앞지르지 않게
-  if (!names && (frame->payload.size() > threshold || in_bulk != bulk_per_topic.end())) {
+  // RPC 는 저마다 번호가 있어 차례가 없다: 큰 답 하나가 작은 답들을 세우지 않게 작은 것은 늘 앞 줄로
+  if (!names && (frame->payload.size() > threshold || (!is_rpc(*frame) && in_bulk != bulk_per_topic.end()))) {
     ++bulk_per_topic[queue_topic(frame->topic)];
     bulk.push_back(std::move(frame));
   } else {
@@ -3170,7 +3212,7 @@ void Peer::push_locked(std::shared_ptr<const Frame> frame) {
 }
 
 void Peer::finished_locked(const Frame& frame) {
-  if (!must_arrive(frame)) queued_bytes -= frame.payload.size();
+  if (counts(frame)) queued_bytes -= frame.payload.size();
   if (queue_keep(frame) > 0) {
     if (auto count = queued_per_topic.find(keep_key(frame)); count != queued_per_topic.end() && --count->second == 0) {
       queued_per_topic.erase(count);
@@ -3194,6 +3236,12 @@ void Peer::send(std::shared_ptr<const Frame> frame, bool wait) {
     return;
   }
   if (!remote_packs.load()) {
+    if (is_rpc(*frame) && rpc_packed(*frame)) {
+      auto envelope = decode_rpc_envelope(frame->payload);
+      if (!envelope || !unpack_body(envelope->payload, owner.options.max_message_size)) return owner.complain("packed rpc " + endpoint, std::string("서비스의 요청이나 답을 ") + endpoint + " 에 넘기지 못했다: " + kBrokenRpc);
+      envelope->packed = false;
+      frame = std::make_shared<const Frame>(Frame{frame->type, frame->topic, frame->kind, encode_rpc_envelope(*envelope)});
+    }
     if (frame->type == kPeerTopicPacked) {  // 눌린 채 중계하던 것을 압축을 끈 쪽에
       auto plain = unpack_frame(*frame, owner.options.max_message_size);
       if (!plain) return owner.complain("packed " + owner.hex_id(read_origin(*frame).first), "'" + queue_topic(frame->topic) + "' 을 " + endpoint + " 에 넘기지 못했다: 압축을 풀 수 없다 (깨졌다)");
@@ -3339,6 +3387,7 @@ void Peer::write_loop() {
     std::size_t fragment_offset = 0;
     std::size_t fragment_size = 0;
     std::uint32_t fragment_id = 0;
+    std::vector<std::shared_ptr<const Frame>> moving;  // 가고 있거나 그 뒤에서 기다리는 큰 RPC: 기다리는 쪽에 알린다
     {
       std::unique_lock<std::mutex> lock(queue_mutex);
       queue_cv.wait(lock, [this] { return !alive.load() || (has_work_locked() && !writing); });
@@ -3365,6 +3414,11 @@ void Peer::write_loop() {
         fragment_offset = sending_offset;
         fragment_size = std::min(kFragmentSize, sending->payload.size() - sending_offset);
         fragment_id = sending_id;
+        if (const auto now = std::chrono::steady_clock::now(); now - told_progress > kProgressEvery) {
+          told_progress = now;
+          if (is_rpc(*sending)) moving.push_back(sending);
+          for (const auto& waiting : bulk) if (is_rpc(*waiting)) moving.push_back(waiting);
+        }
         sending_offset += fragment_size;
         if (sending_offset >= sending->payload.size()) {
           finished_locked(*sending);
@@ -3388,6 +3442,10 @@ void Peer::write_loop() {
     if (!ok) {
       close();
       return;
+    }
+    for (const auto& rpc : moving) {
+      if (rpc->type == kFrameRpcRequest) owner.rpc_moving(rpc_id(*rpc));
+      else send(rpc_progress(rpc_id(*rpc)), false);
     }
   }
 }

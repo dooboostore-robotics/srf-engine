@@ -211,7 +211,7 @@ srf_engine::App app(create_nodes, network);
 ```
 
 - **peer가 구독하는 topic만** 보냅니다. 보는 쪽이 없으면 직렬화조차 하지 않습니다.
-- **topic은 가는 길에 손실 없이 압축됩니다**(zstd. 점 구름과 압축 안 된 영상은 먼저 재배열해서 절반쯤으로 줄어듭니다). 받는 쪽은 원본 바이트 그대로 받습니다. `network.compression_level = 0`이면 끕니다([방법과 드는 시간](docs/peer-network.md#62b-compressed-peer-topic-type-9)).
+- **topic과 service의 요청 · 응답은 가는 길에 손실 없이 압축됩니다**(zstd. 점 구름과 압축 안 된 영상은 먼저 재배열해서 절반쯤으로 줄어듭니다). 받는 쪽은 원본 바이트 그대로 받습니다. `network.compression_level = 0`이면 끕니다([방법과 드는 시간](docs/peer-network.md#62b-compressed-peer-topic-type-9)).
 - **QoS도 함께 전달됩니다.** 각 프레임에 publisher의 history depth, latch 플래그, lifespan, deadline과 보낸 시각이 실려 있고, 받는 쪽은 같은 설정으로 다시 publish합니다.
 - **송신 큐는 topic마다 publisher의 depth만큼만 메시지를 담습니다.** 명령은 최신 것 하나만 보내고, 여러 publisher가 쓰는 `tf`에서는 한 publisher가 다른 publisher의 값을 덮어쓰는 일이 없습니다.
 - latched topic은 depth만큼 기억해 두었다가 **나중에 합류한 peer에게 다시 보냅니다**(모든 publisher의 static transform 전부).

@@ -381,3 +381,104 @@ SRF_TEST(large_message_does_not_hold_back_commands) {
   CHECK(run(5 * kMega, threshold) < 1.0);  // 통째로면 4 초
 #endif
 }
+
+namespace {
+using srf_engine::msgs::String;
+
+std::string text(std::size_t bytes) {  // 되풀이되지 않는 글: 자리가 바뀌거나 빠지면 다르다
+  const auto from = cloud(7, bytes);
+  return {from.data.begin(), from.data.end()};
+}
+// 부르고 걸린 시간 (초)과 까닭 ("" = 맞는 답)
+std::pair<double, std::string> timed_call(Context& context, const std::string& service, const std::string& request, const std::string& want) {
+  const auto start = std::chrono::steady_clock::now();
+  std::string why;
+  try {
+    if (context.services().call<String, String>(service, String{request}).data != want) why = "답이 다르다";
+  } catch (const std::exception& error) {
+    why = error.what();
+  }
+  return {std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), why};
+}
+}  // namespace
+
+// 서비스의 큰 요청 · 답: 가고 있는 동안은 rpc_timeout_sec 을 세지 않는다. 중계 App 이 다 받아 다시 보내는 동안도. 답이 없는 것 · 끊긴 것은 제때 실패한다
+SRF_TEST(large_service_waits_while_data_moves) {
+#ifdef __SANITIZE_THREAD__
+  const std::size_t size = 2 * kMega;
+#else
+  const std::size_t size = 6 * kMega;
+#endif
+  const std::string big = text(size);
+  for (const std::string token : {"", "a-token-long-enough-for-the-check"})
+    for (const bool relayed : {false, true}) {
+      auto options = robot_options();
+      options.network.token = token;
+      Context robot(options);
+      std::atomic<bool> leave{false};
+      auto get = robot.services().create_service<String, String>("get", [&](const String&) { return String{big}; });
+      auto put = robot.services().create_service<String, String>("put", [&](const String& got) { return String{got.data == big ? "ok" : "broken"}; });
+      auto never = robot.services().create_service<String, String>("never", [&](const String&) {
+        while (!leave) std::this_thread::sleep_for(5ms);
+        return String{};
+      });
+      SlowLink first(robot.peer_network()->port(), size / 2);  // 2 초쯤
+      Context::Options middle_options;
+      middle_options.network.name = "middle", middle_options.network.host = "127.0.0.1", middle_options.network.port = 0, middle_options.network.announce = false, middle_options.network.relay = true;
+      middle_options.network.add_server("127.0.0.1", first.port, token);
+      std::unique_ptr<Context> middle;
+      std::unique_ptr<SlowLink> second;
+      if (relayed) middle = std::make_unique<Context>(middle_options), second = std::make_unique<SlowLink>(middle->peer_network()->port(), size / 2);
+      Context::Options viewer_side;
+      viewer_side.network.name = "viewer", viewer_side.network.rpc_timeout_sec = 1.0;
+      viewer_side.network.add_server("127.0.0.1", relayed ? second->port : first.port, relayed ? "" : token);
+      if (relayed && !token.empty()) viewer_side.network.add_app("robot", token);
+      Context viewer(viewer_side);
+      CHECK(eventually([&] { return timed_call(viewer, "put", big.substr(0, 10), "broken").second.empty(); }, 10s));
+
+      const auto got = timed_call(viewer, "get", "", big);
+      CHECK_EQ(std::string(), got.second);
+      CHECK(got.first > 1.2);  // rpc_timeout_sec 보다 오래 걸렸다
+      const auto sent = timed_call(viewer, "put", big, "ok");
+      CHECK_EQ(std::string(), sent.second);
+      CHECK(sent.first > 1.2);
+
+      // 큰 답이 가는 동안 작은 부름은 그 뒤에 서지 않는다
+      std::pair<double, std::string> behind;
+      std::thread large([&] { behind = timed_call(viewer, "get", "", big); });
+      std::this_thread::sleep_for(300ms);
+      const auto small = timed_call(viewer, "put", "x", "broken");
+      CHECK_EQ(std::string(), small.second);
+      large.join();
+      CHECK_EQ(std::string(), behind.second);
+#ifndef __SANITIZE_THREAD__
+      CHECK(small.first < 0.8);
+#endif
+
+      // 가다가 끊겼다: 마지막 기척 뒤 rpc_timeout_sec 만
+      std::thread cut([&] { std::this_thread::sleep_for(700ms), first.cut(); });
+      const auto broken = timed_call(viewer, "get", "", big);
+      cut.join();
+      CHECK(!broken.second.empty() && broken.first < 3.5);
+
+      // 답이 아예 안 온다: 지금처럼 제때
+      CHECK(eventually([&] { return timed_call(viewer, "put", "x", "broken").second.empty(); }, 10s));
+      const auto silent = timed_call(viewer, "never", "", "");
+      leave = true;
+      CHECK(silent.second.ends_with(" timeout"));
+      CHECK(silent.first > 0.9 && silent.first < 1.8);
+    }
+}
+
+SRF_TEST(large_service_over_the_limit_says_so) {
+  auto options = robot_options();
+  options.network.max_message_size = kMega;
+  Context robot(options);
+  auto get = robot.services().create_service<String, String>("get", [&](const String&) { return String{text(2 * kMega)}; });
+  auto side = viewer_options("viewer", robot.peer_network()->port());
+  side.network.max_message_size = kMega;
+  Context viewer(side);
+  std::string why;
+  CHECK(eventually([&] { why = timed_call(viewer, "get", "", "").second; return why.find("max_message_size") != std::string::npos; }, 5s));
+  CHECK(timed_call(viewer, "get", text(2 * kMega), "").second.find("max_message_size") != std::string::npos);
+}

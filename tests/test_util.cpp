@@ -33,6 +33,7 @@ SRF_TEST(util_base64_round_trip) {
 
 SRF_TEST(util_hash_known_vectors) {
   // FIPS 180-4 "abc", RFC 4231 시험 2
+  CHECK_EQ(std::string("cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"), srf_engine::hash::hex(srf_engine::hash::sha256(std::string(1000000, 'a'))));  // FIPS 180-4 의 긴 예
   CHECK_EQ(std::string("a9993e364706816aba3e25717850c26c9cd0d89d"), srf_engine::hash::hex(srf_engine::hash::sha1("abc")));
   CHECK_EQ(std::string("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"),
            srf_engine::hash::hex(srf_engine::hash::sha256("abc")));

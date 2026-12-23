@@ -1,9 +1,26 @@
 #include "srf_engine/net/rpc_codec.hpp"
 
 #include "srf_engine/msgs.hpp"
+#include "srf_engine/msgs/nvblox_msgs.hpp"
 #include "srf_engine/net/topic_codec.hpp"
 
 namespace srf_engine::msgs::codec {
+
+namespace {
+// 토픽으로도 가는 메시지: 토픽 코덱을 그대로 쓴다 (형식 하나)
+template <class T>
+void like_the_topic(const char* name) {
+  net::register_rpc_codec<T>(
+      name, [name](net::RpcWriter& w, const T& value) { net::find_topic_type(name)->encode(w, &value); },
+      [name](net::RpcReader& r, T& value) {
+        const auto decoded = net::find_topic_type(name)->decode(r.rest(), r.remaining());
+        if (!decoded) return false;
+        value = *static_cast<const T*>(decoded.get());
+        r.skip(r.remaining());
+        return true;
+      });
+}
+}  // namespace
 
 void register_basic_rpc_codecs() {
   net::register_rpc_codec<msgs::Empty>(
@@ -24,21 +41,8 @@ void register_basic_rpc_codecs() {
         return true;
       });
 
-  // 지도 마커·구역 (map_marker/upsert·set 요청). 토픽 코덱을 그대로 쓴다 (형식 하나).
-  net::register_rpc_codec<msgs::MapMarkers>(
-      "srf_msgs/MapMarkers",
-      [](net::RpcWriter& w, const msgs::MapMarkers& value) {
-        net::find_topic_type("srf_msgs/MapMarkers")->encode(w, &value);
-      },
-      [](net::RpcReader& r, msgs::MapMarkers& value) {
-        const auto decoded = net::find_topic_type("srf_msgs/MapMarkers")->decode(r.rest(), r.remaining());
-        if (!decoded) {
-          return false;
-        }
-        value = *static_cast<const msgs::MapMarkers*>(decoded.get());
-        r.skip(r.remaining());
-        return true;
-      });
+  like_the_topic<msgs::MapMarkers>("srf_msgs/MapMarkers");      // 지도 마커·구역 (map_marker/upsert·set 요청)
+  like_the_topic<msgs::nvblox_msgs::Mesh>("nvblox_msgs/Mesh");  // 지금 쌓는 면 전체 (<노드>/get_mesh 의 답)
 
   net::register_rpc_codec<msgs::SetBoolRequest>(
       "std_srvs/SetBool_Request",

@@ -414,10 +414,14 @@ A type without a codec **still works locally**; if a remote peer subscribes to t
 ### 6.5 RPC envelope
 
 ```
-u32 request_id · u8 status (0 request · 1 ok · 2 error) · str request_type · str response_type ·
+u32 request_id · u8 status (0 request · 1 ok · 2 error · 3 still moving) · u8 packed · str request_type · str response_type ·
 u32 payload_len · payload (request/response message) · str error ·            (str = u32 length + bytes)
 u8 hops · u64 target App (0 = any owner) · u64 calling App · u8 tag length (0 or 28) · tag
 ```
+
+`packed` = 1: the payload is a zstd frame, under the same two settings as topics ([6.2b](#62b-compressed-peer-topic-type-9)) but without the rearranging. A payload of 1 MiB or more is first tried on 64 KiB from its middle and sent as it is when that saves less than 3 % (PNG, archives). `max_message_size` limits the unpacked size on both sides, the tag covers the unpacked payload, and an App in the middle passes the payload on without unpacking it (it unpacks only for a peer that has compression off).
+
+Measured on one PC (`compression_level` 0 → 1): a 111 MB `surface.ply` shrinks to 62 % and takes 0.72 → 1.34 s, so it saves time on links slower than about 500 Mbit/s; a 110 KB `map.pgm` shrinks to 7 %; 42 MB of PNG takes 0.27 → 0.25 s (noise). Round trip of a small call: 20 B and 900 B unchanged (0.03 ms), 2 KB 0.03 → 0.07 ms, 20 KB 0.05 → 0.25 ms.
 
 ### 6.6 Action events
 
@@ -643,12 +647,12 @@ sequenceDiagram
   PB->>S: check types → local call
   S-->>PB: response
   PB-->>PA: RpcResponse (request_id=42, status=ok)
-  PA-->>N: response (within rpc_timeout_sec, default 5 s)
+  PA-->>N: response (within rpc_timeout_sec of the last sign of life, default 5 s)
 ```
 
 - **Type safety**: request and response type names are sent along; if they don't match the receiver's service types, it returns a `service request type mismatch` error.
   If the response type isn't registered: `service response type is not registered`.
-- **Timeout**: `rpc_timeout_sec` (default 5 s). Raise it for slow services like an LLM (`srf service call … --timeout 60`).
+- **Timeout**: `rpc_timeout_sec` (default 5 s) without a sign of life. While a large request or answer (over `fragment_threshold`) is on its way or queued, also between Apps behind a relay, the sending App tells the waiting one every 0.2 s and the count starts again; when the link stalls or breaks the call fails `rpc_timeout_sec` later. A request or answer over `max_message_size` is refused with that reason. Raise it for slow services like an LLM (`srf service call … --timeout 60`).
   Late responses are silently dropped.
 - **Actions**: the same `ActionServer` / `ActionClient` API. On the network they travel as the `<action>/send_goal` and `<action>/cancel_goal` **services** +
   `<action>/_action/event` **event frames** (feedback, result). Each action name needs a registered codec (goal · feedback · result) to go remote.
@@ -726,12 +730,12 @@ flowchart TB
 | `receive_remap` | `{}` | remote topic name → local name |
 | `relay` | `false` | join the Apps connected to this one: pass on topics, subscriptions, services and actions between them. Off, this App talks only to its direct peers. `srf app run router` and a viewer with `--peer-port` turn it on ([section 9](#who-may-talk-to-whom--relay-relay_filter)) |
 | `relay_filter` | `[]` | with `relay`: pass on only when the sending or the receiving App is in this list (`"viz"`, `"viz#e2a643"`, `"#e2a643"`, or a regular expression for the whole name: `"/robot.*/"`). Empty = all |
-| `rpc_timeout_sec` | `5.0` | how long to wait for a remote service response |
+| `rpc_timeout_sec` | `5.0` | how long to wait for a remote service without a sign of life; time in which a large request or answer is moving does not count |
 | `token` | `""` | this App's own token (32 characters or more): only what is confirmed with it is handled ([section 5](#end-to-end-what-an-app-with-a-token-accepts)) |
 | `apps` | `[]` | tokens of Apps reached through others: `add_app("pak", token)` |
 | `receive_from_known_apps` | `false` | for an App with a token that only shows things (the viewers set it): also receive topics confirmed only with the *sender's* token. Off, such topics reach only subscriptions that name the App |
-| `compression_level` | `1` (0 = off) | lossless compression of each topic body on the link, as a zstd level ([6.2b](#62b-compressed-peer-topic-type-9)). A link where either side has 0 is not compressed in either direction |
-| `compression_min_size` | `1024` | topic bodies smaller than this (bytes) are not compressed |
+| `compression_level` | `1` (0 = off) | lossless compression of each topic body and each service request or answer on the link, as a zstd level ([6.2b](#62b-compressed-peer-topic-type-9)). A link where either side has 0 is not compressed in either direction |
+| `compression_min_size` | `1024` | topic, request and answer bodies smaller than this (bytes) are not compressed |
 | `fragment_threshold` | `128 * 1024` | frames larger than this are split into 64 KiB fragments. `0` = only what does not fit in one frame |
 | `max_message_size` | 256 MiB | largest message sent or received, before packing. A larger one is not sent, with an error in the log and in `network/lost` on `diagnostics` |
 | `socket_send_buffer` | `0` (OS default) | kernel send buffer (e.g. `128 * 1024`; enable together with fragmenting) |

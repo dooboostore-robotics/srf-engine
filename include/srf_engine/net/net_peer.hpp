@@ -16,7 +16,7 @@ class Context;
 namespace srf_engine::net {
 
 // 피어 규격 번호. 프레임의 꼴이 바뀌면 올린다 — 다른 번호끼리는 붙지 않는다 (까닭과 역사: net_peer.cpp)
-inline constexpr int kPeerProtocolVersion = 15;
+inline constexpr int kPeerProtocolVersion = 16;
 // 토큰은 이보다 짧을 수 없다: 네트워크에서 엿본 확인 값으로 짧은 토큰은 하나씩 대입해 맞힐 수 있다 (만드는 법: openssl rand -hex 32)
 inline constexpr std::size_t kMinTokenLength = 32;
 
@@ -56,7 +56,7 @@ struct PeerNetworkOptions {
   // 예: teleop Viz의 cmd_vel → 로봇의 cmd_vel_teleop
   std::map<std::string, std::string> receive_remap;
 
-  // 원격 서비스 호출 타임아웃 (초).
+  // 원격 서비스를 불러 놓고 아무 기척이 없을 때 기다리는 끝 (초). 큰 요청 · 답이 (중계를 거쳐서라도) 가고 있는 동안은 세지 않는다: 그것이 멈춘 뒤부터 센다
   double rpc_timeout_sec = 5.0;
 
   // 이 App 에 붙은 App 들 사이를 잇는가 (토픽 · 구독 · 서비스 · 액션). 기본 끔 — 잇는 App (srf app run router, 다른 App 이 붙는 viz) 만 켠다.
@@ -69,10 +69,10 @@ struct PeerNetworkOptions {
   //   바로 붙은 이웃이 아니라 처음 보낸 App · 마지막 받는 App 으로 본다 — 중계 App 이 여럿 이어져 있어도 같다. id 는 App 을 다시 켜면 바뀐다.
   std::vector<std::string> relay_filter;
 
-  // 토픽 본문을 연결 위에서 압축한다 (무손실 — 받는 쪽이 원본 바이트 그대로 풀어 구독자에게 준다). 0 = 끔, 1~ = zstd 레벨. 기본 1: 점 · 화소는 앞손질을 해서 zlib 5 보다 작고 10 배쯤 빠르다.
+  // 토픽 본문과 서비스의 요청 · 답을 연결 위에서 압축한다 (무손실 — 받는 쪽이 원본 바이트 그대로 풀어 구독자에게 준다). 0 = 끔, 1~ = zstd 레벨. 기본 1: 점 · 화소는 앞손질을 해서 zlib 5 보다 작고 10 배쯤 빠르다.
   //   JPEG 처럼 이미 눌린 것과 작아지지 않는 것은 그대로 보낸다. 끈 쪽과의 연결은 양쪽 다 압축하지 않는다 (hello 의 pack=none). 중계는 눌린 그대로 넘긴다.
   int compression_level = 1;
-  std::size_t compression_min_size = 1024;  // 이보다 작은 본문은 압축하지 않는다 (바이트)
+  std::size_t compression_min_size = 1024;  // 이보다 작은 본문 (토픽 · 서비스의 요청과 답) 은 압축하지 않는다 (바이트)
 
   // 이 App 의 토큰 (선택). 비우면 누구나 붙고 누구의 것이나 처리한다. 두면
   //   - 이 토큰을 아는 App 만 붙는다.

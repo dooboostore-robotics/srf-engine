@@ -29,7 +29,7 @@ struct Mesh {
   std::vector<Index3D> block_indices;  // 번호 × block_size_m = 블록의 낮은 모서리
   std::vector<MeshBlock> blocks;       // block_indices 와 같은 차례
   bool clear = false;
-  std::uint32_t seq = 0;  // 원본에 없는 칸: 메시지마다 1 씩 는다. 건너뛰었으면 잃은 것이 있으니 전체를 다시 받는다 (0 = 안 쓴다)
+  std::uint32_t seq = 0;  // 원본에 없는 칸: 메시지마다 1 씩 는다. 건너뛰었으면 잃은 것이 있으니 내는 노드의 get_mesh 로 전체를 다시 받는다 — 그 답의 seq 까지가 답에 들어 있다 (0 = 안 쓴다)
 };
 
 // std_msgs 의 Float32MultiArray

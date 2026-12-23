@@ -252,3 +252,102 @@ SRF_TEST(packed_topics_pass_a_relay_and_a_broken_one_breaks_nothing) {
   CHECK_EQ(0, wrong.load());
   ::close(fd);
 }
+
+SRF_TEST(pack_body_restores_and_refuses) {
+  std::vector<std::uint8_t> small(1023, 1), noise(5000), body(1 << 20, 3);
+  for (auto& byte : noise) byte = static_cast<std::uint8_t>(random_word() >> 24);
+  for (auto* same : {&small, &noise}) {  // 작은 것 · 작아지지 않는 것은 그대로
+    const auto before = *same;
+    CHECK(!pack_body(*same, 1, 1024) && *same == before);
+  }
+  // 큰 것은 가운데를 맛본다: 거의 줄지 않을 것 (앞뒤만 비어 있는 잡음) 은 그대로
+  std::vector<std::uint8_t> file(4 << 20, 0);
+  for (std::size_t i = 1 << 16; i < file.size() - (1 << 16); ++i) file[i] = static_cast<std::uint8_t>(random_word() >> 24);
+  CHECK(!pack_body(file, 1, 1024));
+  auto off = body;
+  CHECK(!pack_body(off, 0, 1024));
+  auto packed = body;
+  CHECK(pack_body(packed, 1, 1024) && packed.size() < 1000);
+  auto back = packed;
+  CHECK(unpack_body(back, body.size()) && back == body);
+  auto large = packed;
+  CHECK(!unpack_body(large, body.size() - 1) && large == packed);  // 작은 압축본이 크게 풀리는 것
+  for (std::size_t size = 0; size < packed.size(); ++size) {
+    std::vector<std::uint8_t> cut(packed.begin(), packed.begin() + static_cast<std::ptrdiff_t>(size));
+    CHECK(!unpack_body(cut, kMaxMessage));
+  }
+  for (std::size_t at = 0; at < packed.size(); ++at) {
+    auto bad = packed;
+    bad[at] ^= 0x10;
+    CHECK(!unpack_body(bad, body.size()) || bad == body);
+  }
+}
+
+// 부르는 App → 가운데 App → 로봇. 가운데 App 의 상한이 본문보다 작다: 눌린 채로만, 풀지 않아야만 지나간다
+SRF_TEST(packed_services_pass_a_relay_unopened) {
+  const std::string big(1 << 20, 'z'), token = "a-token-long-enough-for-the-check";
+  for (const bool sealed : {false, true})
+    for (const int level : {1, 0}) {  // 0: 압축을 끈 App 에게는 가운데 App 이 풀어서 준다 (그때는 상한도 넉넉히)
+      auto robot_side = app("robot");
+      if (sealed) robot_side.network.token = token;
+      Context robot(robot_side);
+      std::atomic<int> right{0};
+      auto echo = robot.services().create_service<String, String>("echo", [&](const String& got) { right += got.data == big; return got; });
+      auto middle = app("hub");
+      middle.network.relay = true;
+      if (level > 0) middle.network.max_message_size = 100'000;
+      middle.network.add_server("127.0.0.1", robot.peer_network()->port(), sealed ? token : "");
+      Context hub(middle);
+      auto side = app("viz", hub.peer_network()->port(), level);
+      if (sealed) side.network.add_app("robot", token);
+      Context viz(side);
+      std::string why;
+      CHECK(eventually([&] {
+        try {
+          return viz.services().call<String, String>("echo", String{big}).data == big;
+        } catch (const std::exception& error) {
+          why = error.what();
+          return false;
+        }
+      }));
+      if (right == 0) std::puts(why.c_str());
+      CHECK(right > 0);
+    }
+  // 상한은 푼 크기로: 눌러서 작아져도 넘으면 부른 쪽이 까닭을 안다
+  auto limited = app("robot");
+  limited.network.max_message_size = big.size();
+  Context robot(limited);
+  auto get = robot.services().create_service<String, String>("get", [&](const String&) { return String{big + big}; });
+  Context viz(app("viz", robot.peer_network()->port()));
+  std::string why;
+  const auto fails = [&](const std::string& request) {
+    return eventually([&] {
+      try {
+        (void)viz.services().call<String, String>("get", String{request});
+        return false;
+      } catch (const std::exception& error) {
+        why = error.what();
+        return why.find("max_message_size") != std::string::npos;
+      }
+    });
+  };
+  CHECK(fails(""));         // 답이 크다
+  CHECK(fails(big + big));  // 요청이 크다: 받는 쪽이 풀지 않고 거절한다
+  // 작게 눌려 온 답이 부른 쪽의 상한보다 크게 풀린다: 부른 쪽이 풀지 않고 바로 까닭을 말한다
+  for (const std::string key : {std::string(), token}) {
+    auto open = app("robot");
+    open.network.token = key;
+    Context sender(open);
+    auto large = sender.services().create_service<String, String>("get", [&](const String& got) { return got.data.empty() ? String{big} : got; });
+    auto narrow = app("viz");
+    narrow.network.max_message_size = 100'000;
+    narrow.network.add_server("127.0.0.1", sender.peer_network()->port(), key);
+    Context caller(narrow);
+    CHECK(eventually([&] { try { return caller.services().call<String, String>("get", String{"x"}).data == "x"; } catch (const std::exception&) { return false; } }));
+    const auto start = std::chrono::steady_clock::now();
+    why.clear();
+    try { (void)caller.services().call<String, String>("get", String{}); } catch (const std::exception& error) { why = error.what(); }
+    CHECK(why.find("max_message_size") != std::string::npos);
+    CHECK(std::chrono::steady_clock::now() - start < 2s);  // 시간이 다 되어 끝난 것이 아니다
+  }
+}

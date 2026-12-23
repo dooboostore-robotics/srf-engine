@@ -50,6 +50,7 @@ Context::Context(Options options, std::uint64_t id)
       topics_(std::make_unique<TopicRegistry>(*executor_)),
       services_(std::make_unique<ServiceRegistry>()),
       timers_(std::make_unique<TimerManager>(*time_source_, *executor_)),
+      wall_timers_(std::make_unique<TimerManager>(wall_time_, *executor_)),
       parameters_(std::make_unique<ParameterManager>(std::move(options.parameters))),
       sensors_(std::make_unique<sensor::SensorManager>()) {
   net::check_app_name(name_);
@@ -118,6 +119,7 @@ void Context::shutdown() {
   }
   // 콜백이 더 이상 새 일을 만들지 못하게 한 뒤, 큐에 남은 실행을 기다린다.
   timers_->shutdown();
+  wall_timers_->shutdown();
   services_->shutdown();
   topics_->shutdown();
   executor_->join();

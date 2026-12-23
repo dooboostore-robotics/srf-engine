@@ -147,6 +147,13 @@ class Node {
     timers_.push_back(timer);
     return timer;
   }
+  // ROS 2 create_wall_timer: App 의 시계가 멈추거나 (녹화 재생이 끝났다 · 시뮬을 세웠다) 빨리 가도 벽시계로 돈다. 화면 · 파일처럼 시뮬 시간과 상관없는 일에
+  Timer create_wall_timer(double period, std::function<void()> callback,
+                          CallbackGroup group = CallbackGroup::MutuallyExclusive) {
+    Timer timer = context_.wall_timers().create(period, std::move(callback), name_, strand_for(group));
+    timers_.push_back(timer);
+    return timer;
+  }
 
   template <class Req, class Res>
   ServiceServer create_service(const std::string& service_name, std::function<Res(const Req&)> handler) {
