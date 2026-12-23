@@ -55,7 +55,7 @@ auto aggregator = std::make_unique<srf_engine::nodes::DiagnosticAggregatorNode>(
 
 ## Related
 
-- [twist_mux](twist_mux.md) · [Built-in nodes](README.md)
+- [Built-in nodes](README.md)
 
 ## Source
 

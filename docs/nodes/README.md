@@ -57,7 +57,7 @@ flowchart LR
 | Node | Default name | Summary |
 |---|---|---|
 | [navigator](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/navigator.md) (srf-nav) | `navigator` | Lightweight navigation: plans to `goal_pose` with A*, follows the path, and publishes `cmd_vel_nav` |
-| [twist_mux](twist_mux.md) | `twist_mux` | Passes only the highest-priority live velocity command; locks can block |
+| [twist_mux](https://github.com/dooboostore-robotics/srf-mux/blob/main/docs/twist_mux.md) (srf-mux) | `twist_mux` | Passes only the highest-priority live velocity command; locks can block |
 | [diagnostic_aggregator](diagnostic_aggregator.md) | `diagnostic_aggregator` | Gathers `diagnostics` (one status per node, plus drivers) into `diagnostics_agg` and `diagnostics_toplevel_state`, marks silent ones STALE (ROS diagnostic_aggregator) |
 | [velocity_smoother](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/velocity_smoother.md) (srf-nav) | `velocity_smoother` | Smooths commands within velocity and acceleration limits; outputs zero when input stops |
 | [system_agent](https://github.com/dooboostore-robotics/srf-system-agent#readme) (srf-system-agent) | `system_agent` | Publishes machine CPU, RAM, swap, temperature, GPU, and this process's CPU and RSS on `diagnostics` (`Resources`) |
@@ -72,7 +72,7 @@ flowchart LR
 
 ### Larger packages (separate docs)
 
-Nodes marked (srf-nav), (srf-manipulation), (srf-cartographer), (srf-map), (srf-scheduler) or (srf-system-agent) live in those repos and link as `srf_nav::srf_nav` / `srf_manipulation::srf_manipulation` / `srf_cartographer::srf_cartographer` / `srf_map::srf_map` / `srf_scheduler::srf_scheduler` / `srf_system_agent::srf_system_agent`; the rest are in `srf_engine::srf_engine`.
+Nodes marked (srf-nav), (srf-manipulation), (srf-cartographer), (srf-map), (srf-scheduler), (srf-mux) or (srf-system-agent) live in those repos and link as `srf_nav::srf_nav` / `srf_manipulation::srf_manipulation` / `srf_cartographer::srf_cartographer` / `srf_map::srf_map` / `srf_scheduler::srf_scheduler` / `srf_mux::srf_mux` / `srf_system_agent::srf_system_agent`; the rest are in `srf_engine::srf_engine`.
 
 | Package | Contents |
 |---|---|

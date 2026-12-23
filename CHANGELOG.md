@@ -37,6 +37,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Removed
 
+- The command muxes moved out to [srf-mux](https://github.com/dooboostore-robotics/srf-mux) (`srf_mux::srf_mux`): `TwistMuxNode`, `JointStateMuxNode` and their base `MuxNode` (now `srf_mux::`, headers `srf_mux/nodes/`), their tests and the twist_mux doc. Node names, topics and parameters are unchanged.
 - `benchmarks/` (`srf_perf`, the ROS 2 comparison and its results), `docs/benchmarks.md` and the `SRF_BUILD_BENCH` option. Benchmarks come back once the engine is further along.
 
 ### Changed

@@ -15,8 +15,6 @@
 #include "srf_engine/math.hpp"
 #include "srf_engine/action.hpp"
 #include "srf_engine/nodes/diagnostic_aggregator_node.hpp"
-#include "srf_engine/nodes/twist_mux_node.hpp"
-#include "srf_engine/nodes/joint_state_mux_node.hpp"
 #include "srf_engine/msgs.hpp"
 #include "srf_engine/msgs/rcl_interfaces.hpp"
 #include "srf_engine/parameter_rpc.hpp"
@@ -124,26 +122,6 @@ SRF_TEST(node_parameter_services) {
   CHECK(!bad_response.results[0].successful);
 }
 
-SRF_TEST(twist_mux_priority_timeout_and_forwarding) {
-  srf_engine::Context::Options options;
-  options.time_source = std::make_shared<srf_engine::SimulatedTimeSource>();
-  srf_engine::Context context(options);
-  srf_engine::nodes::TwistMuxNode mux(context, "mux",
-                             {{"topics", std::vector<std::string>{"teleop"}},
-                              {"cmd_vel_out", std::string("cmd_vel")}});
-  srf_engine::msgs::Twist received;
-  bool got = false;
-  srf_engine::Node monitor(context, "mux_monitor");
-  monitor.subscribe<srf_engine::msgs::Twist>("cmd_vel", [&](const srf_engine::msgs::Twist& twist) {
-    received = twist;
-    got = true;
-  });
-  monitor.publish("cmd_vel_teleop", srf_engine::msgs::Twist{{0.2, 0.0, 0.0}, {0.0, 0.0, 0.5}});
-  CHECK(got);
-  CHECK_NEAR(0.2, received.linear.x, 1e-12);
-  CHECK_NEAR(0.5, received.angular.z, 1e-12);
-}
-
 namespace {
 
 struct RecordingBridge : srf_engine::Extension {
@@ -227,26 +205,6 @@ SRF_TEST(log_records_caller_location_and_throttles) {
   clock->set(1.5);
   node.logger().warn_throttle(1.0, "throttled");
   CHECK_EQ(4u, logs.size());
-}
-
-SRF_TEST(joint_state_mux_priority) {
-  srf_engine::Context::Options options;
-  options.time_source = std::make_shared<srf_engine::SimulatedTimeSource>();
-  srf_engine::Context context(options);
-  srf_engine::nodes::JointStateMuxNode mux(context, "joint_state_mux");
-  std::vector<double> received;
-  srf_engine::Node monitor(context, "joint_mux_monitor");
-  monitor.subscribe<srf_engine::msgs::JointState>("arm_joint_command", [&](const srf_engine::msgs::JointState& m) { received = m.position; });
-  srf_engine::msgs::JointState moveit, teleop;
-  moveit.position = {0.1};
-  teleop.position = {0.9};
-  monitor.publish("arm_joint_command_moveit", moveit);
-  CHECK(received.size() == 1 && std::abs(received[0] - 0.1) < 1e-12);
-  monitor.publish("arm_joint_command_teleop", teleop);  // 손 조작 (100) 이 MoveIt (10) 을 이긴다
-  CHECK(std::abs(received[0] - 0.9) < 1e-12);
-  monitor.publish("arm_joint_command_moveit", moveit);  // 손 조작이 살아 있는 동안 MoveIt 은 막힌다
-  CHECK(std::abs(received[0] - 0.9) < 1e-12);
-  CHECK_EQ(std::string("teleop"), mux.active());
 }
 
 namespace {
