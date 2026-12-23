@@ -88,9 +88,13 @@ SRF_TEST(cloud_io_ply_holds_faces_next_to_the_points) {
   CHECK(!read_ply(path, p, c, &mesh));  // 없는 점을 가리키는 면
   CHECK(write_ply(path, cloud, {triangles, 1}));  // 마지막 면은 채운 것: 그 면만 쓰는 꼭짓점 (4) 은 점으로 치지 않는다
   CHECK(read_ply(path, p, c, &mesh));
-  CHECK(p == points && mesh.triangles == triangles && mesh.filled == 1);
+  CHECK(p == points && mesh.triangles == triangles && mesh.filled == 1 && mesh.fill.empty());
+  CHECK((read_ply_faces(path) == PlyFaces{3, true, ""}));  // 무엇으로 채웠는지 안 적은 옛 파일
   CHECK(read_ply(path, p, c));
   CHECK((p.size() == 4 && c.size() == 4 && p == std::vector<std::array<float, 3>>(points.begin(), points.begin() + 4)));
+  CHECK(write_ply(path, cloud, {triangles, 0, "0.3"}));  // 채우라고 했는데 채울 구멍이 없었다
+  CHECK((read_ply_faces(path) == PlyFaces{3, false, "0.3"}));
+  CHECK(read_ply(path, p, c, &mesh) && mesh.fill == "0.3");
   CHECK(write_ply(path, cloud, {triangles, 1}, 4));  // 점은 하나, 나머지는 면의 꼭짓점
   CHECK(read_ply(path, p, c));
   CHECK(p.size() == 1 && c.size() == 1 && p[0] == points[0]);

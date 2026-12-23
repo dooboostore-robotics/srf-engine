@@ -1,11 +1,52 @@
 #include "srf_engine/msgs/nvblox_msgs.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <map>
 #include <stdexcept>
 #include <unordered_map>
+#include <utility>
 
 namespace srf_engine::msgs::nvblox_msgs {
+
+namespace {
+// 채운 삼각형마다 그것이 든 조각의 지름 (담는 공 — fill_holes 가 고리를 재는 법과 같다) → 색의 a × 255
+std::vector<std::uint8_t> hole_sizes(const std::vector<std::array<float, 3>>& vertices, const std::vector<std::array<std::uint32_t, 3>>& triangles, std::size_t filled) {
+  const std::size_t first = triangles.size() - filled;
+  std::vector<std::pair<std::uint64_t, std::uint32_t>> edges;  // 모서리 (작은 번호 · 큰 번호), 채운 삼각형
+  edges.reserve(filled * 3);
+  std::vector<std::uint32_t> parent(filled);
+  for (std::uint32_t t = 0; t < filled; ++t) {
+    parent[t] = t;
+    const auto& v = triangles[first + t];
+    for (std::size_t k = 0; k < 3; ++k) edges.emplace_back(std::uint64_t{std::min(v[k], v[(k + 1) % 3])} << 32 | std::max(v[k], v[(k + 1) % 3]), t);
+  }
+  std::sort(edges.begin(), edges.end());
+  const auto root = [&parent](std::uint32_t t) {
+    while (parent[t] != t) t = parent[t] = parent[parent[t]];
+    return t;
+  };
+  for (std::size_t i = 1; i < edges.size(); ++i)
+    if (edges[i].first == edges[i - 1].first) parent[root(edges[i].second)] = root(edges[i - 1].second);
+  struct Piece {
+    std::array<float, 3> low{1e30F, 1e30F, 1e30F}, high{-1e30F, -1e30F, -1e30F};
+    double radius = 0.0;
+  };
+  std::vector<Piece> pieces(filled);
+  for (std::uint32_t t = 0; t < filled; ++t)
+    for (auto& piece = pieces[root(t)]; const auto i : triangles[first + t])
+      for (std::size_t k = 0; k < 3; ++k) piece.low[k] = std::min(piece.low[k], vertices[i][k]), piece.high[k] = std::max(piece.high[k], vertices[i][k]);
+  for (std::uint32_t t = 0; t < filled; ++t)
+    for (auto& piece = pieces[root(t)]; const auto i : triangles[first + t]) {
+      const auto off = [&](std::size_t k) { return vertices[i][k] - 0.5 * (double{piece.low[k]} + piece.high[k]); };
+      piece.radius = std::max(piece.radius, std::hypot(off(0), off(1), off(2)));
+    }
+  std::vector<std::uint8_t> out(filled);
+  for (std::uint32_t t = 0; t < filled; ++t)  // 1 cm – 10 m 를 100 단계로 (한 단계 7 %, 올림)
+    out[t] = static_cast<std::uint8_t>(std::clamp(2.0 + std::ceil(100.0 * std::log10(std::max(2.0 * pieces[root(t)].radius, 0.01) / 0.01) / 3.0 - 1e-6), 2.0, 102.0));
+  return out;
+}
+}  // namespace
 
 Mesh make_mesh(const std::vector<std::array<float, 3>>& vertices, const std::vector<std::array<float, 3>>& normals, const std::vector<std::array<std::uint8_t, 3>>& colors,
                const std::vector<std::array<std::uint32_t, 3>>& triangles, std::size_t filled, float block_size_m, const std::string& frame_id, double stamp, bool loaded) {
@@ -25,16 +66,18 @@ Mesh make_mesh(const std::vector<std::array<float, 3>>& vertices, const std::vec
   mesh.block_size_m = block_size_m;
   mesh.clear = true;
   mesh.block_indices.reserve(parts.size()), mesh.blocks.reserve(parts.size());
-  std::unordered_map<std::uint64_t, std::int32_t> local;  // 꼭짓점 번호 × 2 + 채운 면인가
+  const auto sizes = loaded ? hole_sizes(vertices, triangles, filled) : std::vector<std::uint8_t>{};
+  std::unordered_map<std::uint64_t, std::int32_t> local;  // 꼭짓점 번호 × 256 + 면의 종류 (0 = 본 면)
   for (const auto& [key, part] : parts) {
     MeshBlock block;
     local.clear();
     block.triangles.reserve(part.size() * 3);
     for (const auto t : part) {
       const bool made = t >= triangles.size() - filled;
-      const float alpha = loaded ? (made ? 0.4F : 0.9F) : (made ? 0.5F : 1.0F);
+      const std::uint8_t kind = !made ? 0 : loaded ? sizes[t - (triangles.size() - filled)] : 1;
+      const float alpha = loaded ? (made ? static_cast<float>(kind) / 255.0F : 0.9F) : (made ? 0.5F : 1.0F);
       for (const auto i : triangles[t]) {
-        const auto [at, fresh] = local.emplace(std::uint64_t{i} * 2 + (made ? 1 : 0), static_cast<std::int32_t>(block.vertices.size()));
+        const auto [at, fresh] = local.emplace(std::uint64_t{i} * 256 + kind, static_cast<std::int32_t>(block.vertices.size()));
         if (fresh) {
           block.vertices.push_back({vertices[i][0], vertices[i][1], vertices[i][2]});
           if (!normals.empty()) block.normals.push_back({normals[i][0], normals[i][1], normals[i][2]});

@@ -9,7 +9,7 @@
 
 namespace srf_engine::net {
 
-constexpr std::size_t kQosHeaderSize = 39;  // 피어 토픽 본문 앞의 머리 (net_peer.cpp). 압축해도 그대로 둔다: 보내기 큐 · 중계가 풀지 않고 읽는다
+constexpr std::size_t kQosHeaderSize = 43;  // 피어 토픽 본문 앞의 머리 (net_peer.cpp). 압축해도 그대로 둔다: 보내기 큐 · 중계가 풀지 않고 읽는다
 
 // kFramePeerTopic → kFramePeerTopicPacked. 본문이 min_size 보다 작거나, 이미 눌린 것 (JPEG) 이거나, 작아지지 않으면 받은 프레임 그대로
 [[nodiscard]] std::shared_ptr<const Frame> pack_frame(const std::shared_ptr<const Frame>& frame, int level, std::size_t min_size);

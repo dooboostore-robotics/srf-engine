@@ -16,7 +16,7 @@ class Context;
 namespace srf_engine::net {
 
 // 피어 규격 번호. 프레임의 꼴이 바뀌면 올린다 — 다른 번호끼리는 붙지 않는다 (까닭과 역사: net_peer.cpp)
-inline constexpr int kPeerProtocolVersion = 13;
+inline constexpr int kPeerProtocolVersion = 14;
 // 토큰은 이보다 짧을 수 없다: 네트워크에서 엿본 확인 값으로 짧은 토큰은 하나씩 대입해 맞힐 수 있다 (만드는 법: openssl rand -hex 32)
 inline constexpr std::size_t kMinTokenLength = 32;
 

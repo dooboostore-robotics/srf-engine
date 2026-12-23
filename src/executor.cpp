@@ -40,11 +40,25 @@ void Executor::post(std::function<void()> task) {
       return;
     }
     tasks_.push(std::move(task));
+    waiting_.store(tasks_.size(), std::memory_order_relaxed);
     wake = sleeping_ > 0;  // 깨어 있는 워커는 큐를 다시 보므로 깨울 필요가 없다
   }
   if (wake) {
     work_cv_.notify_one();
   }
+}
+
+bool Executor::yield(std::function<void()> task) {
+  if (!waiting()) {
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (stopping_ || tasks_.empty()) {
+    return false;
+  }
+  tasks_.push(std::move(task));  // 깨우지 않는다: 부른 워커가 돌아가서 줄의 앞을 집는다
+  waiting_.store(tasks_.size(), std::memory_order_relaxed);
+  return true;
 }
 
 void Executor::join() {
@@ -98,6 +112,7 @@ void Executor::worker_loop() {
       }
       task = std::move(tasks_.front());
       tasks_.pop();
+      waiting_.store(tasks_.size(), std::memory_order_relaxed);
       ++running_;
     }
     try {
@@ -134,6 +149,14 @@ void Strand::post(std::function<void()> task) {
   } else {
     executor_.post([self = shared_from_this()] { self->drain(); });
   }
+}
+
+bool Strand::waiting() const {
+  if (executor_.waiting()) {
+    return true;
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  return !queue_.empty();
 }
 
 thread_local const Strand* Strand::running_strand_ = nullptr;
@@ -173,7 +196,7 @@ bool Strand::try_run(const std::function<void()>& task) {
 }
 
 void Strand::drain() {
-  for (;;) {
+  for (bool first = true;; first = false) {
     std::function<void()> task;
     {
       std::lock_guard<std::mutex> lock(mutex_);
@@ -181,6 +204,9 @@ void Strand::drain() {
         running_ = false;
         idle_cv_.notify_all();
         return;
+      }
+      if (!first && executor_.waiting() && executor_.yield([self = shared_from_this()] { self->drain(); })) {
+        return;  // running_ 은 그대로: 이 줄은 아직 실행 중이다
       }
       task = std::move(queue_.front());
       queue_.pop_front();

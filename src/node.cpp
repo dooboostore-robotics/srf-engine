@@ -1,6 +1,9 @@
 #include "srf_engine/node.hpp"
 
+#include <cxxabi.h>
+
 #include <algorithm>
+#include <cstdlib>
 #include <exception>
 #include <optional>
 
@@ -55,7 +58,18 @@ std::string switch_name(const std::string& node, std::string topic) {
 }
 }  // namespace
 
+void Node::note_class() {
+  const std::type_info& type = typeid(*this);
+  const std::type_info* known = class_.load(std::memory_order_acquire);
+  if (known != nullptr && (*known == type || type == typeid(Node))) return;  // 소멸 중에는 다시 Node 로 보인다
+  int status = 0;
+  const std::unique_ptr<char, decltype(&std::free)> name(abi::__cxa_demangle(type.name(), nullptr, nullptr, &status), &std::free);
+  context_.topics().set_node_class(name_, status == 0 && name ? name.get() : type.name());
+  class_.store(&type, std::memory_order_release);
+}
+
 void Node::record_publisher(const std::string& topic, const std::string& resolved, std::string_view type) {
+  note_class();
   {
     std::lock_guard<std::mutex> lock(interfaces_mutex_);
     for (const auto& known : interfaces_) if (known.name == resolved && known.kind == "publisher") return;
@@ -162,7 +176,8 @@ msgs::DiagnosticStatus Node::diagnostic_status() const {
 }
 
 void Node::keep_subscription(std::shared_ptr<detail::SubscriptionBase> subscription) {
-  subscription->set_node(name_);
+  note_class();
+  subscription->set_node(context_.topics().node_cell(name_));
   std::lock_guard<std::mutex> lock(interfaces_mutex_);
   subscriptions_.push_back(std::move(subscription));
 }

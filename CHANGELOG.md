@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Who published a message, down to the node: `net::message_origin()` returns `{id, name, node, node_class}` in topic callbacks, also for messages of this App and through relays. `TopicEndpoint::node_class` and `topic_detail` name the class of every publisher and subscription, and `ActionServer` / `ActionClient` made with a node name it. Costs 4 bytes per message; names travel once. Peer protocol v14: build all Apps from the same version.
 - `write_ply` / `read_ply` hold faces next to the points (`PlyMesh`, filled faces marked), and `keyframe_cloud_io.hpp` reads and writes `keyframe_clouds.bin`, the clouds and sensor poses of a map's keyframes. `ply_has_faces` reads only the header. Constant `MAP_MESH_LOADED_TOPIC_NAME`, `msgs::nvblox_msgs::split_mesh`.
 - Giving a number or bool to a text parameter now says how to fix it: `… — 글이니 따옴표로 감싼다: '0.15'` (quote it in yaml).
 - Every topic a node publishes can be switched off and on while it runs, with a bool parameter of that node (`enable_<topic>`, `publish_tf`) through the standard `<node>/set_parameters`. `Node::switch_topic` sets its name, first value and behaviour, `Node::publishes` lets a node skip work, and `topic_detail` reports the parameter and state.
@@ -43,6 +44,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Functions given to `TopicRegistry::add_publish_hook` take one more argument, a `const detail::Delivery&` with the sender.
 - `PeerNetworkOptions::token` is this App's own. It is no longer used for servers this App connects to: give each its own.
 - `DiffDriveController` publishes `odom` and `tf` through switches (`<controller>.enable_odom`, `<controller>.publish_tf`).
 - `to_json` of the built-in message types follows the message definition: a byte array is `"data": "<921600 bytes>"` (was `data_bytes`), `Odometry` has `pose.pose` / `twist.twist` with their covariances, and `Imu` covariances, `PointCloud2` `fields`, `row_step`, `is_bigendian`, `is_dense` and `map_load_time` are no longer missing. `net::json_bytes(size)` writes a byte array for user types.
@@ -64,6 +66,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A subscription whose callback is slower than its messages kept its node (and an executor thread) to itself: other subscriptions, timers and services of the node never ran. After each callback it now goes to the end of the line when something else waits, one at a time like the ROS 2 executor.
+- Destroying a node inside a running Context while one of its callbacks was running could touch members already freed: `diagnostic_aggregator` now waits for its callbacks first.
+- A message published inside a callback for another App's message (`executor_threads` 0) was given to subscribers of the same App as if that other App had sent it.
 - Peer links: the hello is queued before the read thread starts. On a busy machine the read thread could answer the peer's hello first, so another frame went out ahead of ours and the peer refused the link ("no protocol version") — it reconnected a second later.
 - `ResourceMonitor`: closing a terminal no longer deadlocks — the pty is closed before waiting for the shell (on macOS a dying shell blocks in exit until the pty's unread output drains, which stalled every timer and service). `terminal_idle_s` is now a node parameter. `serial.cpp` includes `<cstdint>` (failed to build with GCC).
 

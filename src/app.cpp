@@ -37,6 +37,7 @@ App::App(NodeCreate node_create, Context::Options options, Extensions extensions
     }
     if (node_create) {
       nodes_ = node_create(*context_);
+      for (const auto& node : nodes_) if (node) node->note_class();
     }
     for (auto& extension : extensions_) {
       extension->ready();

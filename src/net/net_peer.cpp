@@ -83,6 +83,7 @@ constexpr std::uint8_t kPeerControl = kFramePeerControl;
 // v12: 토큰을 바로 쓰지 않고 쓰임마다 다른 키로 갈라 쓴다. 붙어 온 쪽이 먼저 토큰을 안다는 것을 보인다
 //   · 토큰 있는 App 과 끝에서 끝까지 확인하는 세션 (session.hpp). 받는 App 을 적은 토픽은 "토픽\\0" 뒤에 App 마다 id 와 도장
 // v13: 본문 압축이 zlib 에서 앞손질 + zstd 로 (pack.hpp). 중계는 풀지 않고 넘긴다. depth 를 따로 누르지 않는다
+// v14: 토픽 머리 끝에 낸 노드의 번호 (u32). 번호의 이름 · 클래스는 __nodes 로 한 번
 //   지금 값은 kPeerProtocolVersion (net_peer.hpp)
 constexpr int kMaxHops = 8;  // 이보다 먼 구독 · 서비스는 광고하지 않고, RPC 는 이만큼 넘게 중계하지 않는다 (고리에서 사라진 것이 계속 돌지 않게)
 constexpr std::size_t kMaxPendingPerHost = 4;  // 한 주소에서 핸드셰이크 중인 연결 상한 (한 곳이 전체 상한을 다 쥐지 않게)
@@ -127,23 +128,26 @@ thread_local std::string t_origin_topic;
 thread_local std::uint32_t t_origin_seq = 0;
 
 struct ReceiveGuard {
-  ReceiveGuard(const void* peer, std::string topic, std::uint64_t origin = 0, std::uint32_t seq = 0)
-      : previous_peer(t_origin_peer), previous_topic(t_origin_topic), previous_id(detail::receiving_origin()), previous_seq(t_origin_seq) {
+  ReceiveGuard(const void* peer, std::string topic, std::uint64_t origin = 0, std::uint32_t seq = 0, const detail::NodeName* node = nullptr)
+      : previous_peer(t_origin_peer), previous_topic(t_origin_topic), previous_id(detail::receiving_origin()), previous_seq(t_origin_seq), previous_node(detail::receiving_node()) {
     t_origin_peer = peer;
     t_origin_topic = std::move(topic);
     detail::receiving_origin() = origin;
+    detail::receiving_node() = node;
     t_origin_seq = seq;
   }
   ~ReceiveGuard() {
     t_origin_peer = previous_peer;
     t_origin_topic = previous_topic;
     detail::receiving_origin() = previous_id;
+    detail::receiving_node() = previous_node;
     t_origin_seq = previous_seq;
   }
   const void* previous_peer;
   std::string previous_topic;
   std::uint64_t previous_id;
   std::uint32_t previous_seq;
+  const detail::NodeName* previous_node;
 };
 
 std::string endpoint_text(const std::string& host, std::uint16_t port) {
@@ -256,7 +260,7 @@ std::string join_lines(const std::vector<std::string>& lines) {
   return out;
 }
 
-void write_qos(RpcWriter& writer, QoS qos, std::uint64_t origin, std::uint32_t seq, double sent) {
+void write_qos(RpcWriter& writer, QoS qos, std::uint64_t origin, std::uint32_t seq, double sent, std::uint32_t node) {
   const std::size_t depth = qos.depth.value_or(0);
   writer.u16(static_cast<std::uint16_t>(depth > 0xFFFFu ? 0xFFFFu : depth));
   writer.u8(qos.latched() ? 1U : 0U);
@@ -266,6 +270,7 @@ void write_qos(RpcWriter& writer, QoS qos, std::uint64_t origin, std::uint32_t s
   writer.f64(sent);
   writer.f64(qos.lifespan);
   writer.f64(qos.deadline);
+  writer.u32(node);
 }
 
 // 헤더의 origin·seq (little endian, write_qos 와 같은 순서)
@@ -294,6 +299,12 @@ QoS read_qos(const Frame& frame) {
 double read_sent(const Frame& frame) {
   RpcReader reader(frame.payload.data() + 15, sizeof(double));
   return reader.f64();
+}
+
+// 낸 노드의 번호 (보낸 App 이 붙인 것 — __nodes). 0 = 노드 없이 냈다
+std::uint32_t read_node(const Frame& frame) {
+  RpcReader reader(frame.payload.data() + kQosHeaderSize - sizeof(std::uint32_t), sizeof(std::uint32_t));
+  return reader.u32();
 }
 
 // 보내기 큐에 같은 토픽을 몇 개까지 둘지 = 발행자 depth (KEEP_LAST). 0이면 제한 없음.
@@ -693,8 +704,8 @@ struct PeerNetwork::Impl {
     }
     if (!options.relay && !relay_filter.empty()) system_log(LogLevel::Warn, "srf.net", "relay 가 꺼져 있어 relay_filter 를 쓰지 않는다");
     publish_hook_id = context.topics().add_publish_hook([this](const std::string& topic, std::type_index type,
-                                             const std::shared_ptr<const void>& message, QoS qos) {
-      on_publish(topic, type, message, qos);
+                                             const std::shared_ptr<const void>& message, QoS qos, const srf_engine::detail::Delivery& delivery) {
+      on_publish(topic, type, message, qos, delivery);
     });
     context.topics().set_subscription_hook([this] { update_subscriptions(); });
     context.topics().set_remote_subscriptions([this](const std::string& topic) { return advertised_by(topic.c_str()).size(); });
@@ -1765,7 +1776,14 @@ struct PeerNetwork::Impl {
     if (!peer.hello_ok || (!peer.token.empty() && !peer.auth_ok) || peer.ready.load()) {
       return;
     }
-    peer.ready = true;
+    {  // ready 보다 먼저 보낸다: 이 peer 로 가는 토픽은 ready 다음이라, 노드 번호의 뜻이 늘 프레임보다 앞선다
+      std::lock_guard<std::mutex> lock(nodes_mutex);
+      std::string nodes;
+      for (const auto& [node, number] : my_nodes) nodes += node_line(origin_id, number, *node);
+      for (const auto& [key, node] : other_nodes) nodes += node_line(key.first, key.second, *node);
+      if (!nodes.empty()) send_control(peer, "__nodes", nodes);
+      peer.ready = true;
+    }
     detail::remember_app(peer.remote_id, peer.remote_name);  // 인증이 끝난 뒤에만 (인증 전 hello 로 이름표를 덮거나 늘리지 못하게)
     system_log(LogLevel::Info, "srf.net", "%s 연결됨%s", peer.endpoint.c_str(),
                peer.token.empty() ? "" : " (토큰 인증)");
@@ -1901,6 +1919,56 @@ struct PeerNetwork::Impl {
       }
     }
     for (const auto id : gone) context.topics().forget_origin(id);
+    std::lock_guard<std::mutex> lock(nodes_mutex);
+    std::erase_if(other_nodes, [&](const auto& entry) { return gone.count(entry.first.first) != 0; });
+  }
+
+  // ---- 노드 이름표 (__nodes: "App id\t번호\t노드\t클래스" 줄들) ----
+  // 토픽 프레임은 낸 노드를 번호로만 싣는다. 번호는 그 App 이 1 부터 붙이고 다시 쓰지 않으며, 뜻은 처음 쓰기 전과 연결될 때 한 번 알린다.
+  //   이름표를 보내는 일은 모두 nodes_mutex 안에서: 번호를 아는 스레드가 이름표보다 먼저 프레임을 보내지 않게
+  static constexpr std::size_t kMaxKnownNodes = 16384, kMaxNodeText = 256;  // 상대가 주는 것이라 묶는다 (넘으면 이름 없이 받는다)
+  std::mutex nodes_mutex;  // 아래 둘. 이 안에서 peers_mutex 를 잡는다 (거꾸로는 안 된다)
+  std::unordered_map<const detail::NodeName*, std::uint32_t> my_nodes;
+  std::map<std::pair<std::uint64_t, std::uint32_t>, const detail::NodeName*> other_nodes;  // (App, 번호) →
+
+  static std::string node_line(std::uint64_t app, std::uint32_t number, const detail::NodeName& node) {
+    return hex_id(app) + "\t" + std::to_string(number) + "\t" + node.node + "\t" + node.node_class + "\n";
+  }
+
+  // 이 App 이 내는 메시지에 실을 노드 번호. 다른 App 의 것을 다시 내는 것 (srf topic relay) 은 0: 이 App 의 노드가 아니다
+  std::uint32_t node_number(const srf_engine::detail::Delivery& delivery) {
+    if (delivery.origin != 0 || delivery.node == nullptr) return 0;
+    std::lock_guard<std::mutex> lock(nodes_mutex);
+    const auto [entry, added] = my_nodes.try_emplace(delivery.node, static_cast<std::uint32_t>(my_nodes.size() + 1));
+    if (added) send_to_others("__nodes", node_line(origin_id, entry->second, *delivery.node), nullptr);
+    return entry->second;
+  }
+
+  const detail::NodeName* node_from(std::uint64_t app, std::uint32_t number) {
+    if (number == 0) return nullptr;
+    std::lock_guard<std::mutex> lock(nodes_mutex);
+    const auto found = other_nodes.find({app, number});
+    return found == other_nodes.end() ? nullptr : found->second;
+  }
+
+  // 받은 __nodes: 처음 듣는 것만 기억하고 다른 peer 들에게 잇는다 (고리에서도 끝난다). 정해진 번호의 뜻은 바꾸지 않는다
+  void on_nodes(const Peer& from, const std::string& text) {
+    std::lock_guard<std::mutex> lock(nodes_mutex);
+    std::string fresh;
+    for (const auto& line : split_lines(text)) {
+      const std::size_t tab = line.find('\t');
+      const std::size_t tab2 = tab == std::string::npos ? tab : line.find('\t', tab + 1);
+      const std::size_t tab3 = tab2 == std::string::npos ? tab2 : line.find('\t', tab2 + 1);
+      if (tab3 == std::string::npos) continue;
+      const std::uint64_t app = std::strtoull(line.c_str(), nullptr, 16);
+      const auto number = static_cast<std::uint32_t>(std::strtoul(line.c_str() + tab + 1, nullptr, 10));
+      if (app == 0 || app == origin_id || number == 0 || other_nodes.size() >= kMaxKnownNodes || other_nodes.count({app, number}) != 0) continue;
+      const auto* node = detail::node_name(line.substr(tab2 + 1, std::min(tab3 - tab2 - 1, kMaxNodeText)), line.substr(tab3 + 1, kMaxNodeText), 4 * kMaxKnownNodes);
+      if (node == nullptr) continue;
+      other_nodes.emplace(std::pair{app, number}, node);
+      fresh += node_line(app, number, *node);
+    }
+    if (!fresh.empty()) send_to_others("__nodes", fresh, &from);
   }
 
   void share_apps(const std::string& text, const Peer* except) {
@@ -2476,7 +2544,7 @@ struct PeerNetwork::Impl {
   }
 
   void on_publish(const std::string& topic, std::type_index type,
-                  const std::shared_ptr<const void>& message, QoS qos) {
+                  const std::shared_ptr<const void>& message, QoS qos, const srf_engine::detail::Delivery& delivery) {
     if (stopping.load()) {
       return;
     }
@@ -2514,7 +2582,7 @@ struct PeerNetwork::Impl {
         return;
       }
       RpcWriter writer;
-      write_qos(writer, QOS_KEEP_ALL, origin_id, next_seq.fetch_add(1), context.now());
+      write_qos(writer, QOS_KEEP_ALL, origin_id, next_seq.fetch_add(1), context.now(), node_number(delivery));
       writer.data.insert(writer.data.end(), body.begin(), body.end());
       auto frame = std::make_shared<const Frame>(Frame{kFrameActionEvent, topic, Kind::Rpc, std::move(writer.data)});
       for (const auto& peer : targets) {
@@ -2583,7 +2651,7 @@ struct PeerNetwork::Impl {
       // 대상이 있는 명령: 토픽 이름 뒤에 받을 App 들을 싣는다 — 가운데 App 은 그 App 쪽으로만 넘긴다 (다른 로봇에게 되넘기는 길을 막는다)
       RpcWriter body;
       body.deflate_depth = false;
-      write_qos(body, qos, origin_id, next_seq.fetch_add(1), context.now());
+      write_qos(body, qos, origin_id, next_seq.fetch_add(1), context.now(), node_number(delivery));
       codec->encode(body, message.get());
       frame.payload = std::move(body.data);
       deliver(chosen, std::make_shared<const Frame>(std::move(frame)));
@@ -2591,7 +2659,7 @@ struct PeerNetwork::Impl {
     }
     RpcWriter writer;
     writer.deflate_depth = false;
-    write_qos(writer, qos, origin_id, next_seq.fetch_add(1), context.now());  // 중계는 on_frame 이 받은 프레임 그대로 (원래 origin · seq)
+    write_qos(writer, qos, origin_id, next_seq.fetch_add(1), context.now(), node_number(delivery));  // 중계는 on_frame 이 받은 프레임 그대로 (원래 origin · seq)
     codec->encode(writer, message.get());
     frame.payload = std::move(writer.data);
     auto shared = std::make_shared<const Frame>(std::move(frame));
@@ -2806,7 +2874,7 @@ struct PeerNetwork::Impl {
       if (!event) {
         return;
       }
-      ReceiveGuard guard(&peer, shared->topic, origin, seq);
+      ReceiveGuard guard(&peer, shared->topic, origin, seq, node_from(origin, read_node(*shared)));
       context.topics().publish<ActionEvent>(shared->topic, *event, QOS_KEEP_ALL);
       return;
     }
@@ -2851,6 +2919,8 @@ struct PeerNetwork::Impl {
           relay_filter_changed();
           open_sessions();  // 이름을 알게 됐다 (apps 는 이름으로 고른다)
         }
+      } else if (frame.topic == "__nodes") {
+        on_nodes(peer, std::string(frame.payload.begin(), frame.payload.end()));
       } else if (frame.topic == "__links") {
         on_links(peer, std::string(frame.payload.begin(), frame.payload.end()));
       } else if (frame.topic == "__discover_request") {
@@ -2953,7 +3023,7 @@ struct PeerNetwork::Impl {
         remapped != options.receive_remap.end()) {
       topic = remapped->second;
     }
-    ReceiveGuard guard(&peer, topic, origin, seq);
+    ReceiveGuard guard(&peer, topic, origin, seq, node_from(origin, read_node(*shared)));
     auto& received = detail::receiving_message();
     const auto previous = received;  // 콜백이 같은 스레드에서 (inline) 부르는 동안 겹칠 수 있다
     received = age_of(*shared, qos.lifespan);
@@ -3011,7 +3081,8 @@ void Peer::push_locked(std::shared_ptr<const Frame> frame) {
   }
   auto in_bulk = bulk_per_topic.find(queue_topic(frame->topic));
   const std::size_t threshold = owner.options.fragment_threshold;
-  if ((threshold > 0 && frame->payload.size() > threshold) || in_bulk != bulk_per_topic.end()) {
+  const bool names = frame->type == kPeerControl && frame->topic == "__nodes";  // 커도 앞 줄로: 뒤따르는 작은 토픽이 이름표를 앞지르지 않게
+  if (!names && ((threshold > 0 && frame->payload.size() > threshold) || in_bulk != bulk_per_topic.end())) {
     ++bulk_per_topic[queue_topic(frame->topic)];
     bulk.push_back(std::move(frame));
   } else {

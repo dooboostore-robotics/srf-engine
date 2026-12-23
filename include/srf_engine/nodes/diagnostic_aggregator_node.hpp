@@ -19,6 +19,7 @@ class DiagnosticAggregatorNode final : public Node {
  public:
   explicit DiagnosticAggregatorNode(Context& context, std::string name = "diagnostic_aggregator",
                                 std::map<std::string, ParamValue> parameters = {});
+  ~DiagnosticAggregatorNode() override { shutdown(); }  // 타이머·구독 콜백이 멤버를 만지기 전에 멈춘다
 
   // 지금 묶은 결과 (테스트·화면용). publish 하는 것과 같다.
   [[nodiscard]] msgs::DiagnosticArray aggregate() const;

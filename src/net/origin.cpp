@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <map>
 #include <mutex>
+#include <set>
 #include <stdexcept>
 #include <utility>
 
@@ -18,6 +19,22 @@ namespace detail {
 std::uint64_t& receiving_origin() {
   thread_local std::uint64_t id = 0;
   return id;
+}
+const NodeName* node_name(std::string node, std::string node_class, std::size_t limit) {
+  static std::mutex mutex;
+  static std::set<NodeName> names;  // shortcut: 지우지 않는다 (노드 이름 수만큼 — 이름을 매번 새로 짓는 App 이 생기면 정리 필요)
+  NodeName name{std::move(node), std::move(node_class)};
+  std::lock_guard<std::mutex> lock(mutex);
+  if (const auto found = names.find(name); found != names.end()) return &*found;
+  return names.size() < limit ? &*names.insert(std::move(name)).first : nullptr;
+}
+const NodeName*& receiving_node() {
+  thread_local const NodeName* node = nullptr;
+  return node;
+}
+const NodeName*& handling_node() {
+  thread_local const NodeName* node = nullptr;
+  return node;
 }
 Received& receiving_message() {
   thread_local Received received;
@@ -105,7 +122,8 @@ void check_app_name(std::string_view name) {
 
 MessageOrigin message_origin() {
   const std::uint64_t id = detail::handling_origin();
-  return MessageOrigin{id, id == 0 ? std::string() : app_name(id)};
+  const detail::NodeName* node = detail::handling_node();
+  return MessageOrigin{id, id == 0 ? std::string() : app_name(id), node ? node->node : std::string(), node ? node->node_class : std::string()};
 }
 
 }  // namespace srf_engine::net

@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -49,6 +50,7 @@ struct TopicEndpoint {
   std::string topic;
   std::string type;
   std::string node;        // 노드를 거치지 않고 context().topics() 로 바로 내거나 받으면 "" (어느 노드인지 모른다)
+  std::string node_class;  // 그 노드의 C++ 클래스, 이름공간까지 (모르면 "")
   bool publisher = false;  // 아니면 구독
   QoS qos;                 // 발행자는 마지막으로 낸 것의 QoS
   SubscriptionStats stats{};  // 구독만
@@ -65,6 +67,10 @@ using DeadlineCallback = std::function<void(const DeadlineMissed&)>;
 
 namespace detail {
 
+// 노드 하나의 이름칸. 클래스는 생성자가 끝나야 정해지므로 (Node::note_class) 발행자 · 구독이 값이 아니라 칸을 나눠 든다. nullptr = 노드를 거치지 않았다
+using NodeCell = std::shared_ptr<std::atomic<const net::detail::NodeName*>>;
+[[nodiscard]] inline const net::detail::NodeName* node_of(const NodeCell& cell) { return cell ? cell->load(std::memory_order_acquire) : nullptr; }
+
 // 메시지와 함께 큐 · latched 기록에 담는 것. 시각은 이 App 의 단조 시각 (TimeSource::monotonic)
 struct Delivery {
   std::uint64_t origin = 0;  // 보낸 App id (0 = 이 App) — 늦은 구독도 App 으로 거른다
@@ -72,8 +78,10 @@ struct Delivery {
   double expires = 0.0;      // 이때가 지나면 lifespan 이 확실히 지났다 (시계 차이의 불확실도까지 더한 값, 없으면 무한대)
   double deadline = 0.0;     // 보내는 쪽이 약속한 간격 (0 = 없음)
   bool age_known = true;
+  const net::detail::NodeName* node = nullptr;  // 보낸 노드 (nullptr = 모른다)
 };
-[[nodiscard]] Delivery make_delivery(const void* message, const QoS& qos, double now);
+// node: 이 App 이 낸다면 그 노드. 다른 App 의 것을 다시 내는 중이면 처음 낸 노드를 쓴다
+[[nodiscard]] Delivery make_delivery(const void* message, const QoS& qos, double now, const NodeCell& node);
 
 // 간격 지키기를 보는 쪽 하나 (구독이 받는 간격 · Publisher 가 내는 간격). 첫 메시지부터 센다 (DDS 와 같다)
 class DeadlineWatch {
@@ -140,8 +148,8 @@ class SubscriptionBase : public std::enable_shared_from_this<SubscriptionBase> {
   [[nodiscard]] SubscriptionStats stats() const;
   void on_deadline_missed(DeadlineCallback callback);  // qos.deadline 이 없으면 std::logic_error
   [[nodiscard]] QoS qos() const { return qos_; }
-  void set_node(std::string node);  // 구독한 노드의 이름 (Node 가 알린다)
-  [[nodiscard]] std::string node() const;
+  void set_node(NodeCell node);  // 구독한 노드 (Node 가 알린다)
+  [[nodiscard]] NodeCell node() const;
   [[nodiscard]] bool last_had_lifespan() const { return lifespan_.load(std::memory_order_relaxed); }  // 마지막 메시지에 lifespan 이 있었다
 
   virtual void push(const std::shared_ptr<const void>& message, const Delivery& delivery, double now) = 0;
@@ -162,6 +170,7 @@ class SubscriptionBase : public std::enable_shared_from_this<SubscriptionBase> {
   bool deliver(const Delivery& delivery);
   void schedule();
   void post_drain();  // strand가 있으면 그 줄로, 없으면 Executor로 drain을 올린다
+  bool yield();       // drain 이 콜백 하나를 끝낼 때마다: 기다리는 다른 일이 있으면 drain 을 줄 끝에 다시 세우고 true (느린 구독이 같은 노드의 타이머 · 서비스를 굶기지 않게)
 
   const std::string topic_;
   const QoS qos_;
@@ -170,7 +179,7 @@ class SubscriptionBase : public std::enable_shared_from_this<SubscriptionBase> {
   std::weak_ptr<TopicState> state_;
   std::weak_ptr<ChannelBase> channel_;  // cancel()이 이 채널의 구독 목록에서만 자신을 뺀다
   mutable std::mutex mutex_;
-  std::string node_;  // mutex_
+  NodeCell node_;  // mutex_
   bool scheduled_ = false;
   bool paused_ = true;
   std::atomic<bool> closed_{false};
@@ -239,7 +248,7 @@ class SubscriptionImpl final : public SubscriptionBase {
         continue;
       }
       try {
-        const net::detail::OriginScope scope(delivery.origin);  // net::message_origin()
+        const net::detail::OriginScope scope(delivery.origin, delivery.node);  // net::message_origin()
         callback_(*message);
       } catch (const std::exception& error) {
         std::fprintf(stderr, "[srf] subscriber of '%s' failed: %s\n", topic_.c_str(), error.what());
@@ -247,6 +256,9 @@ class SubscriptionImpl final : public SubscriptionBase {
         std::fprintf(stderr, "[srf] subscriber of '%s' failed: unknown exception\n", topic_.c_str());
       }
       delivered_.fetch_add(1, std::memory_order_relaxed);
+      if (yield()) {
+        return;  // scheduled_ 는 그대로: 차례가 오면 큐의 앞부터 이어서 한다
+      }
     }
   }
 
@@ -275,8 +287,8 @@ struct ChannelBase {
   // 발행은 이 스냅샷의 shared_ptr만 복사한다 (구독 목록을 매 메시지마다 복사하지 않는다).
   std::shared_ptr<const SubscriberList> subscribers = std::make_shared<const SubscriberList>();
   std::atomic<std::uint64_t> messages{0};
-  std::vector<std::pair<std::string, QoS>> publishers;  // 이 App 의 발행자: 노드 이름 → 마지막으로 낸 QoS (mutex)
-  void note_publisher_locked(std::string_view node, const QoS& qos) {
+  std::vector<std::pair<NodeCell, QoS>> publishers;  // 이 App 의 발행자: 노드 → 마지막으로 낸 QoS (mutex)
+  void note_publisher_locked(const NodeCell& node, const QoS& qos) {
     for (auto& [name, known] : publishers) {
       if (name != node) continue;
       if (!(known == qos)) known = qos;
@@ -327,7 +339,7 @@ struct PublishGate {
 };
 
 using PublishHook = std::function<void(const std::string&, std::type_index,
-                                      const std::shared_ptr<const void>&, QoS)>;
+                                      const std::shared_ptr<const void>&, QoS, const Delivery&)>;
 using SubscriptionHook = std::function<void()>;
 // 발행을 엿보는 훅 목록 (탭). 발행할 때마다 스냅샷 포인터만 복사한다 (등록/해제 때만 목록을 새로 만든다).
 using PublishHooks = std::vector<std::pair<std::uint64_t, PublishHook>>;
@@ -339,6 +351,13 @@ struct TopicState {
   mutable std::mutex mutex;
   std::unordered_map<std::string, std::shared_ptr<ChannelBase>> channels;
   std::unordered_map<std::string, std::vector<std::pair<std::string, std::shared_ptr<PublishGate>>>> gates;  // 토픽 → (노드, 스위치)
+  std::map<std::string, NodeCell, std::less<>> nodes;  // 노드 이름 → 이름칸 (노드가 사라져도 남는다: 이름은 Context 안에서 다시 쓰이지 않는다)
+  NodeCell node_locked(std::string_view node) {
+    if (node.empty()) return nullptr;
+    auto found = nodes.find(node);
+    if (found == nodes.end()) found = nodes.emplace(node, std::make_shared<NodeCell::element_type>(net::detail::node_name(std::string(node), {}))).first;
+    return found->second;
+  }
   std::shared_ptr<PublishGate> gate_locked(const std::string& topic, std::string_view node) const {
     if (node.empty()) return nullptr;
     const auto found = gates.find(topic);
@@ -362,12 +381,12 @@ struct TopicState {
 // 발행 본체. 채널은 이미 찾아 둔 상태다 (Publisher는 이름 조회 없이 바로 온다). 잡는 락은 이 채널의 것뿐이다.
 template <class T>
 void publish_to(TopicState& state, Channel<T>& channel, const std::string& topic, const std::shared_ptr<const T>& message,
-                QoS qos, std::string_view node) {
+                QoS qos, const NodeCell& node) {
   if (state.stopping.load(std::memory_order_acquire)) {
     return;
   }
   const double now = state.time->monotonic();
-  const Delivery delivery = make_delivery(message.get(), qos, now);
+  const Delivery delivery = make_delivery(message.get(), qos, now, node);
   std::shared_ptr<const SubscriberList> subscribers;
   {
     std::lock_guard<std::mutex> lock(channel.mutex);
@@ -387,7 +406,7 @@ void publish_to(TopicState& state, Channel<T>& channel, const std::string& topic
     const std::shared_ptr<const void> erased(message);
     for (const auto& [id, hook] : *hooks) {
       (void)id;
-      hook(topic, std::type_index(typeid(T)), erased, qos);
+      hook(topic, std::type_index(typeid(T)), erased, qos, delivery);
     }
   }
 }
@@ -395,16 +414,16 @@ void publish_to(TopicState& state, Channel<T>& channel, const std::string& topic
 // 스위치를 지나 낸다. 꺼져 있으면 latched 만 기억해 두고 (켤 때 낸다) 돌아간다
 template <class T>
 void publish_gated(const std::shared_ptr<TopicState>& state, const std::shared_ptr<Channel<T>>& channel, const std::string& topic,
-                   const std::shared_ptr<const T>& message, QoS qos, std::string_view node, PublishGate* gate) {
+                   const std::shared_ptr<const T>& message, QoS qos, const NodeCell& node, PublishGate* gate) {
   constexpr bool velocity = std::is_same_v<T, msgs::Twist>, diagnostics = std::is_same_v<T, msgs::DiagnosticArray>;
   if (gate != nullptr) {
     const bool on = gate->on.load(std::memory_order_acquire);
     if (velocity || diagnostics || qos.latched()) {
       std::lock_guard<std::mutex> lock(gate->mutex);
       if (!gate->send) {
-        gate->send = [weak = std::weak_ptr<TopicState>(state), channel, topic, qos, name = std::string(node)](const std::shared_ptr<const void>& what) {
+        gate->send = [weak = std::weak_ptr<TopicState>(state), channel, topic, qos, node](const std::shared_ptr<const void>& what) {
           const auto alive = weak.lock();
-          if (alive) publish_to<T>(*alive, *channel, topic, what ? std::static_pointer_cast<const T>(what) : std::make_shared<const T>(), qos, name);
+          if (alive) publish_to<T>(*alive, *channel, topic, what ? std::static_pointer_cast<const T>(what) : std::make_shared<const T>(), qos, node);
         };
       }
       if (qos.latched()) {
@@ -437,7 +456,7 @@ class Publisher {
  public:
   Publisher() = default;
   Publisher(std::shared_ptr<detail::TopicState> state, std::shared_ptr<detail::Channel<T>> channel, std::string topic,
-            QoS qos, std::shared_ptr<detail::DeadlineWatch> watch = nullptr, std::string node = {}, std::shared_ptr<detail::PublishGate> gate = nullptr)
+            QoS qos, std::shared_ptr<detail::DeadlineWatch> watch = nullptr, detail::NodeCell node = nullptr, std::shared_ptr<detail::PublishGate> gate = nullptr)
       : state_(std::move(state)), channel_(std::move(channel)), topic_(std::move(topic)), qos_(qos), watch_(std::move(watch)), node_(std::move(node)), gate_(std::move(gate)) {}
 
   void publish(T message) const { publish(std::make_shared<const T>(std::move(message))); }
@@ -486,7 +505,7 @@ class Publisher {
   std::string topic_;
   QoS qos_{};
   std::shared_ptr<detail::DeadlineWatch> watch_;  // qos.deadline 이 있을 때만 (손잡이 복사본들이 나눠 쓰고, 다 사라지면 끝난다)
-  std::string node_;  // 만든 노드
+  detail::NodeCell node_;  // 만든 노드
   std::shared_ptr<detail::PublishGate> gate_;  // 그 노드의 이 토픽 스위치
 };
 
@@ -605,6 +624,7 @@ class TopicRegistry {
     }
     std::shared_ptr<detail::Channel<T>> channel;
     std::shared_ptr<detail::PublishGate> gate;
+    detail::NodeCell cell;
     {
       std::lock_guard<std::mutex> lock(state_->mutex);  // 이름 조회만 (자주 쓰면 create_publisher)
       if (state_->stopping.load()) {
@@ -612,8 +632,9 @@ class TopicRegistry {
       }
       channel = get_or_create_channel_locked<T>(state_, topic);
       gate = state_->gate_locked(topic, node);
+      cell = state_->node_locked(node);
     }
-    detail::publish_gated<T>(state_, channel, topic, message, qos, node, gate.get());
+    detail::publish_gated<T>(state_, channel, topic, message, qos, cell, gate.get());
   }
 
   // 연결된 App 중 to (net::app_named · net::app_id) 에 맞는 peer 에게만 보낸다. 이 App 안의 구독자는 그대로 받는다.
@@ -631,9 +652,10 @@ class TopicRegistry {
       throw std::runtime_error("TopicRegistry가 종료됐다");
     }
     auto channel = get_or_create_channel_locked<T>(state_, topic);
+    auto cell = state_->node_locked(node);
     {
       std::lock_guard<std::mutex> channel_lock(channel->mutex);
-      channel->note_publisher_locked(node, qos);  // 아직 안 냈어도 발행자다 (ROS 2 와 같다)
+      channel->note_publisher_locked(cell, qos);  // 아직 안 냈어도 발행자다 (ROS 2 와 같다)
     }
     auto watch = detail::DeadlineWatch::start(qos.deadline, state_->time, state_->timers, std::move(strand));
     auto gate = state_->gate_locked(topic, node);
@@ -641,7 +663,7 @@ class TopicRegistry {
       std::lock_guard<std::mutex> gate_lock(gate->mutex);
       gate->watches.push_back(watch);
     }
-    return Publisher<T>(state_, std::move(channel), topic, qos, std::move(watch), std::string(node), std::move(gate));
+    return Publisher<T>(state_, std::move(channel), topic, qos, std::move(watch), std::move(cell), std::move(gate));
   }
 
   // 모든 발행을 엿보는 훅을 단다 (PeerNetwork, bag 녹화 등). 발행한 스레드에서 동기로 불리므로
@@ -726,6 +748,9 @@ class TopicRegistry {
   [[nodiscard]] bool silenced(const std::string& topic) const;
   // 끝난 노드를 발행자에서 뺀다 (Node::shutdown)
   void forget_publisher(std::string_view node);
+  // 노드의 이름칸 (구독에 단다) · 그 노드의 클래스가 정해졌다 (Node 가 부른다)
+  [[nodiscard]] detail::NodeCell node_cell(std::string_view node);
+  void set_node_class(std::string_view node, std::string node_class);
 
  private:
   void install_hooks_locked(std::shared_ptr<const detail::PublishHooks> hooks) {

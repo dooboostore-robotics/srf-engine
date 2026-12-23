@@ -9,15 +9,18 @@
 
 namespace srf_engine::net {
 
-// 메시지 · 요청을 보낸 App. id 는 그 App 의 Context::id() (시작할 때 무작위 64비트), name 은 Context::name().
+// 메시지 · 요청을 보낸 곳: App · 노드 · 노드의 클래스. id 는 그 App 의 Context::id() (시작할 때 무작위 64비트), name 은 Context::name().
+// node · node_class 는 토픽 메시지에만 찬다 (서비스 · 액션 핸들러에서는 ""). 노드 없이 context().topics() 로 바로 낸 것도 "".
 // 보내는 쪽이 스스로 밝히는 값이다 — 표시 · 로그 · 실수 방지 필터용이고 인증이 아니다 (인증은 PeerNetworkOptions::token).
 struct MessageOrigin {
   std::uint64_t id = 0;  // 0 = 이 App 안에서 발행 · 호출했다
-  std::string name;      // 이름을 아는 App (연결된 peer 들이 서로 알려 준다 — 중계로 온 먼 App 도)
+  std::string name;      // 이름을 아는 App (연결된 peer 들이 서로 알려 준다 — 중계로 온 먼 App 도). 이 App 이면 "" (Context::name())
+  std::string node;        // 낸 노드의 이름
+  std::string node_class;  // 그 노드의 C++ 클래스, 이름공간까지 ("srf_mux::TwistMuxNode" — ROS 2 LoadNode 의 plugin_name 과 같은 꼴)
   [[nodiscard]] bool remote() const { return id != 0; }
 };
 
-// 구독 콜백 · 서비스 핸들러 안에서 부른다: 지금 처리 중인 메시지 · 요청을 보낸 App. 그 밖에서는 {0, ""}.
+// 구독 콜백 · 서비스 핸들러 안에서 부른다: 지금 처리 중인 메시지 · 요청을 보낸 곳. 그 밖에서는 빈 값.
 [[nodiscard]] MessageOrigin message_origin();
 
 // 이름을 아는 App (hello 로 이름을 알린, 지금까지 연결됐던 App). 모르면 "".
@@ -53,6 +56,16 @@ struct AppFilter {
 void check_app_name(std::string_view name);
 
 namespace detail {
+// 노드 하나의 이름과 클래스. 한 번 만들면 지우지 않아 (이름은 되풀이된다) 포인터로 나른다 — 노드가 사라진 뒤의 latched 메시지에서도 읽힌다.
+struct NodeName {
+  std::string node, node_class;
+  auto operator<=>(const NodeName&) const = default;
+};
+// 같은 이름 · 클래스면 같은 포인터. 모두 limit 개가 찼는데 새것이면 nullptr
+const NodeName* node_name(std::string node, std::string node_class, std::size_t limit = SIZE_MAX);
+// 다시 발행하는 동안의 처음 낸 노드 (receiving_origin 과 짝) · 콜백이 도는 동안의 것 (handling_origin 과 짝). nullptr = 모른다
+const NodeName*& receiving_node();
+const NodeName*& handling_node();
 // 피어에서 받은 토픽을 로컬로 다시 발행하는 동안의 처음 발행자 (thread_local). 구독 큐가 메시지와 같이 담는다.
 std::uint64_t& receiving_origin();
 // 지금 로컬로 다시 발행하는, 네트워크로 온 메시지의 나이 (thread_local). 토픽 큐가 lifespan 을 잴 때 쓴다.
@@ -84,15 +97,21 @@ class PublishTargetScope {
   AppFilter previous_;
 };
 
+// 콜백 하나가 도는 동안. 받은 메시지를 같은 스레드에서 (inline) 처리하는 콜백이 내는 것은 이 App 의 것이므로 receiving_origin 도 비워 둔다
 class OriginScope {
  public:
-  explicit OriginScope(std::uint64_t id) : previous_(handling_origin()) { handling_origin() = id; }
-  ~OriginScope() { handling_origin() = previous_; }
+  explicit OriginScope(std::uint64_t id, const NodeName* node = nullptr)
+      : previous_(std::exchange(handling_origin(), id)), previous_node_(std::exchange(handling_node(), node)),
+        receiving_(std::exchange(receiving_origin(), 0)), receiving_node_(std::exchange(receiving_node(), nullptr)) {}
+  ~OriginScope() { handling_origin() = previous_, handling_node() = previous_node_, receiving_origin() = receiving_, receiving_node() = receiving_node_; }
   OriginScope(const OriginScope&) = delete;
   OriginScope& operator=(const OriginScope&) = delete;
 
  private:
   std::uint64_t previous_;
+  const NodeName* previous_node_;
+  std::uint64_t receiving_;
+  const NodeName* receiving_node_;
 };
 }  // namespace detail
 

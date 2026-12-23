@@ -27,9 +27,10 @@ std::string to_string(const SubscriptionStats& stats) {
 
 namespace detail {
 
-Delivery make_delivery(const void* message, const QoS& qos, double now) {
+Delivery make_delivery(const void* message, const QoS& qos, double now, const NodeCell& node) {
   Delivery delivery;
   delivery.origin = net::detail::receiving_origin();
+  delivery.node = delivery.origin != 0 ? net::detail::receiving_node() : node_of(node);  // App 과 노드는 늘 한 짝
   delivery.sent = now;
   delivery.deadline = qos.deadline;
   double slack = 0.0;
@@ -149,12 +150,12 @@ SubscriptionStats SubscriptionBase::stats() const {
   return stats;
 }
 
-void SubscriptionBase::set_node(std::string node) {
+void SubscriptionBase::set_node(NodeCell node) {
   std::lock_guard<std::mutex> lock(mutex_);
   node_ = std::move(node);
 }
 
-std::string SubscriptionBase::node() const {
+NodeCell SubscriptionBase::node() const {
   std::lock_guard<std::mutex> lock(mutex_);
   return node_;
 }
@@ -185,6 +186,18 @@ void SubscriptionBase::post_drain() {
   } else {
     executor_.post(std::move(task));
   }
+}
+
+bool SubscriptionBase::yield() {
+  if (!(strand_ ? strand_->waiting() : executor_.waiting())) {
+    return false;  // 혼자면 할당 없이 이어서 한다
+  }
+  auto task = [self = shared_from_this()] { self->drain(); };
+  if (!strand_) {
+    return executor_.yield(std::move(task));
+  }
+  strand_->post(std::move(task));
+  return true;
 }
 
 void SubscriptionBase::start() {
@@ -272,15 +285,21 @@ bool TopicRegistry::only_from_chosen_apps(const std::string& topic) const {
 std::vector<TopicEndpoint> TopicRegistry::endpoints() const {
   std::lock_guard<std::mutex> lock(state_->mutex);
   std::vector<TopicEndpoint> result;
+  const auto named = [](const detail::NodeCell& cell) {
+    const auto* node = detail::node_of(cell);
+    return node ? *node : net::detail::NodeName{};
+  };
   for (const auto& [name, channel] : state_->channels) {
     std::lock_guard<std::mutex> channel_lock(channel->mutex);
-    for (const auto& [node, qos] : channel->publishers) {
-      TopicEndpoint endpoint{name, channel->type_name, node, true, qos};
+    for (const auto& [cell, qos] : channel->publishers) {
+      const auto [node, node_class] = named(cell);
+      TopicEndpoint endpoint{name, channel->type_name, node, node_class, true, qos};
       if (const auto gate = state_->gate_locked(name, node)) endpoint.parameter = gate->parameter, endpoint.on = gate->on.load();
       result.push_back(std::move(endpoint));
     }
     for (const auto& subscriber : *channel->subscribers) {
-      result.push_back({name, channel->type_name, subscriber->node(), false, subscriber->qos(), subscriber->stats()});
+      const auto [node, node_class] = named(subscriber->node());
+      result.push_back({name, channel->type_name, node, node_class, false, subscriber->qos(), subscriber->stats()});
     }
   }
   return result;
@@ -305,7 +324,9 @@ bool TopicRegistry::set_publishing(const std::string& topic, const std::string& 
     if (!gate) return false;
     if (const auto channel = state_->channels.find(topic); channel != state_->channels.end()) {
       std::lock_guard<std::mutex> channel_lock(channel->second->mutex);
-      for (const auto& [other, qos] : channel->second->publishers) {
+      for (const auto& [cell, qos] : channel->second->publishers) {
+        const auto* named = detail::node_of(cell);
+        const std::string other = named ? named->node : std::string();
         const auto theirs = state_->gate_locked(topic, other);
         if (other != node && (!theirs || theirs->on.load())) alone = false;
       }
@@ -357,17 +378,29 @@ bool TopicRegistry::silenced(const std::string& topic) const {
   std::lock_guard<std::mutex> channel_lock(channel->second->mutex);
   const auto& publishers = channel->second->publishers;
   return !publishers.empty() && std::all_of(publishers.begin(), publishers.end(), [&](const auto& entry) {
-    const auto gate = state_->gate_locked(topic, entry.first);
+    const auto* node = detail::node_of(entry.first);
+    const auto gate = node ? state_->gate_locked(topic, node->node) : nullptr;
     return gate && !gate->on.load();
   });
 }
 
 void TopicRegistry::forget_publisher(std::string_view node) {
   std::lock_guard<std::mutex> lock(state_->mutex);
+  const auto found = state_->nodes.find(node);
+  if (found == state_->nodes.end()) return;
   for (const auto& [name, channel] : state_->channels) {
     std::lock_guard<std::mutex> channel_lock(channel->mutex);
-    std::erase_if(channel->publishers, [node](const auto& entry) { return entry.first == node; });
+    std::erase_if(channel->publishers, [&](const auto& entry) { return entry.first == found->second; });
   }
+}
+
+detail::NodeCell TopicRegistry::node_cell(std::string_view node) {
+  std::lock_guard<std::mutex> lock(state_->mutex);
+  return state_->node_locked(node);
+}
+
+void TopicRegistry::set_node_class(std::string_view node, std::string node_class) {
+  if (const auto cell = node_cell(node)) cell->store(net::detail::node_name(std::string(node), std::move(node_class)), std::memory_order_release);
 }
 
 std::vector<TopicRegistry::TopicInfo> TopicRegistry::topic_info() const {

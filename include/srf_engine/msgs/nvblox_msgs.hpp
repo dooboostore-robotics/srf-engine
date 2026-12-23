@@ -34,6 +34,8 @@ struct Mesh {
 
 // 삼각형 메시를 블록으로 나눈다: 삼각형은 무게중심의 블록에, 블록 사이에서 같이 쓰는 꼭짓점은 양쪽에. clear 를 켠 전체 한 장이 나온다.
 //   triangles 끝의 filled 개는 채운 면: 꼭짓점을 따로 두어 (본 면과 같이 쓰지 않게) colors 의 a 로 가른다. loaded: 불러온 지도의 면.
+//   loaded 의 채운 면은 a 에 그 조각 (모서리로 이어진 채운 삼각형들) 의 지름도 싣는다: 2/255 (1 cm) – 101/255 를 로그로, 0.4 = 거의 10 m 부터. 받은 쪽이 "이 지름까지만" 그린다.
+//   어림이다: 맞붙은 구멍들은 하나로 잰다
 //   normals · colors 는 비울 수 있다 (colors 가 비면 채운 면도 가르지 못한다). 없는 꼭짓점을 가리키는 삼각형이 있거나 길이가 안 맞으면 std::invalid_argument
 Mesh make_mesh(const std::vector<std::array<float, 3>>& vertices, const std::vector<std::array<float, 3>>& normals, const std::vector<std::array<std::uint8_t, 3>>& colors,
                const std::vector<std::array<std::uint32_t, 3>>& triangles, std::size_t filled, float block_size_m, const std::string& frame_id, double stamp, bool loaded = false);

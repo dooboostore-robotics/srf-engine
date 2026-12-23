@@ -85,22 +85,11 @@ class ActionServer {
 
   ActionServer(Context& context, std::string name, Execute execute, GoalCallback goal_callback = {},
                std::size_t workers = 1)
-      : context_(context),
-        name_(std::move(name)),
-        execute_(std::move(execute)),
-        goal_callback_(std::move(goal_callback)) {
-    send_service_ = context_.services().template create_service<SendGoalRequest, SendGoalResponse>(
-        name_ + "/send_goal", [this](const SendGoalRequest& request) { return on_send_goal(request); });
-    cancel_service_ = context_.services().template create_service<CancelGoalRequest, CancelGoalResponse>(
-        name_ + "/cancel_goal", [this](const CancelGoalRequest& request) { return on_cancel_goal(request); });
-    for (std::size_t i = 0; i < (workers == 0 ? 1 : workers); ++i) {
-      workers_.emplace_back([this] { run(); });
-    }
-  }
+      : ActionServer(context, std::string(), std::move(name), std::move(execute), std::move(goal_callback), workers) {}
 
   // 노드 안에서 만들 때: 그 노드의 diagnostics 에 action_server 로 나오고, 이름 바꾸기 (remappings) 가 액션 이름에 걸린다.
   ActionServer(Node& node, std::string name, Execute execute, GoalCallback goal_callback = {}, std::size_t workers = 1)
-      : ActionServer(node.context(), node.resolve_name(name), std::move(execute), std::move(goal_callback), workers) {
+      : ActionServer(node.context(), node.name(), node.resolve_name(name), std::move(execute), std::move(goal_callback), workers) {
     node.record_interface("action_server", name_, msgs::message_type_name<Goal>());
   }
 
@@ -140,6 +129,22 @@ class ActionServer {
   }
 
  private:
+  // node: 이 서버를 만든 노드의 이름 (이벤트를 낸 노드로 보인다. "" = 노드 없이)
+  ActionServer(Context& context, std::string node, std::string name, Execute execute, GoalCallback goal_callback, std::size_t workers)
+      : context_(context),
+        node_(std::move(node)),
+        name_(std::move(name)),
+        execute_(std::move(execute)),
+        goal_callback_(std::move(goal_callback)) {
+    send_service_ = context_.services().template create_service<SendGoalRequest, SendGoalResponse>(
+        name_ + "/send_goal", [this](const SendGoalRequest& request) { return on_send_goal(request); });
+    cancel_service_ = context_.services().template create_service<CancelGoalRequest, CancelGoalResponse>(
+        name_ + "/cancel_goal", [this](const CancelGoalRequest& request) { return on_cancel_goal(request); });
+    for (std::size_t i = 0; i < (workers == 0 ? 1 : workers); ++i) {
+      workers_.emplace_back([this] { run(); });
+    }
+  }
+
   struct Pending {
     std::string goal_id;
     Goal goal;
@@ -240,10 +245,11 @@ class ActionServer {
 
   void publish(const ActionEvent& event) {
     // 상태/결과가 이 토픽 하나로 온다. ROS는 결과를 서비스로 받아 잃지 않으므로 여기도 KEEP_ALL.
-    context_.topics().publish(name_ + "/_action/event", event, QOS_KEEP_ALL);
+    context_.topics().publish(name_ + "/_action/event", event, QOS_KEEP_ALL, node_);
   }
 
   Context& context_;
+  std::string node_;
   std::string name_;
   Execute execute_;
   GoalCallback goal_callback_;
@@ -285,6 +291,7 @@ class ActionClient {
   // 노드 안에서 만들 때: 그 노드의 diagnostics 에 action_client 로 나오고, 이름 바꾸기 (remappings) 가 액션 이름에 걸린다.
   ActionClient(Node& node, std::string name) : ActionClient(node.context(), node.resolve_name(name)) {
     node.record_interface("action_client", name_, msgs::message_type_name<Goal>());
+    event_subscription_.base()->set_node(node.context().topics().node_cell(node.name()));
   }
 
   ~ActionClient() { shutdown(); }

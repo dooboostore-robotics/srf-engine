@@ -165,6 +165,7 @@ Node(Context& context, std::string name = {}, std::map<std::string, ParamValue> 
 - `parameters` are this node's initial parameters ([Parameters](#parameters)).
 - On construction the node gets a `log_level` parameter and the 5 [parameter services](#parameter-services).
 - Subscriptions, timers and services the node creates are cleaned up when the node is destroyed (or on `shutdown()`).
+- A node class whose callbacks use its own members calls `shutdown()` in its own destructor: `~Node()` runs after those members are gone.
 
 | Method | What it does |
 |---|---|
@@ -374,6 +375,7 @@ node C queue: [c1, c2]     ─┘
   - Subscription and timer callbacks within one node **never run concurrently** → node members need no locks.
   - Different nodes run **in parallel** on the same pool.
   - Waiting work stays in the queue and does not occupy a worker thread.
+  - One callback at a time: after each one, a subscription, a node or a `Reentrant` callback with more to do goes to the end of the line if something else waits. A slow subscription delays the rest of its node by one callback, not until its own queue is empty.
 
 ```mermaid
 sequenceDiagram
@@ -386,7 +388,7 @@ sequenceDiagram
     T->>S: post(a2) — already running → only appended to the queue
     X->>W: drain
     W->>W: run a1
-    W->>W: run a2 (continues in the same drain)
+    W->>W: run a2 (same drain; goes to the end of the Executor queue first if other work waits)
     W-->>S: clear the running flag when the queue is empty
 ```
 
@@ -653,7 +655,7 @@ Goal ids are `goal_<random per process>_<sequence>`, so several processes (viewe
 
 **When the link to the server drops**, waiting ends at once: `result()` returns with `GoalStatus::Unknown` (ROS 2 `STATUS_UNKNOWN`), also when the server was reached through relays. Nothing is kept or resumed. The server goes on with the goal it has (as in ROS 2); after the reconnect (1 s retry) look at its state if you need to and send a new goal, which replaces the old one on a server that preempts, such as `navigate_to_pose`. A drop shorter than the link's own timeout is not a drop.
 
-While a goal is executed, `net::message_origin()` is the App that sent it (`{id, name}`; `!remote()` when it was sent inside this App), as in topic callbacks and service handlers. `handle.origin()` is the same id, kept with the goal. Through relays it is still the App that sent the goal first, so check `PeerNetwork::peers()` for whether it is linked directly. A goal this App sends from inside a callback for another App's message carries that App's id.
+While a goal is executed, `net::message_origin()` is the App that sent it (`id` and `name`; `!remote()` when it was sent inside this App), as in topic callbacks and service handlers. `handle.origin()` is the same id, kept with the goal. Through relays it is still the App that sent the goal first, so check `PeerNetwork::peers()` for whether it is linked directly. A goal this App sends from inside a callback for another App's message carries that App's id.
 
 ### Execution flow
 

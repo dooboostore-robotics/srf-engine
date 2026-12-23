@@ -1,11 +1,13 @@
 #pragma once
 
+#include <atomic>
 #include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <typeinfo>
 #include <utility>
 #include <vector>
 
@@ -232,6 +234,8 @@ class Node {
   }
 
  private:
+  friend class App;  // 다 만든 노드의 note_class
+  void note_class();  // 이 노드의 클래스를 토픽에 알린다 (바뀌었을 때만). 생성자 안에서는 그때까지 만들어진 클래스라, 낼 때 · 구독할 때마다와 App 이 다 만든 뒤에 본다
   void record_publisher(const std::string& topic, const std::string& resolved, std::string_view type);  // 처음이면 스위치도
   void apply_switch(const std::string& parameter);
   void keep_subscription(std::shared_ptr<detail::SubscriptionBase> subscription);
@@ -262,6 +266,7 @@ class Node {
   std::vector<Switch> switches_;
   Parameter<double> diagnostics_period_;
   Timer diagnostics_timer_;
+  std::atomic<const std::type_info*> class_{nullptr};  // 알린 클래스
 };
 
 }  // namespace srf_engine

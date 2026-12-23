@@ -300,7 +300,7 @@ All integers are **little-endian**. Only **frames** flow over TCP.
 |---:|---|---|---|
 | 1 | `kFrameTopic` | web gateway → browser | message |
 | 2 | `kFramePublish` | browser → web gateway (commands) | message |
-| 3 | `kFramePeerTopic` | **peer topic** | 39-byte header + message ([6.2](#62-peer-topic-header-39-bytes)) |
+| 3 | `kFramePeerTopic` | **peer topic** | 43-byte header + message ([6.2](#62-peer-topic-header-43-bytes)) |
 | 4 | `kFramePeerControl` | peer control | text (line-based) ([6.4](#64-control-messages)) |
 | 5 | `kFrameRpcRequest` | service request | RPC envelope ([6.5](#65-rpc-envelope)) |
 | 6 | `kFrameRpcResponse` | service response | RPC envelope |
@@ -314,7 +314,7 @@ A topic or action event sent to **chosen Apps** (publishing to an App, or a topi
 The browser (WebSocket) uses the same definition minus `length` — the numbers are assigned in one place only ([`net_protocol.hpp`](../include/srf_engine/net/net_protocol.hpp))
 so they never collide.
 
-### 6.2 Peer topic header (39 bytes)
+### 6.2 Peer topic header (43 bytes)
 
 ```
 ┌────────────┬───────────────┬────────────────────┬──────────────┬──────────────────────┐
@@ -326,6 +326,7 @@ so they never collide.
 - **depth · durability = the publisher's QoS as is**. The receiver does not guess QoS from the topic name; it republishes with these values.
   The send queue also holds at most this depth of the same topic ([section 8](#8-send-scheduling--two-queues-per-peer)).
 - After seq come three f64: **sent** (the publisher's system time when it published), **lifespan** and **deadline** (seconds, 0 = none; [QoS](README.md#lifespan-and-deadline)). The receiver turns `sent` into an age with the clock offset of the App that published it.
+- The last field is **u32 node**: which node of that App published it. 0 = none (`context().topics()`, or an App that republishes another App's message). The App numbers its (node, class) pairs from 1 and never reuses a number; `__nodes` ([6.4](#64-control-messages)) tells what a number means, before the first frame that uses it. App, node and topic together do the work of the publisher GID of ROS 2.
 - **origin · seq** = a random 64-bit ID of the process that first published it, and a sequence number within that process. Relaying never changes them ([section 9](#9-spreading-across-the-fleet--relaying-and-loop-prevention)).
 
 ### 6.2b Compressed peer topic (type 9)
@@ -334,7 +335,7 @@ Lossless, and on by default (`compression_level` 1). Used when the body is at le
 
 ```
 ┌────────────────────┬──────────────┬──────────────────────┬──────────────────────────────────┐
-│ QoS header (39 B)  │ u8 n_options │ n × (u8 key,         │ zstd frame of the body           │
+│ QoS header (43 B)  │ u8 n_options │ n × (u8 key,         │ zstd frame of the body           │
 │ as in 6.2          │ 0 or 3       │      u32 value)      │ (holds raw size and a checksum)  │
 └────────────────────┴──────────────┴──────────────────────┴──────────────────────────────────┘
   options (arrays only): key 1 = where the array starts in the body · 2 = record width (bytes) · 3 = word size (1, 2, 4)
@@ -401,6 +402,7 @@ A type without a codec **still works locally**; if a remote peer subscribes to t
 | `__hello` | `srf` / `version=` / `nonce=` / `auth=0\|1` / `name=` / `id=` (App id) / `pack=zstd\|none` (compression) | both sides, right after connecting |
 | `__auth` | proof of the token ([handshake](#handshake-sequence)) | after hello, when a token is used: first the connecting side, then the listening side |
 | `__apps` | one `app id TAB name` per line | right after ready (before the lists below), and when a new App is heard of |
+| `__nodes` | one `app id TAB number TAB node TAB class` per line | right before ready (all that are known), and before the first frame with a new number. Passed on when new; a number once known is not changed. At most 16384 are kept, those of an App no longer reachable are dropped |
 | `__discover` | one `topic TAB type name` per line | right after ready, on request, and every 2 s if there are new topics |
 | `__ping` | sender's steady time (ns) | right after ready, then every 2 s |
 | `__pong` | the ping's text, then the receiver's system time when it arrived and when it answers (`sim` instead when the App runs on simulated time) | answer to `__ping`; gives the round trip and the clock offset |
@@ -594,7 +596,7 @@ An App can join the Apps connected to it. That is off by default, because with s
 - In a shell and in YAML a `#` at the start of a word begins a comment: quote it (`'#e2a643'`).
 - `node.publish(topic, message, qos, to)` and `services().call<Req, Res>(name, request, to)` reach Apps behind a relay too: the frame carries the id of the receiver, and Apps in the middle pass it only towards that App.
 
-### Which App sent it
+### Which App and node sent it
 
 Every App has a name and an id:
 
@@ -603,9 +605,12 @@ Every App has a name and an id:
 
 Every hello carries `name=` and `id=`; a hello without a non-zero `id=` is rejected.
 
-- **Inside a subscription callback, a service handler or an action's execute**, `srf_engine::net::message_origin()` (`srf_engine/net/origin.hpp`) returns the sender as `{id, name}`:
+- **Inside a subscription callback, a service handler or an action's execute**, `srf_engine::net::message_origin()` (`srf_engine/net/origin.hpp`) returns the sender as `{id, name, node, node_class}`:
   - `id == 0` (`!remote()`): the message was published or the call was made inside this App.
   - The name is known for Apps reached through a relay too (`__apps`). It is empty for an App never heard of.
+  - `node` and `node_class`: the node that published the topic message and its C++ class with namespaces (`srf_mux::TwistMuxNode`, the form of `plugin_name` in ROS 2), also for messages of this App and through relays. Empty in service handlers and actions, and for messages published without a node.
+  - What a callback publishes is its own App's and node's, not the sender's of the message it handles.
+  - A class is known once the constructor has finished. A node created outside `App` whose base class publishes in its constructor shows that base until it next publishes through `Node` (its diagnostics do, every 5 s).
   - For services, the sender is the App that made the call, also through relays.
 - **Connected Apps**: `peer_network()->peers()` returns `{name, id, endpoint}` for each.
 
@@ -617,7 +622,7 @@ node.subscribe<msgs::Twist>("cmd_vel", [&](const msgs::Twist& cmd) {
 });
 ```
 
-The name and id are what the sender says about itself. They are good for display, logs and guarding against mistakes. They are not authentication: a token proves only "someone who knows the token".
+The name, id, node and class are what the sender says about itself; every App on the network can read them, as it can the topic names. They are good for display, logs and guarding against mistakes. They are not authentication: a token proves only "someone who knows the token".
 
 ## 10. Services · actions · parameters (RPC)
 
@@ -680,7 +685,7 @@ sequenceDiagram
 | Token settings match on both sides, HMAC is correct | disconnect |
 | Frame length ≤ 32 MiB (`kMaxFrame`), or ≤ 4 KiB before ready; topic length fits inside the frame | drop that connection (read failure) |
 | Packed frame (type 9): size over 32 MiB, options that do not fit the message, or zstd checksum mismatch | drop the frame, with a warning (a broken body is never delivered) |
-| Peer topic header at least 39 bytes | drop the frame |
+| Peer topic header at least 43 bytes | drop the frame |
 | Already-seen (origin, seq) · my own origin | drop the frame (`duplicates_dropped`) |
 | Codec exists for kind, decode succeeds | drop the frame |
 | Topic type matches the local one | pinned to the first type used — mismatch throws (same as the local rule) |

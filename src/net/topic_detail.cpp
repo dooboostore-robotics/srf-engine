@@ -20,6 +20,7 @@ TopicEndpoint endpoint_from(const Json& json) {
   out.topic = json["topic"].as_string();
   out.type = json["type"].as_string();
   out.node = json["node"].as_string();
+  out.node_class = json["node_class"].as_string();
   out.publisher = json["publisher"].as_bool();
   if (!json["depth"].is_null()) out.qos.depth = static_cast<std::size_t>(json["depth"].as_int());
   out.qos.durability = json["latched"].as_bool() ? Durability::TransientLocal : Durability::Volatile;
@@ -49,6 +50,7 @@ Json endpoints_json(const std::vector<TopicEndpoint>& endpoints) {
     json["topic"] = endpoint.topic;
     json["type"] = endpoint.type;
     json["node"] = endpoint.node;
+    json["node_class"] = endpoint.node_class;
     json["publisher"] = endpoint.publisher;
     if (endpoint.qos.depth) json["depth"] = static_cast<double>(*endpoint.qos.depth);  // 없으면 KEEP_ALL
     json["latched"] = endpoint.qos.latched();

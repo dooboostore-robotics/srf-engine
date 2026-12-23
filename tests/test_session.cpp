@@ -495,7 +495,7 @@ struct Forger {
   void topic(const std::string& name, Kind kind, std::uint64_t origin, const std::vector<std::uint8_t>& body, bool latched, std::uint64_t to = 0) {
     static std::uint32_t seq = 1000000;
     RpcWriter writer;
-    writer.u16(1), writer.u8(latched ? 1 : 0), writer.u64(origin), writer.u32(++seq), writer.f64(0), writer.f64(0), writer.f64(0);
+    writer.u16(1), writer.u8(latched ? 1 : 0), writer.u64(origin), writer.u32(++seq), writer.f64(0), writer.f64(0), writer.f64(0), writer.u32(0);
     writer.bytes(body);
     std::string address;
     if (to != 0) {

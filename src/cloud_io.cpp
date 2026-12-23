@@ -7,6 +7,7 @@
 #include <fstream>
 #include <limits>
 #include <stdexcept>
+#include <string_view>
 
 namespace srf_engine {
 
@@ -92,6 +93,10 @@ void add_viewpoints(msgs::PointCloud2& cloud, const std::vector<std::array<float
   cloud.data = std::move(data);
 }
 
+namespace {
+constexpr std::string_view kFillComment = "comment srf_fill_holes ";
+}
+
 bool write_ply(const std::string& path, const msgs::PointCloud2& cloud, const PlyMesh& mesh, std::size_t mesh_vertices) {
   std::vector<std::array<float, 3>> points;
   std::vector<std::array<std::uint8_t, 3>> colors;
@@ -107,6 +112,7 @@ bool write_ply(const std::string& path, const msgs::PointCloud2& cloud, const Pl
     std::ofstream out(temp, std::ios::binary | std::ios::trunc);
     out << "ply\nformat binary_little_endian 1.0\n";
     if (mesh_vertices > 0) out << "comment srf_points " << points.size() - std::min(mesh_vertices, points.size()) << "\n";
+    if (!mesh.triangles.empty() && !mesh.fill.empty()) out << kFillComment << mesh.fill << "\n";
     out << "element vertex " << points.size() << "\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\n"
         << (marked ? "property uchar filled\n" : "");
     if (!mesh.triangles.empty()) out << "element face " << mesh.triangles.size() << "\nproperty list uchar int vertex_indices\n" << (marked ? "property uchar filled\n" : "");
@@ -143,6 +149,7 @@ bool read_ply(const std::string& path, std::vector<std::array<float, 3>>& points
     }
     if (line == "format binary_little_endian 1.0") binary = true;
     if (line.rfind("comment srf_points ", 0) == 0) cloud_points = std::strtoull(line.c_str() + 19, nullptr, 10);
+    if (mesh && line.starts_with(kFillComment)) mesh->fill = line.substr(kFillComment.size());
     if (line.rfind("element vertex ", 0) == 0) count = std::strtoull(line.c_str() + 15, nullptr, 10);
     if (line.rfind("element face ", 0) == 0) faces = std::strtoull(line.c_str() + 13, nullptr, 10), properties += "face:";
     if (line.rfind("property ", 0) == 0) properties += line.substr(9) + ";";
@@ -180,12 +187,18 @@ bool read_ply(const std::string& path, std::vector<std::array<float, 3>>& points
   return static_cast<bool>(in);
 }
 
-bool ply_has_faces(const std::string& path) {
+PlyFaces read_ply_faces(const std::string& path) {
   std::ifstream in(path, std::ios::binary);
   std::string line;
-  for (int n = 0; n < 30 && std::getline(in, line) && line != "end_header"; ++n)
-    if (line.rfind("element face ", 0) == 0) return std::strtoull(line.c_str() + 13, nullptr, 10) > 0;
-  return false;
+  PlyFaces out;
+  for (int n = 0; n < 30 && std::getline(in, line) && line != "end_header"; ++n) {
+    if (line.starts_with(kFillComment)) out.fill = line.substr(kFillComment.size());
+    if (line == "property uchar filled") out.filled = true;
+    if (line.starts_with("element face ")) out.count = std::strtoull(line.c_str() + 13, nullptr, 10);
+  }
+  return out.count > 0 ? out : PlyFaces{};
 }
+
+bool ply_has_faces(const std::string& path) { return read_ply_faces(path).count > 0; }
 
 }  // namespace srf_engine
