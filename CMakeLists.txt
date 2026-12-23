@@ -112,6 +112,7 @@ if(SRF_BUILD_TESTS)
     tests/test_nodes.cpp
     tests/test_util.cpp
     tests/test_net.cpp
+    tests/test_large_messages.cpp
     tests/test_nvblox_msgs.cpp
     tests/test_pack.cpp
     tests/test_session.cpp

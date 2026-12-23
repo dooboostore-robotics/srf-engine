@@ -16,7 +16,7 @@ class Context;
 namespace srf_engine::net {
 
 // 피어 규격 번호. 프레임의 꼴이 바뀌면 올린다 — 다른 번호끼리는 붙지 않는다 (까닭과 역사: net_peer.cpp)
-inline constexpr int kPeerProtocolVersion = 14;
+inline constexpr int kPeerProtocolVersion = 15;
 // 토큰은 이보다 짧을 수 없다: 네트워크에서 엿본 확인 값으로 짧은 토큰은 하나씩 대입해 맞힐 수 있다 (만드는 법: openssl rand -hex 32)
 inline constexpr std::size_t kMinTokenLength = 32;
 
@@ -83,13 +83,15 @@ struct PeerNetworkOptions {
   //   apps 끼리는 id 를 적은 것이 이름만 적은 것보다, 그다음은 먼저 적은 것이 이긴다. id 는 App 을 다시 켜면 바뀌니 이름을 적는 것이 보통이다
   std::vector<PeerApp> apps;
 
-  // 큰 메시지가 명령을 막지 않게 (느린 링크용 조절값, 기본은 둘 다 끔).
-  //   둘은 같이 켠다: 조각만 켜면 이득 없이 큰 메시지 왕복만 느려진다 (리눅스 1 MiB RTT 1.7 → 2.5 ms).
-  //   예: fragment_threshold = 128 * 1024, socket_send_buffer = 128 * 1024
-  //   fragment_threshold: 이 크기를 넘는 프레임은 64 KiB 조각으로 나눠 작은 프레임과 번갈아 보낸다 (0 = 끔).
+  // 메시지 하나의 상한 (압축을 푼 크기, 바이트). 넘는 것은 보내지 않고 오류 로그 · diagnostics "network/lost" 로 알린다. 받는 쪽도 이 상한으로 막는다 — 양쪽에서 같이 올린다.
+  //   앱은 나누지 않는다: 지도의 면 · 스플랫 같은 수십 MB 도 메시지 하나로 내면 통신층이 나누고, 받는 쪽이 다 모아 콜백을 한 번 부른다. 받는 중인 것은 incoming()
+  std::size_t max_message_size = 256u * 1024u * 1024u;
+
+  // 큰 메시지가 명령을 막지 않게.
+  //   fragment_threshold: 이 크기를 넘는 프레임은 64 KiB 조각으로 나눠 작은 프레임과 번갈아 보낸다 (0 = 끔 — 그래도 한 프레임의 상한 32 MiB 의 반을 넘으면 나눈다).
   //   socket_send_buffer: 커널 송신 버퍼 (0 = OS 기본/자동). 작을수록 이미 커널에 쌓인 큰 데이터 뒤에서
   //                       명령이 덜 기다린다. 빠른 유선/loopback에서는 OS 기본이 처리량에 유리하다.
-  std::size_t fragment_threshold = 0;
+  std::size_t fragment_threshold = 128 * 1024;
   std::size_t socket_send_buffer = 0;
 
   // 다른 App 의 시계가 내 것과 이만큼 (초) 넘게 어긋나면 clocks() 의 off · diagnostics "network/clock" WARN · viz 의 경고색.
@@ -129,6 +131,14 @@ struct PeerInfo {
   std::string name;
   std::uint64_t id = 0;
   std::string endpoint;
+};
+
+// 조각으로 받고 있는 큰 메시지 (아직 구독자에게 가지 않았다). 크기는 선 위의 것 (압축된 채)
+struct IncomingMessage {
+  std::string topic;
+  std::string app;       // 낸 App 의 이름
+  std::uint64_t id = 0;  // 그 id
+  std::size_t received = 0, total = 0;
 };
 
 // 다른 App 의 시계 (그 PC 의 시스템 시계) 가 내 것과 얼마나 다른가. 2 초마다 잰다 (ClockFilter). 거쳐서 닿는 App 은 연결마다의 차이를 더한다.
@@ -176,6 +186,9 @@ class PeerNetwork {
 
   // 닿는 App 들의 시계 차이 (아직 못 잰 App 은 없다). 이 App 이 시뮬 시간으로 돌면 비어 있다.
   [[nodiscard]] std::vector<ClockOffset> clocks() const;
+
+  // 지금 조각으로 받고 있는 큰 메시지 (화면의 "받는 중 40 %"). 연결마다 하나까지
+  [[nodiscard]] std::vector<IncomingMessage> incoming() const;
 
   // 네트워크에서 받은 토픽을 로컬로 발행하는 중인지 (재브로드캐스트 방지).
   [[nodiscard]] static bool receiving();

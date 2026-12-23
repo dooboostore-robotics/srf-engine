@@ -131,7 +131,7 @@ void arrange(const std::uint8_t* in, std::uint8_t* out, std::size_t size, const 
 // payload = [QoS 머리 (그대로)] [u8 옵션 개수 n] [(u8 키, u32 값) × n] [zstd 프레임 (원래 크기 · 체크섬이 들어 있다)]. 옵션 = 앞손질의 1 자리 · 2 폭 · 3 낱말 (n = 0: 앞손질 없음)
 std::shared_ptr<const Frame> pack_frame(const std::shared_ptr<const Frame>& frame, int level, std::size_t min_size) {
   if (frame->type != kFramePeerTopic || frame->payload.size() < kQosHeaderSize + std::max<std::size_t>(min_size, 1)) return frame;
-  if (frame->payload.size() > kMaxFrame) return frame;  // 눌러서 들어가도 받는 쪽이 거절한다: 보내기 큐가 상한을 넘었다고 알리게 그대로 둔다
+  if (frame->payload.size() > kMaxMessage) return frame;  // 눌러서 들어가도 받는 쪽이 거절한다: 보내기 큐가 상한을 넘었다고 알리게 그대로 둔다
   const auto layout = layout_of(*frame);
   if (!layout) return frame;
   const std::size_t size = frame->payload.size() - kQosHeaderSize;
@@ -159,7 +159,7 @@ std::shared_ptr<const Frame> pack_frame(const std::shared_ptr<const Frame>& fram
   return std::make_shared<const Frame>(Frame{kFramePeerTopicPacked, frame->topic, frame->kind, std::move(out.data)});
 }
 
-std::optional<Frame> unpack_frame(const Frame& frame) {
+std::optional<Frame> unpack_frame(const Frame& frame, std::size_t max_size) {
   if (frame.type != kFramePeerTopicPacked || frame.payload.size() < kQosHeaderSize) return std::nullopt;
   RpcReader r(frame.payload.data() + kQosHeaderSize, frame.payload.size() - kQosHeaderSize);
   Layout layout;
@@ -174,7 +174,7 @@ std::optional<Frame> unpack_frame(const Frame& frame) {
   }
   if (!r.ok()) return std::nullopt;
   const unsigned long long size = ZSTD_getFrameContentSize(r.rest(), r.remaining());  // 모름 · 오류는 아주 큰 수다
-  if (size > kMaxFrame || (options != 0 && !valid(layout, size))) return std::nullopt;
+  if (size > std::min<std::size_t>(max_size, kMaxMessage) || (options != 0 && !valid(layout, size))) return std::nullopt;
   Frame out{kFramePeerTopic, frame.topic, frame.kind, std::vector<std::uint8_t>(kQosHeaderSize + size)};
   std::copy(frame.payload.begin(), frame.payload.begin() + kQosHeaderSize, out.payload.begin());
   std::vector<std::uint8_t> arranged(options != 0 ? size : 0);

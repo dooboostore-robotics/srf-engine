@@ -744,7 +744,7 @@ SRF messages are plain C++ value types (`struct`s with defaults) that use **the 
 | nav_msgs | `Odometry`, `Path`, `OccupancyGrid`, `MapMetaData` |
 | sensor_msgs | `LaserScan`, `JointState`, `Imu`, `Image` (`jpeg`, `rgb8`, `bgr8`, `16UC1`), `CameraInfo`, `PointCloud2`, `NavSatFix` (with `NavSatStatus`; altitude NaN = unknown) |
 | tf2_msgs | `TFMessage` |
-| nvblox_msgs | `Mesh`, `MeshBlock`, `Index3D` ([`msgs/nvblox_msgs.hpp`](../include/srf_engine/msgs/nvblox_msgs.hpp)): a colored triangle mesh in blocks, only the changed ones; `make_mesh` splits a whole mesh. `seq` and the meaning of the color alpha are additions to the original. On the wire positions take 16 bits per axis within a block, normals and colors 8 bits |
+| nvblox_msgs | `Mesh`, `MeshBlock`, `Index3D` ([`msgs/nvblox_msgs.hpp`](../include/srf_engine/msgs/nvblox_msgs.hpp)): a colored triangle mesh in blocks, only the changed ones; `make_mesh` splits a whole mesh. `seq` and the meaning of the color alpha are additions to the original. `EsdfAndGradientsRequest` · `EsdfAndGradientsResponse` (the service `EsdfAndGradients`, without the clearing fields) have no wire codec: one process only. On the wire positions take 16 bits per axis within a block, normals and colors 8 bits |
 | diagnostic_msgs | `DiagnosticArray`, `DiagnosticStatus`, `KeyValue` |
 | rcl_interfaces | `Log`, parameter service messages ([`msgs/rcl_interfaces.hpp`](../include/srf_engine/msgs/rcl_interfaces.hpp)) |
 | std_srvs | `SetBoolRequest/Response`, `TriggerRequest/Response` |

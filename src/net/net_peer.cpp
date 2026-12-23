@@ -84,6 +84,7 @@ constexpr std::uint8_t kPeerControl = kFramePeerControl;
 //   · 토큰 있는 App 과 끝에서 끝까지 확인하는 세션 (session.hpp). 받는 App 을 적은 토픽은 "토픽\\0" 뒤에 App 마다 id 와 도장
 // v13: 본문 압축이 zlib 에서 앞손질 + zstd 로 (pack.hpp). 중계는 풀지 않고 넘긴다. depth 를 따로 누르지 않는다
 // v14: 토픽 머리 끝에 낸 노드의 번호 (u32). 번호의 이름 · 클래스는 __nodes 로 한 번
+// v15: SaveMap 의 답에 message (지도는 저장했지만 빠진 것의 까닭)
 //   지금 값은 kPeerProtocolVersion (net_peer.hpp)
 constexpr int kMaxHops = 8;  // 이보다 먼 구독 · 서비스는 광고하지 않고, RPC 는 이만큼 넘게 중계하지 않는다 (고리에서 사라진 것이 계속 돌지 않게)
 constexpr std::size_t kMaxPendingPerHost = 4;  // 한 주소에서 핸드셰이크 중인 연결 상한 (한 곳이 전체 상한을 다 쥐지 않게)
@@ -105,6 +106,7 @@ constexpr auto kHandshakeTimeout = std::chrono::seconds(5);   // 이 안에 read
 constexpr std::size_t kMaxPendingPeers = 16;                  // 핸드셰이크 중인 들어온 연결 수 상한
 constexpr auto kBackpressureTimeout = std::chrono::seconds(2);
 constexpr std::size_t kWriteBatch = 256;
+constexpr std::size_t kAlwaysFragment = kMaxFrame / 2;  // fragment_threshold 를 꺼도 이보다 크면 조각으로 (프레임 하나의 상한을 넘지 않게)
 // 큰 프레임(PeerNetworkOptions::fragment_threshold 초과)은 64 KiB 조각으로 나눠, 루프마다 "작은 프레임 전부 → 조각 하나" 순서로 보낸다.
 // 그래서 1 MiB 이미지를 보내는 중에도 명령(cmd_vel 등)은 조각 하나만큼만 기다린다.
 constexpr std::uint8_t kPeerFragment = kFramePeerFragment;
@@ -207,6 +209,10 @@ void configure_socket(int fd) {
   (void)::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
   // 상대가 전원째 꺼지면 FIN 이 안 와 recv 가 영영 기다린다 (viz 가 "robot connected" 로 남았다, 2026-12-09) — 2 s 조용하면 1 s 마다 3 번 물어 끊는다
   (void)::setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &enabled, sizeof(enabled));
+#ifdef TCP_NOTSENT_LOWAT  // 커널이 아직 내보내지 않은 것을 이만큼만 쌓게 한다: 없으면 큰 메시지의 조각이 몇 MB 먼저 들어가 cmd_vel 이 느린 Wi-Fi 에서 그 뒤에 선다 (전송 중인 양은 묶지 않아 빠른 연결의 속도는 그대로다)
+  const int unsent = 128 * 1024;
+  (void)::setsockopt(fd, IPPROTO_TCP, TCP_NOTSENT_LOWAT, &unsent, sizeof(unsent));
+#endif
   int idle = 2, interval = 1, count = 3;
 #ifdef TCP_KEEPIDLE  // 리눅스
   (void)::setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
@@ -315,6 +321,10 @@ std::size_t queue_keep(const Frame& frame) {
   return static_cast<std::size_t>(frame.payload[0]) | (static_cast<std::size_t>(frame.payload[1]) << 8);
 }
 
+// 기다리는 latched (KEEP_LAST): 새 것이 옛 것을 대신할 때만 버린다. 한 번 놓치면 다시 오지 않는다 (지도 · 면 · robot_description).
+//   큐의 바이트 상한에 넣지 않는다 — 토픽 · 낸 App 마다 depth 개까지라 느린 상대에게도 그만큼만 쌓이고, 본문은 latched 에 둔 것을 같이 가리킨다
+bool must_arrive(const Frame& frame) { return queue_keep(frame) > 0 && frame.payload[2] != 0; }
+
 // 받는 App 을 적은 토픽 프레임: topic = "토픽\0" + App 마다 id (8 바이트) + App 마다 도장 (kSealSize). 가운데 App 은 적힌 App 쪽으로만 넘긴다 (받을 수 없는 App 에게 새지 않게).
 //   본문 밖에 두므로 압축과 상관없다. 도장의 번호가 0 이면 도장 없이 받는 App 만 적은 것이다
 using Address = std::vector<std::pair<std::uint64_t, Seal>>;
@@ -399,6 +409,15 @@ struct Peer : public std::enable_shared_from_this<Peer> {
     std::size_t total = 0;
   };
   std::unordered_map<std::uint32_t, Assembly> assembling;  // 받는 조각 (읽기 스레드만)
+  std::mutex incoming_mutex;
+  std::optional<IncomingMessage> incoming;  // assembling 의 모습 (화면용)
+  void drop_assembly() {
+    assembling.clear();
+    std::lock_guard<std::mutex> lock(incoming_mutex);
+    incoming.reset();
+  }
+  std::set<std::string> replaced;  // 보내다 새 것으로 갈아탄 토픽 (keep_key): 하나를 끝까지 보낼 때까지 또 갈아타지 않는다 — 느린 연결에서 자주 바뀌는 지도가 영영 안 가지 않게 (queue_mutex)
+  std::uint64_t lost = 0;          // 버리면 안 되는데 못 보낸 것 (queue_mutex): dropped 와 달리 KEEP_LAST 로 새 것에 밀린 것은 세지 않는다
   std::size_t queued_bytes = 0;
   std::unordered_map<std::string, std::size_t> queued_per_topic;  // KEEP_LAST 대기 프레임 수 (keep_key: 토픽 + 낸 App)
   std::uint64_t dropped = 0;
@@ -412,8 +431,6 @@ struct Peer : public std::enable_shared_from_this<Peer> {
   std::map<std::uint64_t, ClockEntry> clocks_heard;  // 상대가 알린, 그쪽 시계를 기준으로 한 다른 App 들의 차이 (clocks_mutex)
   std::atomic<double> tx_rate{0.0}, rx_rate{0.0};  // 바이트/초 (지난 구간)
   std::uint64_t tx_seen = 0, rx_seen = 0;           // 지난 구간 끝의 누적 (reap 스레드만)
-  bool warned_backpressure = false;
-  bool warned_oversize = false;
   bool writing = false;                 // 누군가(발행 스레드 또는 쓰기 스레드) 소켓에 쓰는 중
   std::chrono::steady_clock::time_point last_direct_write{};
   std::vector<std::uint8_t> pending;    // 직접 쓰기에서 소켓 버퍼가 차 못 보낸 나머지 (가장 먼저 보낸다)
@@ -618,6 +635,7 @@ struct PeerNetwork::Impl {
           link["queued"] = static_cast<double>(peer->queue.size() + peer->bulk.size());
           link["queued_bytes"] = static_cast<double>(peer->queued_bytes);
           link["dropped"] = static_cast<double>(peer->dropped);
+          link["lost"] = static_cast<double>(peer->lost);
         }
         links.push(link);
       }
@@ -1032,7 +1050,7 @@ struct PeerNetwork::Impl {
         if (now - last_apps >= kAppsEvery && !stopping.load()) {
           measure_links(std::chrono::duration<double>(now - last_apps).count());
           share_clocks();
-          publish_clock_diagnostics();
+          publish_diagnostics();
           warn_unmatched_filters();
           share_new_topics();
           send_lists();  // 세션이 살아 있다는 표시도 겸한다
@@ -1489,7 +1507,10 @@ struct PeerNetwork::Impl {
       }
       Seal seal;
       if (!unsealed_kind(*frame) && sessions.has(app)) {
-        if (!digest) digest = frame_digest(*frame, frame->topic);
+        if (!digest) {
+          const auto plain = frame->type == kPeerTopicPacked ? unpack_frame(*frame) : std::nullopt;  // latched 는 눌린 채 들고 있다. 도장은 푼 본문의 것
+          digest = frame_digest(plain ? *plain : *frame, frame->topic);
+        }
         seal = sessions.seal(app, "topic " + frame->topic, *digest).value_or(Seal{});
       }
       groups[route].emplace_back(app, seal);
@@ -1696,9 +1717,39 @@ struct PeerNetwork::Impl {
     return received.age_known && received.age - received.uncertainty > lifespan;
   }
 
-  void publish_clock_diagnostics() {
-    const auto clocks = clock_offsets();
-    if (clocks.empty()) return;
+  std::atomic<std::uint64_t> too_large{0};  // max_message_size 를 넘어 못 보낸 메시지
+  std::uint64_t lost_told = 0;              // reap 스레드만
+
+  void publish_diagnostics() {
+    msgs::DiagnosticArray array;
+    if (const auto clocks = clock_offsets(); !clocks.empty()) array.status.push_back(clock_status(clocks));
+    // 못 보낸 것이 있을 때만: 새로 늘었으면 WARN
+    msgs::DiagnosticStatus status;
+    status.name = "network/lost";
+    status.hardware_id = options.name;
+    std::uint64_t total = too_large.load();
+    if (total > 0) status.values.push_back({"max_message_size 초과", std::to_string(total)});
+    {
+      std::lock_guard<std::mutex> lock(peers_mutex);
+      for (const auto& peer : peers) {
+        std::lock_guard<std::mutex> queue_lock(peer->queue_mutex);
+        if (peer->lost == 0) continue;
+        total += peer->lost;
+        status.values.push_back({app_tag(peer->remote_name, peer->remote_id), std::to_string(peer->lost)});
+      }
+    }
+    if (total > 0) {
+      status.level = total > lost_told ? 1 : 0;
+      status.message = status.level > 0 ? "보내지 못하고 버린 메시지가 있다 (까닭은 로그)" : "ok";
+      array.status.push_back(std::move(status));
+    }
+    lost_told = total;
+    if (array.status.empty()) return;
+    array.header.stamp = context.now();
+    context.topics().publish(DIAGNOSTICS_TOPIC_NAME, std::move(array));
+  }
+
+  msgs::DiagnosticStatus clock_status(const std::vector<ClockOffset>& clocks) {
     msgs::DiagnosticStatus status;
     status.name = "network/clock";
     status.hardware_id = options.name;
@@ -1709,10 +1760,7 @@ struct PeerNetwork::Impl {
       status.message += (status.message.empty() ? "시계가 어긋났다 — chrony 로 맞춘다: " : ", ") + clock.name + " " + to_string(clock);
     }
     if (status.message.empty()) status.message = "ok";
-    msgs::DiagnosticArray array;
-    array.header.stamp = context.now();
-    array.status.push_back(std::move(status));
-    context.topics().publish(DIAGNOSTICS_TOPIC_NAME, std::move(array));
+    return status;
   }
 
   void send_control(Peer& peer, const std::string& topic, const std::string& text) {
@@ -2083,31 +2131,43 @@ struct PeerNetwork::Impl {
     const std::uint32_t id = read(0);
     const std::size_t offset = read(4);
     const std::size_t total = read(8);
-    if (total > kMaxFrame) {
+    if (total > options.max_message_size) {
+      if (offset == 0) complain("large " + peer.endpoint + fragment.topic, "'" + queue_topic(fragment.topic) + "' 을 받지 않았다: " + std::to_string(total) + " 바이트가 max_message_size (" + std::to_string(options.max_message_size) + ") 를 넘는다");
       return;
     }
     if (offset == 0) {
+      peer.drop_assembly();
       if (fragment.payload[12] == kPeerFragment) return;  // 조각 안의 조각: 되부름으로 스택 · 메모리를 먹는다
-      peer.assembling.clear();  // 보내는 쪽은 큰 프레임을 한 번에 하나만 조각낸다: 앞의 것은 끝났거나 버려졌다 (새 id 로 4 MiB 씩 잡아 두지 못하게)
+      // 보내는 쪽은 큰 프레임을 한 번에 하나만 조각낸다: 앞의 것은 끝났거나 버려졌다 (새 id 로 4 MiB 씩 잡아 두지 못하게)
       Peer::Assembly assembly;
       assembly.frame.type = fragment.payload[12];
       assembly.frame.topic = fragment.topic;
       assembly.frame.kind = fragment.kind;
-      assembly.frame.payload.reserve(total);
       assembly.total = total;
       peer.assembling[id] = std::move(assembly);
     }
     const auto found = peer.assembling.find(id);
-    if (found == peer.assembling.end() || found->second.frame.payload.size() != offset) {
-      peer.assembling.erase(id);  // 순서가 어긋났다: 버린다
+    if (found == peer.assembling.end() || found->second.frame.payload.size() != offset || offset + (fragment.payload.size() - 13) > found->second.total) {
+      peer.drop_assembly();  // 순서가 어긋났다: 버린다
       return;
     }
     auto& payload = found->second.frame.payload;
+    if (const std::size_t next = offset + fragment.payload.size() - 13; next > payload.capacity())  // 온 만큼의 두 배까지만 잡는다: 적힌 total 만 믿고 잡지 않는다
+      payload.reserve(std::min(found->second.total, std::max(2 * next, std::size_t{1} << 20)));
     payload.insert(payload.end(), fragment.payload.begin() + 13, fragment.payload.end());
     if (payload.size() >= found->second.total) {
       Frame complete = std::move(found->second.frame);
-      peer.assembling.erase(found);
+      peer.drop_assembly();
       on_frame(peer, complete);
+      return;
+    }
+    const bool topic = found->second.frame.type == kPeerTopic || found->second.frame.type == kPeerTopicPacked;
+    std::lock_guard<std::mutex> lock(peer.incoming_mutex);
+    if (peer.incoming) {
+      peer.incoming->received = payload.size();
+    } else if (topic && payload.size() >= kQosHeaderSize) {
+      const auto origin = read_origin(found->second.frame).first;
+      peer.incoming = IncomingMessage{fragment.topic.substr(0, fragment.topic.find('\0')), app_name(origin), origin, payload.size(), total};
     }
   }
 
@@ -2232,6 +2292,14 @@ struct PeerNetwork::Impl {
     for (const auto& peer : snapshot) {
       if (peer && peer->usable()) send_subscribe(*peer);
     }
+  }
+
+  void refuse_large(const std::string& topic, std::size_t size, bool is_latched) {
+    too_large.fetch_add(1);
+    system_log(LogLevel::Error, "srf.net", "'%s' 을 다른 App 에 보내지 않았다: %zu 바이트가 max_message_size (%zu) 를 넘는다", topic.c_str(), size, options.max_message_size);
+    if (!is_latched) return;
+    std::lock_guard<std::mutex> lock(latched_mutex);
+    latched.erase(topic);  // 늦게 온 구독자가 앞의 것을 지금 것으로 알지 않게
   }
 
   // 이 프로세스 안에 이 토픽 구독자가 있나 (받은 프레임을 디코드할지)
@@ -2596,38 +2664,43 @@ struct PeerNetwork::Impl {
     const AppFilter& to = detail::publish_target();
     refuse_ambiguous(to);
     const bool is_latched = qos.latched() && to.any();
-    std::vector<std::shared_ptr<Peer>> snapshot;
-    {
-      std::lock_guard<std::mutex> lock(peers_mutex);
-      snapshot = peers;
-    }
     std::vector<std::shared_ptr<Peer>> targets;
-    targets.reserve(snapshot.size());
-    std::set<std::uint64_t> chosen = listeners(topic, to);  // 받을 App 을 적어 보낼 것: 토큰으로 확인된 구독자 + publish(..., to) 면 이 토픽을 구독한 App 중 고른 것 (중계 너머도)
-    bool requested = !chosen.empty();  // 원격이 이 토픽을 명시적으로 구독했는지 (코덱 경고용)
+    std::set<std::uint64_t> chosen;  // 받을 App 을 적어 보낼 것: 토큰으로 확인된 구독자 + publish(..., to) 면 이 토픽을 구독한 App 중 고른 것 (중계 너머도)
+    bool requested = false;  // 원격이 이 토픽을 명시적으로 구독했는지 (코덱 경고용)
     const bool open = !locked() || about_topic(topic);  // 구독 광고만 보고 보내도 되나 (토큰이 있으면 확인된 구독자에게만)
-    for (const auto& peer : snapshot) {
-      if (!open || !peer || !peer->usable()) {
-        continue;
-      }
-      if (!to.any()) {
-        std::lock_guard<std::mutex> lock(peer->subscription_mutex);
-        if (!peer->discovered && to.matches(peer->remote_id)) chosen.insert(peer->remote_id);
-        for (auto it = peer->subscription_apps.lower_bound({topic, 0}); it != peer->subscription_apps.end() && it->first.first == topic; ++it)
-          if (to.matches(it->first.second)) chosen.insert(it->first.second), requested = true;
-        continue;
-      }
-      bool subscribed = true;
+    const auto find_receivers = [&] {
+      std::vector<std::shared_ptr<Peer>> snapshot;
       {
-        std::lock_guard<std::mutex> lock(peer->subscription_mutex);
-        const bool explicit_subscription = peer->subscriptions.count(topic) != 0;
-        requested = requested || explicit_subscription;
-        subscribed = !peer->discovered || explicit_subscription;
+        std::lock_guard<std::mutex> lock(peers_mutex);
+        snapshot = peers;
       }
-      if (subscribed) {
-        targets.push_back(peer);
+      targets.clear();
+      chosen = listeners(topic, to);
+      requested = !chosen.empty();
+      for (const auto& peer : snapshot) {
+        if (!open || !peer || !peer->usable()) {
+          continue;
+        }
+        if (!to.any()) {
+          std::lock_guard<std::mutex> lock(peer->subscription_mutex);
+          if (!peer->discovered && to.matches(peer->remote_id)) chosen.insert(peer->remote_id);
+          for (auto it = peer->subscription_apps.lower_bound({topic, 0}); it != peer->subscription_apps.end() && it->first.first == topic; ++it)
+            if (to.matches(it->first.second)) chosen.insert(it->first.second), requested = true;
+          continue;
+        }
+        bool subscribed = true;
+        {
+          std::lock_guard<std::mutex> lock(peer->subscription_mutex);
+          const bool explicit_subscription = peer->subscriptions.count(topic) != 0;
+          requested = requested || explicit_subscription;
+          subscribed = !peer->discovered || explicit_subscription;
+        }
+        if (subscribed) {
+          targets.push_back(peer);
+        }
       }
-    }
+    };
+    find_receivers();
     if (targets.empty() && chosen.empty() && !is_latched) {
       return;
     }
@@ -2654,6 +2727,7 @@ struct PeerNetwork::Impl {
       write_qos(body, qos, origin_id, next_seq.fetch_add(1), context.now(), node_number(delivery));
       codec->encode(body, message.get());
       frame.payload = std::move(body.data);
+      if (frame.payload.size() > options.max_message_size) return refuse_large(topic, frame.payload.size(), false);
       deliver(chosen, std::make_shared<const Frame>(std::move(frame)));
       return;
     }
@@ -2662,8 +2736,10 @@ struct PeerNetwork::Impl {
     write_qos(writer, qos, origin_id, next_seq.fetch_add(1), context.now(), node_number(delivery));  // 중계는 on_frame 이 받은 프레임 그대로 (원래 origin · seq)
     codec->encode(writer, message.get());
     frame.payload = std::move(writer.data);
+    if (frame.payload.size() > options.max_message_size) return refuse_large(topic, frame.payload.size(), is_latched);
     auto shared = std::make_shared<const Frame>(std::move(frame));
     if (is_latched) {
+      if (options.compression_level > 0) shared = pack_frame(shared, options.compression_level, options.compression_min_size);  // 눌린 채 든다: 늦은 구독자마다 다시 누르지 않고, 읽기 스레드를 붙잡지 않는다
       const std::size_t keep = qos.depth.value_or(kMaxQueue);
       std::lock_guard<std::mutex> lock(latched_mutex);
       auto& entries = latched[topic];
@@ -2672,6 +2748,7 @@ struct PeerNetwork::Impl {
         entries.pop_front();
       }
     }
+    if (is_latched) find_receivers();  // 싸고 누르는 사이 구독한 쪽: latched 에 두기 전이라 다시 받기 (replay) 로도 못 받았다. 둘 다로 가면 받는 쪽이 하나를 버린다
     for (const auto& peer : targets) peer->send(shared);
     if (!chosen.empty()) deliver(chosen, shared);
   }
@@ -2689,8 +2766,8 @@ struct PeerNetwork::Impl {
     // 압축된 것은 이 App 이 쓸 때만 푼다: 중계만 하면 눌린 그대로 넘긴다. 깨진 것은 그 프레임만 버린다 — 연결을 끊으면 멀리 있는 App 하나가 가운데 App 과의 연결을 끊을 수 있다
     const auto usable = [&, origin = origin](const Frame& got) -> std::optional<Frame> {
       if (!qos.latched() && !locally_subscribed(got.topic)) return std::nullopt;
-      auto plain = unpack_frame(got);
-      if (!plain) complain("packed " + hex_id(origin), "'" + tag(origin) + "' 의 '" + got.topic + "' 을 버렸다: 압축을 풀 수 없다 (깨졌다)");
+      auto plain = unpack_frame(got, options.max_message_size);
+      if (!plain) complain("packed " + hex_id(origin), "'" + tag(origin) + "' 의 '" + got.topic + "' 을 버렸다: 압축을 풀 수 없다 (깨졌거나, 푼 크기가 max_message_size 를 넘는다)");
       return plain;
     };
     auto addressed = read_address(frame.topic);
@@ -2751,6 +2828,8 @@ struct PeerNetwork::Impl {
       reassemble(peer, frame);
       return;
     }
+    // 조각으로 오던 토픽이 통째로 왔다: 보내는 쪽이 옛 것을 버리고 새 것으로 갈아탔다 (같은 토픽은 순서대로 나간다)
+    if (!peer.assembling.empty() && queue_topic(peer.assembling.begin()->second.frame.topic) == queue_topic(frame.topic)) peer.drop_assembly();
     if (frame.type == kFrameSession) {
       on_session(peer, frame);
       return;
@@ -3075,14 +3154,14 @@ void Peer::send(const Frame& frame) {
 }
 
 void Peer::push_locked(std::shared_ptr<const Frame> frame) {
-  queued_bytes += frame->payload.size();
+  if (!must_arrive(*frame)) queued_bytes += frame->payload.size();
   if (queue_keep(*frame) > 0) {
     ++queued_per_topic[keep_key(*frame)];
   }
   auto in_bulk = bulk_per_topic.find(queue_topic(frame->topic));
-  const std::size_t threshold = owner.options.fragment_threshold;
+  const std::size_t threshold = owner.options.fragment_threshold > 0 ? std::min(owner.options.fragment_threshold, kAlwaysFragment) : kAlwaysFragment;
   const bool names = frame->type == kPeerControl && frame->topic == "__nodes";  // 커도 앞 줄로: 뒤따르는 작은 토픽이 이름표를 앞지르지 않게
-  if (!names && ((threshold > 0 && frame->payload.size() > threshold) || in_bulk != bulk_per_topic.end())) {
+  if (!names && (frame->payload.size() > threshold || in_bulk != bulk_per_topic.end())) {
     ++bulk_per_topic[queue_topic(frame->topic)];
     bulk.push_back(std::move(frame));
   } else {
@@ -3091,7 +3170,7 @@ void Peer::push_locked(std::shared_ptr<const Frame> frame) {
 }
 
 void Peer::finished_locked(const Frame& frame) {
-  queued_bytes -= frame.payload.size();
+  if (!must_arrive(frame)) queued_bytes -= frame.payload.size();
   if (queue_keep(frame) > 0) {
     if (auto count = queued_per_topic.find(keep_key(frame)); count != queued_per_topic.end() && --count->second == 0) {
       queued_per_topic.erase(count);
@@ -3116,29 +3195,44 @@ void Peer::send(std::shared_ptr<const Frame> frame, bool wait) {
   }
   if (!remote_packs.load()) {
     if (frame->type == kPeerTopicPacked) {  // 눌린 채 중계하던 것을 압축을 끈 쪽에
-      auto plain = unpack_frame(*frame);
+      auto plain = unpack_frame(*frame, owner.options.max_message_size);
       if (!plain) return owner.complain("packed " + owner.hex_id(read_origin(*frame).first), "'" + queue_topic(frame->topic) + "' 을 " + endpoint + " 에 넘기지 못했다: 압축을 풀 수 없다 (깨졌다)");
       frame = std::make_shared<const Frame>(std::move(*plain));
     }
   } else if (owner.options.compression_level > 0) {
     frame = owner.packed(frame);
   }
+  // 못 보낸 것은 세고 까닭을 남긴다 — 로그는 잠금을 놓은 뒤에 (로그가 토픽으로 나가며 이 큐로 되돌아온다)
+  struct Lost {
+    Peer& peer;
+    std::string topic, why;
+    ~Lost() {
+      if (!why.empty()) peer.owner.complain("lost " + peer.endpoint + topic, "'" + queue_topic(topic) + "' 을 " + peer.endpoint + " 에 보내지 못하고 버렸다: " + why);
+    }
+  } say{*this, {}, {}};
+  const auto lose_locked = [&](const Frame& gone, const char* why) {
+    ++dropped, ++lost;
+    say.topic = gone.topic, say.why = why;
+  };
   {
     std::unique_lock<std::mutex> lock(queue_mutex);
     if (!alive.load()) {
       return;
     }
-    if (4 + frame->topic.size() + frame->payload.size() > kMaxFrame) {
-      // 쓰기까지 가면 연결이 닫히고, latched 면 다시 붙을 때마다 또 닫힌다: 이 프레임만 버린다
-      ++dropped;
-      if (!warned_oversize) {
-        warned_oversize = true;
-        system_log(LogLevel::Warn, "srf.net", "%s: %s 프레임이 %zu 바이트 — 한 프레임 상한 (%u) 을 넘어 버린다", endpoint.c_str(),
-                   frame->topic.c_str(), frame->payload.size(), kMaxFrame);
-      }
+    if (frame->payload.size() > owner.options.max_message_size) {  // 중계 · RPC (이 App 의 토픽은 발행할 때 보았다)
+      lose_locked(*frame, "max_message_size 를 넘는다");
       return;
     }
+    if (must_arrive(*frame) && (sending == frame || std::find(bulk.begin(), bulk.end(), frame) != bulk.end())) return;  // 구독과 발행이 겹쳐 같은 것이 두 길로 왔다
     const std::size_t keep = queue_keep(*frame);
+    // 보내고 있던 옛 지도: 새 것이 왔으면 나머지를 보내지 않는다 (받는 쪽은 새 것이 오면 모으던 것을 버린다)
+    if (sending != nullptr && must_arrive(*frame) && queue_keep(*sending) > 0 && keep_key(*sending) == keep_key(*frame) &&
+        queued_per_topic[keep_key(*frame)] >= keep && replaced.insert(keep_key(*frame)).second) {
+      finished_locked(*sending);
+      if (auto count = bulk_per_topic.find(queue_topic(sending->topic)); count != bulk_per_topic.end() && --count->second == 0) bulk_per_topic.erase(count);
+      sending.reset();
+      ++dropped;
+    }
     // KEEP_LAST: 아직 안 나간 같은 토픽 프레임이 발행자 depth만큼 있으면 가장 오래된 것을 버린다.
     if (keep > 0) {
       const auto key = keep_key(*frame);
@@ -3154,9 +3248,9 @@ void Peer::send(std::shared_ptr<const Frame> frame, bool wait) {
         }
       }
     }
-    if (full_locked()) {
-      // 버릴 수 있는 프레임(KEEP_LAST 토픽)을 오래된 것부터 버린다.
-      const auto droppable = [](const auto& queued) { return queue_keep(*queued) > 0; };
+    if (full_locked() && !must_arrive(*frame)) {
+      // 버릴 수 있는 프레임(KEEP_LAST 토픽, latched 는 빼고)을 오래된 것부터 버린다.
+      const auto droppable = [](const auto& queued) { return queue_keep(*queued) > 0 && !must_arrive(*queued); };
       auto victim = std::find_if(bulk.begin(), bulk.end(), droppable);  // 큰 것부터 버린다
       auto* lane = &bulk;
       if (victim == bulk.end()) {
@@ -3164,18 +3258,14 @@ void Peer::send(std::shared_ptr<const Frame> frame, bool wait) {
         lane = &queue;
       }
       if (victim != lane->end()) {
+        lose_locked(**victim, "상대가 느려 보내기 큐가 가득하다");
         erase_locked(*lane, victim);
-        ++dropped;
       } else if (keep > 0 || !wait) {
-        ++dropped;  // 큐가 버릴 수 없는 프레임으로만 찼다: 새 KEEP_LAST 프레임 · 기다리지 않는 (중계) 프레임을 버린다
+        lose_locked(*frame, "상대가 느려 보내기 큐가 가득하다");  // 큐가 버릴 수 없는 프레임으로만 찼다: 새 KEEP_LAST 프레임 · 기다리지 않는 (중계) 프레임을 버린다
         return;
       } else if (!space_cv.wait_for(lock, kBackpressureTimeout, [&] { return !alive.load() || !full_locked(); })) {
         // ROS의 reliable KEEP_ALL처럼 발행자를 기다리게 했지만 상대가 너무 느리다.
-        ++dropped;
-        if (!warned_backpressure) {
-          warned_backpressure = true;
-          system_log(LogLevel::Warn, "srf.net", "%s 보내기 큐가 가득 차 KEEP_ALL 프레임을 버린다", endpoint.c_str());
-        }
+        lose_locked(*frame, "상대가 느려 보내기 큐가 가득하다 (자리를 기다렸다)");
         return;
       }
       if (!alive.load()) {
@@ -3278,6 +3368,7 @@ void Peer::write_loop() {
         sending_offset += fragment_size;
         if (sending_offset >= sending->payload.size()) {
           finished_locked(*sending);
+          if (!replaced.empty() && queue_keep(*sending) > 0) replaced.erase(keep_key(*sending));
           if (auto count = bulk_per_topic.find(queue_topic(sending->topic)); count != bulk_per_topic.end() && --count->second == 0) {
             bulk_per_topic.erase(count);
           }
@@ -3436,6 +3527,17 @@ std::string to_string(const ClockOffset& clock) {
     return std::string(out);
   };
   return text(clock.offset, true) + " (±" + text(std::max(clock.uncertainty, 1e-4), false) + ")";  // 0.0 이라고 적지 않는다
+}
+
+std::vector<IncomingMessage> PeerNetwork::incoming() const {
+  std::vector<IncomingMessage> out;
+  if (!impl_) return out;
+  std::lock_guard<std::mutex> lock(impl_->peers_mutex);
+  for (const auto& peer : impl_->peers) {
+    std::lock_guard<std::mutex> incoming_lock(peer->incoming_mutex);
+    if (peer->incoming && peer->alive.load()) out.push_back(*peer->incoming);
+  }
+  return out;
 }
 
 bool PeerNetwork::receiving() { return t_origin_peer != nullptr; }

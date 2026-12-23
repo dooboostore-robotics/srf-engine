@@ -64,8 +64,6 @@ struct EsdfAndGradientsResponse {
 //   normals · colors 는 비울 수 있다 (colors 가 비면 채운 면도 가르지 못한다). 없는 꼭짓점을 가리키는 삼각형이 있거나 길이가 안 맞으면 std::invalid_argument
 Mesh make_mesh(const std::vector<std::array<float, 3>>& vertices, const std::vector<std::array<float, 3>>& normals, const std::vector<std::array<std::uint8_t, 3>>& colors,
                const std::vector<std::array<std::uint32_t, 3>>& triangles, std::size_t filled, float block_size_m, const std::string& frame_id, double stamp, bool loaded = false);
-// 전체 한 장을 줄여 쓴 크기가 max_bytes 안팎인 여러 장으로 (한 프레임의 상한 32 MiB, 다른 토픽이 밀리지 않게). clear 는 첫 장만, seq 는 내는 쪽이 매긴다. 빈 메시면 그대로 한 장
-std::vector<Mesh> split_mesh(Mesh whole, std::size_t max_bytes);
 
 }  // namespace srf_engine::msgs::nvblox_msgs
 

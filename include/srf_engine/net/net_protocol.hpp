@@ -27,7 +27,8 @@ constexpr std::uint8_t kFrameActionEvent = 7;
 constexpr std::uint8_t kFramePeerFragment = 8;  // 큰 프레임의 조각
 constexpr std::uint8_t kFramePeerTopicPacked = 9;  // 피어 토픽의 본문을 압축한 것 (QoS 헤더는 그대로, src/net/pack.hpp) — 받는 쪽이 kFramePeerTopic 으로 되돌린다
 constexpr std::uint8_t kFrameSession = 10;  // 토큰 있는 App 과의 세션 (열기 · 구독 목록) — 가운데 App 은 받는 App 쪽으로 넘기기만 한다
-constexpr std::uint32_t kMaxFrame = 32u * 1024u * 1024u;  // 원본 밀도의 3D 지도 (map_surface_loaded, 5 mm 칸 ~ 200만 점) 가 한 장으로 간다
+constexpr std::uint32_t kMaxFrame = 32u * 1024u * 1024u;  // 연결 위의 프레임 하나. 이보다 큰 메시지는 조각으로 간다 (net_peer.cpp)
+constexpr std::uint32_t kMaxMessage = 512u * 1024u * 1024u;  // 메시지 하나 (조각을 모은 것 · 압축을 푼 것). 연결마다의 상한은 PeerNetworkOptions::max_message_size
 
 enum class Kind : std::uint8_t {
   Twist = 1,

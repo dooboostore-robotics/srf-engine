@@ -13,7 +13,7 @@ constexpr std::size_t kQosHeaderSize = 43;  // 피어 토픽 본문 앞의 머�
 
 // kFramePeerTopic → kFramePeerTopicPacked. 본문이 min_size 보다 작거나, 이미 눌린 것 (JPEG) 이거나, 작아지지 않으면 받은 프레임 그대로
 [[nodiscard]] std::shared_ptr<const Frame> pack_frame(const std::shared_ptr<const Frame>& frame, int level, std::size_t min_size);
-// 반대로. 남이 보낸 바이트다: 크기 · 앞손질 값 · zstd 체크섬이 하나라도 맞지 않으면 nullopt (깨진 본문을 구독자에게 주지 않는다)
-[[nodiscard]] std::optional<Frame> unpack_frame(const Frame& frame);
+// 반대로. max_size: 푼 본문의 상한 (머리에 적힌 크기를 믿고 잡기 전에 본다). 남이 보낸 바이트다: 크기 · 앞손질 값 · zstd 체크섬이 하나라도 맞지 않으면 nullopt (깨진 본문을 구독자에게 주지 않는다)
+[[nodiscard]] std::optional<Frame> unpack_frame(const Frame& frame, std::size_t max_size = kMaxMessage);
 
 }  // namespace srf_engine::net

@@ -115,7 +115,10 @@ SRF_TEST(pack_restores_every_byte_of_every_kind) {
         packed += done;
       }
   CHECK(packed > static_cast<int>(kinds.size()) * 7);
-  CHECK(!same_after(frame_of(Kind::String, std::vector<std::uint8_t>(kMaxFrame, 0))));  // 푼 크기가 상한을 넘는다
+  // 작은 압축본이 크게 풀리는 것: 상한을 넘으면 풀지 않는다
+  const auto bomb = pack_frame(frame_of(Kind::String, std::vector<std::uint8_t>(1 << 20, 0)), 1, 1024);
+  CHECK(bomb->type == kFramePeerTopicPacked && bomb->payload.size() < 1000);
+  CHECK(unpack_frame(*bomb, 1 << 20).has_value() && !unpack_frame(*bomb, (1 << 20) - 1));
   CHECK(same_after(frame_of(String{std::string(5000, 'a')})) && same_after(frame_of(String{std::string(5000, 'a')}), 9));
 }
 

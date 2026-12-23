@@ -50,18 +50,4 @@ Mesh make_mesh(const std::vector<std::array<float, 3>>& vertices, const std::vec
   return mesh;
 }
 
-std::vector<Mesh> split_mesh(Mesh whole, std::size_t max_bytes) {
-  std::vector<Mesh> parts(1);
-  std::size_t bytes = 0;
-  for (std::size_t b = 0; b < whole.blocks.size(); ++b) {
-    const std::size_t size = 45 + 13 * whole.blocks[b].vertices.size() + 2 * whole.blocks[b].triangles.size();  // topic_codec 이 줄여 쓰는 크기
-    if (bytes > 0 && bytes + size > max_bytes) parts.emplace_back(), bytes = 0;
-    bytes += size;
-    parts.back().block_indices.push_back(whole.block_indices[b]), parts.back().blocks.push_back(std::move(whole.blocks[b]));
-  }
-  for (auto& part : parts) part.header = whole.header, part.block_size_m = whole.block_size_m;
-  parts.front().clear = whole.clear;
-  return parts;
-}
-
 }  // namespace srf_engine::msgs::nvblox_msgs

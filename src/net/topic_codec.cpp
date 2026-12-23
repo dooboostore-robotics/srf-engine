@@ -476,7 +476,7 @@ std::optional<msgs::Image> decode_image(Reader& r) {
   message.encoding = r.str();
   message.step = r.u32();
   const std::uint32_t count = r.u32();
-  if (!r.ok() || count > static_cast<std::uint32_t>(kMaxFrame) ||
+  if (!r.ok() || count > static_cast<std::uint32_t>(kMaxMessage) ||
       r.remaining() < count) {
     return std::nullopt;
   }
@@ -487,7 +487,7 @@ std::optional<msgs::Image> decode_image(Reader& r) {
   }
   if (message.encoding == kDepthZlib) {
     const std::uint64_t raw = static_cast<std::uint64_t>(message.step) * message.height;
-    if (raw == 0 || raw > static_cast<std::uint64_t>(kMaxFrame)) return std::nullopt;
+    if (raw == 0 || raw > static_cast<std::uint64_t>(kMaxMessage)) return std::nullopt;
     std::vector<std::uint8_t> out(raw);
     uLongf size = raw;
     if (uncompress(out.data(), &size, message.data.data(), message.data.size()) != Z_OK || size != raw) return std::nullopt;
@@ -515,7 +515,7 @@ std::optional<msgs::PointCloud2> decode_point_cloud(Reader& r) {
   message.point_step = r.u32();
   message.row_step = r.u32();
   const std::uint32_t count = r.u32();
-  if (!r.ok() || count > static_cast<std::uint32_t>(kMaxFrame) || r.remaining() < count) return std::nullopt;
+  if (!r.ok() || count > static_cast<std::uint32_t>(kMaxMessage) || r.remaining() < count) return std::nullopt;
   message.data.resize(count);
   if (count > 0) {
     std::memcpy(message.data.data(), r.rest(), count);
@@ -688,7 +688,7 @@ std::optional<msgs::OccupancyGrid> decode_grid(Reader& r) {
   message.info.height = r.u32();
   message.info.origin = decode_pose(r);
   const std::uint32_t count = r.u32();
-  if (count > static_cast<std::uint32_t>(kMaxFrame)) {
+  if (count > static_cast<std::uint32_t>(kMaxMessage)) {
     return std::nullopt;
   }
   message.data.resize(count);

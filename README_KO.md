@@ -221,7 +221,7 @@ srf_engine::App app(create_nodes, network);
 - **플릿 전체 flooding**(`relay = true`, 기본은 끔): 받은 topic은 보낸 쪽을 뺀 모든 peer에게 중계됩니다(체인, 스타 토폴로지). 루프로 연결되어 있어도(A–B–C–A) 각 프레임에 원래 publisher ID와 시퀀스 번호가 실려 있어 **각 메시지는 정확히 한 번만 도착합니다**. service와 action은 직접 연결된 peer에게만 갑니다(한 홉).
 - **허브 하나에 로봇 여러 대**: 가운데 앱의 `relay_filter = {"viz"}`는 목록의 앱이 보내거나 받는 것만 넘깁니다. 한 로봇의 `cmd_vel`이 다른 로봇을 몰지 않습니다. `srf app run router --relay-filter viz`는 그런 앱만 따로 띄웁니다. 앞뒤를 `/`로 감싼 항목은 regex이고 앱 이름 **전체**에 맞아야 합니다(`"/robot.*/"`, 일부만 맞추려면 `"/.*viz.*/"`). 이 필터는 길을 고르는 것이지 보안이 아닙니다. 이름은 앱이 스스로 붙입니다.
 - **자동 탐색**: listen 중인 앱은 매초 UDP 9099로 자기 이름과 포트를 알립니다(`announce = false`로 끔). `srf app list`가 그 앱들과 그 너머의 앱을 보여 주고, `--robot auto`는 하나만 발견된 로봇에 붙습니다.
-- **큰 메시지와 명령**: WiFi처럼 느린 링크로 카메라를 스트리밍하면서 최악의 명령 지연을 줄이려면 두 옵션을 함께 켜세요: `fragment_threshold = 128 * 1024`(큰 프레임을 64 KiB 조각으로 나눠 작은 프레임 사이에 끼워 보냄) + `socket_send_buffer = 128 * 1024`(커널 송신 버퍼 축소). 100 Mbps 링크에 10 fps 카메라 조건에서 명령 왕복 p99가 87 ms → 30 ms로 줄지만, 대신 중앙값은 0.15 ms → 19 ms로 늘어납니다. 조각 나누기만 켜면 이득은 없고 큰 메시지 왕복만 느려지므로(Linux 1 MiB 1.7 → 2.5 ms) **둘 다 기본으로 꺼져 있습니다**.
+- **큰 메시지와 명령**: 지도 · 면 · 영상은 통째로 한 번 냅니다. `fragment_threshold`(128 KiB) 를 넘으면 통신층이 64 KiB 조각으로 나눠 그 사이에 명령을 보내고, 다 합친 뒤 콜백을 한 번 부릅니다. 4 MB/s 링크에서 16 MB 메시지를 보내는 동안 `cmd_vel` 이 1.8 초 대신 64 ms 만에 옵니다(가운데 값). `max_message_size`(256 MiB) 를 넘는 메시지는 보내지 않고 로그에 오류를 적습니다.
 - 직접 만든 메시지 타입을 네트워크로 보내고 기록하려면 `srf_engine::net::register_topic_type<T>(kind, encode, decode)`로 한 번 등록하세요([예제](https://github.com/dooboostore-robotics/srf/blob/main/docs/bag.md#recording-your-own-message-types)).
 
 **peer가 서로를 찾고, 연결하고, 검증하고, 보내고, flooding하는 방식** — 바이트 단위 메시지 구성까지 다이어그램과 함께: [**peer 네트워킹 문서**](docs/peer-network.md).

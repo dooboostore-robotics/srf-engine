@@ -195,7 +195,7 @@ flowchart LR
 | Recovering the token from comparison timing (timing attack) | Constant-time comparison (`srf_engine::hash::equal`) |
 | Only one side sets a token and silently connects unauthenticated | A connection where only one side has a token is **rejected**, with the reason in the log of both Apps |
 | A different version misinterprets frames | Protocol version in hello; on mismatch, disconnect with a clear message |
-| Blowing up memory with a huge length | Frame length ≤ 32 MiB (`kMaxFrame`); fragment reassembly has the same cap |
+| Blowing up memory with a huge length | Frame length ≤ 32 MiB (`kMaxFrame`); a message put together from fragments, and an unpacked one, ≤ `max_message_size`. Memory grows with the bytes that have arrived, not with the length written in the header |
 | A slow peer blocks the publisher forever | Send-queue cap (4096 frames · 64 MiB) + frames that can't be dropped wait at most 2 s ([section 8](#8-send-scheduling--two-queues-per-peer)) |
 
 ```mermaid
@@ -346,7 +346,7 @@ Point clouds and raw images are **rearranged** before zstd, so that it finds wha
 - Images whose `step` is 0 (`jpeg`: the bytes of a file, not pixels) are never compressed again. Depth images travel as plain `16UC1` inside this frame; the `16UC1;zlib` encoding is only for the browser and bags.
 - **An App in the middle does not unpack**: it passes the frame on as it came, and unpacks only what it keeps itself (topics it subscribes to, latched values) or what goes to a peer that has compression off.
 - One compression is shared by all peers a frame goes to. It runs on the publishing thread, outside the network's locks. (A frame that arrived uncompressed is compressed by the App in the middle when it passes it on.)
-- The receiver refuses a frame whose raw size is over 32 MiB, whose options do not fit the message, or whose zstd checksum is wrong. Only that frame is dropped, with a warning; the link stays, because the sender may be an App far behind the peer.
+- The receiver refuses a frame whose raw size is over `max_message_size` (256 MiB), whose options do not fit the message, or whose zstd checksum is wrong. Only that frame is dropped, with a warning; the link stays, because the sender may be an App far behind the peer.
 - Peers that say `pack=none` in their hello (`compression_level` 0) are sent type 3 instead.
 
 Measured with real D435 data tiled to 640 × 360 (cloud 3.7 MB at 10 Hz, depth and raw colour at 30 Hz, all at once), old and new build side by side on one PC that was busy with other builds (load 13–19 on 24 threads, two runs). Median time from publish to callback:
@@ -431,7 +431,7 @@ The topic name is `<action>/_action/event`, so the codec (goal · feedback · re
 ```
 u32 id · u32 offset · u32 total · u8 original type · original payload[offset, offset+64KiB)
 ```
-Only for frames larger than `fragment_threshold`. The receiver appends them in order (TCP); if an offset doesn't line up, it drops that fragment set.
+Only for frames larger than `fragment_threshold`. The receiver appends them in order (TCP) and hands over the whole message once: one publish, one callback, also for a map of 100 MB. If an offset doesn't line up, or a newer message of that topic starts, it drops that fragment set. `PeerNetwork::incoming()` tells how much of a message has arrived (for a progress display).
 
 ## 7. What gets sent — only subscribed topics
 
@@ -490,7 +490,8 @@ The rules, one by one:
 | **Frames that can't be dropped (KEEP_ALL topics, RPC, control) make the publisher wait up to 2 s** — if there's still no room, drop and warn | Tries not to lose data, like ROS reliable KEEP_ALL, but a dead peer never blocks the publisher forever |
 | **Small frames are batched into one `sendmsg`** (only headers are gathered; payloads aren't copied) | Fewer system calls |
 | **Fast path**: if the queue is empty, the publishing thread writes directly, non-blocking. But within 20 µs of the last direct write, it goes to the queue (a burst is in progress) | Minimal latency for a single message, batching during bursts |
-| **Fragmenting large frames (optional)**: anything over `fragment_threshold` is split into 64 KiB fragments; each loop does "all small frames → one fragment" | Even while a 1 MiB camera image is being sent, `cmd_vel` waits for at most one fragment |
+| **Latched messages waiting to go out are never dropped for lack of room**, only replaced by a newer one of the same topic and App (also half sent); their bytes are not counted in the cap, since at most `depth` of each wait | A map, mesh or `robot_description` missed once does not come again |
+| **Fragmenting large frames**: anything over `fragment_threshold` is split into 64 KiB fragments; each loop does "all small frames → one fragment", and the kernel keeps at most 128 KiB unsent (`TCP_NOTSENT_LOWAT`, Linux) | Even while a 1 MiB camera image is being sent, `cmd_vel` waits for about 200 KiB of the link instead of the whole image: with a 4 MB message on a 1 MB/s link 0.24 s, before 1.6 s (median) |
 | If the same topic is already in the large queue, it lines up behind it | Order within a topic is preserved |
 | `TCP_NODELAY` · 1 s send timeout · `socket_send_buffer` (optional) | Nagle doesn't hold back small commands. A smaller kernel buffer means less waiting behind large data |
 
@@ -674,7 +675,7 @@ sequenceDiagram
 | Action goal/cancel | like services | | | routed | — |
 | Action feedback/result | subscribed peers | never dropped | | yes (once each via origin·seq) | — |
 | Control (`__hello` …) | that peer | never dropped | | no | sent again on reconnect |
-| Large frame (`> fragment_threshold`) | | large queue, 64 KiB fragments | if KEEP_LAST, large ones dropped first | yes | |
+| Large frame (`> fragment_threshold`) | | large queue, 64 KiB fragments | if KEEP_LAST, large ones dropped first (latched: never, only replaced) | yes | |
 
 ## 12. Validation — what is checked and dropped
 
@@ -684,13 +685,13 @@ sequenceDiagram
 | Any other frame before hello/auth | disconnect ("인증 전에 데이터를 보냈다" — sent data before authentication / "프로토콜 버전을 알리지 않았다" — did not announce a protocol version) |
 | Token settings match on both sides, HMAC is correct | disconnect |
 | Frame length ≤ 32 MiB (`kMaxFrame`), or ≤ 4 KiB before ready; topic length fits inside the frame | drop that connection (read failure) |
-| Packed frame (type 9): size over 32 MiB, options that do not fit the message, or zstd checksum mismatch | drop the frame, with a warning (a broken body is never delivered) |
+| Packed frame (type 9): size over `max_message_size`, options that do not fit the message, or zstd checksum mismatch | drop the frame, with a warning (a broken body is never delivered) |
 | Peer topic header at least 43 bytes | drop the frame |
 | Already-seen (origin, seq) · my own origin | drop the frame (`duplicates_dropped`) |
 | Codec exists for kind, decode succeeds | drop the frame |
 | Topic type matches the local one | pinned to the first type used — mismatch throws (same as the local rule) |
 | Service request/response types | error response |
-| Fragment order (offset) · total length ≤ 32 MiB | drop that fragment set |
+| Fragment order (offset) · total length ≤ `max_message_size` | drop that fragment set (too long: with a warning) |
 
 ## 13. Threads and shutdown order
 
@@ -731,7 +732,8 @@ flowchart TB
 | `receive_from_known_apps` | `false` | for an App with a token that only shows things (the viewers set it): also receive topics confirmed only with the *sender's* token. Off, such topics reach only subscriptions that name the App |
 | `compression_level` | `1` (0 = off) | lossless compression of each topic body on the link, as a zstd level ([6.2b](#62b-compressed-peer-topic-type-9)). A link where either side has 0 is not compressed in either direction |
 | `compression_min_size` | `1024` | topic bodies smaller than this (bytes) are not compressed |
-| `fragment_threshold` | `0` (off) | frames larger than this are split into 64 KiB fragments (e.g. `128 * 1024`) |
+| `fragment_threshold` | `128 * 1024` | frames larger than this are split into 64 KiB fragments. `0` = only what does not fit in one frame |
+| `max_message_size` | 256 MiB | largest message sent or received, before packing. A larger one is not sent, with an error in the log and in `network/lost` on `diagnostics` |
 | `socket_send_buffer` | `0` (OS default) | kernel send buffer (e.g. `128 * 1024`; enable together with fragmenting) |
 | `clock_warn_sec` | `0.05` | another App's clock is reported as off beyond this many seconds ([clock-sync.md](clock-sync.md)) |
 | `announce` | `true` | UDP beacon every 1 s |
@@ -750,7 +752,7 @@ flowchart TB
 | Works directly but not through an App in the middle | that App's `relay` / `relay_filter` (`srf app info <app>`) |
 | Service timeout | Does a chain of connected Apps reach the process hosting the server (`srf app graph` shows the links)? For slow services, `rpc_timeout_sec` / `--timeout` |
 | Robot Wi-Fi saturates with several viewers | Each directly connected subscriber gets its own copy. Connect one wired App to the robot and the viewers to it ([section 9](#subscriptions-propagate--the-robot-sends-once)) |
-| Commands are slow (together with a camera) | On Wi-Fi, enable `fragment_threshold` + `socket_send_buffer` together |
+| Commands are slow (together with a camera) | Is `fragment_threshold` switched off (`0`)? Off Linux, also set `socket_send_buffer` |
 | "보내기 큐가 가득 차 KEEP_ALL 프레임을 버린다" (send queue full, dropping KEEP_ALL frame) | the peer hasn't received for over 2 s — check the link and the peer's CPU |
 | Lots of traffic in a loop topology | Normal: the same message arrives by several paths and is dropped (`duplicates_dropped`). Use a star topology to reduce it |
 | Want to see what's flowing | `SRF_PEER_DEBUG=1` (logs subscription lists), `srf topic hz/echo`, `srf bag record -a` |
@@ -776,7 +778,7 @@ Inter-process round-trip (64 B) measured on the same machine in the same contain
 ## 17. Limitations
 
 - **No encryption**, and images and point clouds can be forged ([section 5](#5-security)). On public networks, run over a VPN or SSH tunnel.
-- **One message ≤ 32 MiB** (`kMaxFrame`; fragments have the same cap; sized so a full-density 3D map cloud fits in one frame). The sender drops a larger frame (counted as dropped, one warning per peer) and keeps the connection. Split larger data yourself.
+- **One message ≤ `max_message_size`** (256 MiB before packing). Publish it whole; the network splits it and puts it together. Each App on the way holds a latched message packed (a map of 4.8 M triangles: 34 MB). What could not be sent is counted: `lost` of each link in the graph, and `network/lost` on `diagnostics` (WARN when it grew).
 - **Strings inside messages** are `u16 length + bytes`; from 65535 bytes on, `u16 0xFFFF + u32 length + bytes` (`rpc_codec.hpp`). Peers built before this format cannot read such long strings.
 - **Listens on IPv4** (listen socket is AF_INET). The connecting side can reach IPv6 addresses via `getaddrinfo`.
 - **Beacons are broadcast** — visible only on the same subnet. For other networks, give the address directly.

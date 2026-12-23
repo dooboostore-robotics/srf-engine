@@ -417,8 +417,10 @@ inline constexpr const char* MAP_SURFACE_TOPIC_NAME = "map_surface";
 // map_surface_loaded: 불러온 지도의 3D 표면 (PointCloud2, map 좌표, latch) — map_server 가 load 때 surface.ply 를 읽어 내고 unload 때 빈 것을 낸다.
 //   3D 지도를 쌓는 쪽 (point-cloud-reconstruction) 이 받아 바탕으로 깔고 map_surface 에 합쳐 낸다 (map_surface 는 내는 곳이 하나)
 inline constexpr const char* MAP_SURFACE_LOADED_TOPIC_NAME = "map_surface_loaded";
-// map_mesh_loaded: 불러온 지도의 면 (nvblox_msgs/Mesh, map 좌표, QOS_KEEP_ALL) — map_server 가 surface.ply 의 면을 여러 장으로 나눠 낸다 (첫 장만 clear). 면이 없는 지도 · unload 면 clear 를 켠 빈 것
+// map_mesh_loaded: 불러온 지도의 면 (nvblox_msgs/Mesh, map 좌표, latch) — map_server 가 surface.ply 의 면을 메시지 하나로 낸다 (수십 MB: 통신층이 나누고 합친다). 면이 없는 지도 · unload 면 clear 를 켠 빈 것
 inline constexpr const char* MAP_MESH_LOADED_TOPIC_NAME = "map_mesh_loaded";
+// map_splats_loaded: 불러온 지도의 가우시안 스플랫 (PointCloud2, 칸 이름은 3DGS .ply 그대로, map 좌표, latch) — map_server 가 splats.ply 를 메시지 하나로 낸다. 스플랫이 없는 지도 · unload 면 width 0
+inline constexpr const char* MAP_SPLATS_LOADED_TOPIC_NAME = "map_splats_loaded";
 // map_path: SLAM 이 loop 를 닫으며 고친 지나온 자세들 (nav_msgs/Path, map 좌표, latch — rtabmap 의 mapPath). 자세마다 그 장의 시각. 3D 지도를 쌓는 쪽이 이것으로 다시 쌓는다
 inline constexpr const char* MAP_PATH_TOPIC_NAME = "map_path";
 inline constexpr const char* DIAGNOSTICS_TOPIC_NAME = "diagnostics";
