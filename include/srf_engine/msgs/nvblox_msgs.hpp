@@ -32,10 +32,35 @@ struct Mesh {
   std::uint32_t seq = 0;  // 원본에 없는 칸: 메시지마다 1 씩 는다. 건너뛰었으면 잃은 것이 있으니 전체를 다시 받는다 (0 = 안 쓴다)
 };
 
+// std_msgs 의 Float32MultiArray
+struct MultiArrayDimension {
+  std::string label;
+  std::uint32_t size = 0, stride = 0;
+};
+struct Float32MultiArray {
+  std::vector<MultiArrayDimension> dim;
+  std::uint32_t data_offset = 0;
+  std::vector<float> data;
+};
+
+// srv/EsdfAndGradients: 상자 안 칸마다 가장 가까운 물체까지의 거리 (m, 물체 속은 음수). 원본의 칸 가운데 aabbs_to_clear · spheres_to_clear 는 없다.
+//   shortcut: 한 프로세스 안에서만 부른다 (네트워크 코덱이 없다), 지도와 계획기를 다른 컴퓨터에 두게 되면 register_rpc_codec
+struct EsdfAndGradientsRequest {
+  bool update_esdf = true, visualize_esdf = false, use_aabb = true;
+  std::string frame_id;
+  Point aabb_min_m;
+  Vector3 aabb_size_m;
+};
+struct EsdfAndGradientsResponse {
+  Header header;  // 지도 좌표계 · 마지막으로 쌓은 구름의 시각
+  Point origin_m;  // 첫 칸의 낮은 모서리
+  float voxel_size_m = 0.0F;
+  Float32MultiArray esdf_and_gradients;  // x · y · z 차례, z 가 가장 빨리 바뀐다. 못 본 칸 = 노드의 esdf_and_gradients_unobserved_value
+  bool success = false;
+};
+
 // 삼각형 메시를 블록으로 나눈다: 삼각형은 무게중심의 블록에, 블록 사이에서 같이 쓰는 꼭짓점은 양쪽에. clear 를 켠 전체 한 장이 나온다.
 //   triangles 끝의 filled 개는 채운 면: 꼭짓점을 따로 두어 (본 면과 같이 쓰지 않게) colors 의 a 로 가른다. loaded: 불러온 지도의 면.
-//   loaded 의 채운 면은 a 에 그 조각 (모서리로 이어진 채운 삼각형들) 의 지름도 싣는다: 2/255 (1 cm) – 101/255 를 로그로, 0.4 = 거의 10 m 부터. 받은 쪽이 "이 지름까지만" 그린다.
-//   어림이다: 맞붙은 구멍들은 하나로 잰다
 //   normals · colors 는 비울 수 있다 (colors 가 비면 채운 면도 가르지 못한다). 없는 꼭짓점을 가리키는 삼각형이 있거나 길이가 안 맞으면 std::invalid_argument
 Mesh make_mesh(const std::vector<std::array<float, 3>>& vertices, const std::vector<std::array<float, 3>>& normals, const std::vector<std::array<std::uint8_t, 3>>& colors,
                const std::vector<std::array<std::uint32_t, 3>>& triangles, std::size_t filled, float block_size_m, const std::string& frame_id, double stamp, bool loaded = false);
@@ -45,3 +70,5 @@ std::vector<Mesh> split_mesh(Mesh whole, std::size_t max_bytes);
 }  // namespace srf_engine::msgs::nvblox_msgs
 
 SRF_MESSAGE_NAME(srf_engine::msgs::nvblox_msgs::Mesh, "nvblox_msgs/Mesh")
+SRF_MESSAGE_NAME(srf_engine::msgs::nvblox_msgs::EsdfAndGradientsRequest, "nvblox_msgs/srv/EsdfAndGradients_Request")
+SRF_MESSAGE_NAME(srf_engine::msgs::nvblox_msgs::EsdfAndGradientsResponse, "nvblox_msgs/srv/EsdfAndGradients_Response")

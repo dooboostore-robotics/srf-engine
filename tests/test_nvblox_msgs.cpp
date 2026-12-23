@@ -39,22 +39,6 @@ std::shared_ptr<const Mesh> back(const std::vector<std::uint8_t>& bytes) { retur
 float apart(const srf_engine::msgs::Point32& a, const srf_engine::msgs::Point32& b) { return std::max({std::abs(a.x - b.x), std::abs(a.y - b.y), std::abs(a.z - b.z)}); }
 }  // namespace
 
-SRF_TEST(nvblox_loaded_mesh_tells_the_size_of_every_filled_hole) {
-  // 본 삼각형 하나, 채운 조각 셋: 모서리를 나눈 두 삼각형 (대각선 0.5 m) · 그것과 꼭짓점 하나로만 닿은 작은 것 (0.05 m) · 12 m 짜리
-  const std::vector<std::array<float, 3>> v{{1, 1, 0}, {1.3F, 1, 0}, {1.3F, 1.4F, 0}, {1, 1.4F, 0}, {0.96F, 1, 0}, {0.96F, 0.97F, 0}, {5, 5, 0}, {17, 5, 0}, {11, 6, 0}};
-  const std::vector<std::array<std::uint32_t, 3>> triangles{{0, 1, 2}, {0, 1, 2}, {0, 2, 3}, {0, 4, 5}, {6, 7, 8}};
-  const Mesh mesh = make_mesh(v, {}, std::vector<std::array<std::uint8_t, 3>>(v.size()), triangles, 4, 100.0F, "map", 7.0, true);
-  const auto kind = [&](std::size_t t, std::size_t k) { return static_cast<int>(std::lround(mesh.blocks[0].colors[static_cast<std::size_t>(mesh.blocks[0].triangles[3 * t + k])].a * 255.0F)); };
-  const auto size = [](double d) { return static_cast<int>(2.0 + std::ceil(100.0 * std::log10(d / 0.01) / 3.0 - 1e-3)); };
-  CHECK_EQ(std::size_t{1}, mesh.blocks.size());
-  for (std::size_t k = 0; k < 3; ++k) {
-    CHECK_EQ(230, kind(0, k));
-    CHECK(kind(1, k) == size(0.5) && kind(2, k) == size(0.5));
-    CHECK_EQ(size(0.05), kind(3, k));  // 꼭짓점 0 을 같이 써도 제 지름
-    CHECK_EQ(102, kind(4, k));
-  }
-}
-
 SRF_TEST(nvblox_mesh_splits_into_blocks_that_hold_every_triangle) {
   const Grid grid(60);
   const Mesh mesh = make_mesh(grid.vertices, grid.normals, grid.colors, grid.triangles, 100, 0.24F, "map", 7.0);
@@ -78,6 +62,7 @@ SRF_TEST(nvblox_mesh_splits_into_blocks_that_hold_every_triangle) {
   CHECK_EQ(grid.triangles.size(), triangles);
   CHECK_EQ(std::size_t{100}, filled);
   CHECK_NEAR(0.9, make_mesh(grid.vertices, {}, grid.colors, grid.triangles, 0, 0.24F, "map", 7.0, true).blocks[0].colors[0].a, 1e-6);
+  CHECK_NEAR(0.4, make_mesh(grid.vertices, {}, grid.colors, grid.triangles, grid.triangles.size(), 0.24F, "map", 7.0, true).blocks[0].colors[0].a, 1e-6);  // 불러온 지도의 채운 면
   for (const int wrong : {0, 1, 2}) {
     bool thrown = false;
     try {
