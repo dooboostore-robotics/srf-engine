@@ -69,13 +69,7 @@ add_library(srf_engine STATIC
   src/util/strings.cpp
   src/util/yaml.cpp
   src/sensor/sensor_manager.cpp
-  src/control/control_manager.cpp
   src/nodes/diagnostic_aggregator_node.cpp
-  src/control/controller_manager_node.cpp
-  src/control/diff_drive_controller.cpp
-  src/control/forward_command_controller.cpp
-  src/control/joint_state_broadcaster.cpp
-  src/control/joint_trajectory_controller.cpp
 )
 
 add_library(srf_engine::srf_engine ALIAS srf_engine)
@@ -120,7 +114,6 @@ if(SRF_BUILD_TESTS)
     tests/test_nvblox_msgs.cpp
     tests/test_pack.cpp
     tests/test_session.cpp
-    tests/test_control.cpp
     tests/test_managers.cpp
     tests/test_action.cpp
     tests/test_concurrency.cpp

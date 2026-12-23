@@ -37,6 +37,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Removed
 
+- Hardware control moved out to [srf-control](https://github.com/dooboostore-robotics/srf-control) (`srf_control::srf_control`): `Control`, `ControlManager`, `ControllerManagerNode` and the built-in controllers (now `srf_control::`, headers `srf_control/`), their tests and docs. Node names, topics, services and parameters are unchanged. `Context::controls()` is gone: an app creates a `srf_control::ControlManager` and hands it to its hardware nodes. The controller manager's service messages stay here as `srf_engine::msgs::controller_manager_msgs` (`msgs/controller_manager_msgs.hpp`, were `srf_engine::control::`); the bytes on the wire are the same.
 - The command muxes moved out to [srf-mux](https://github.com/dooboostore-robotics/srf-mux) (`srf_mux::srf_mux`): `TwistMuxNode`, `JointStateMuxNode` and their base `MuxNode` (now `srf_mux::`, headers `srf_mux/nodes/`), their tests and the twist_mux doc. Node names, topics and parameters are unchanged.
 - `benchmarks/` (`srf_perf`, the ROS 2 comparison and its results), `docs/benchmarks.md` and the `SRF_BUILD_BENCH` option. Benchmarks come back once the engine is further along.
 

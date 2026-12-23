@@ -72,13 +72,13 @@ flowchart LR
 
 ### Larger packages (separate docs)
 
-Nodes marked (srf-nav), (srf-manipulation), (srf-cartographer), (srf-map), (srf-scheduler), (srf-mux) or (srf-system-agent) live in those repos and link as `srf_nav::srf_nav` / `srf_manipulation::srf_manipulation` / `srf_cartographer::srf_cartographer` / `srf_map::srf_map` / `srf_scheduler::srf_scheduler` / `srf_mux::srf_mux` / `srf_system_agent::srf_system_agent`; the rest are in `srf_engine::srf_engine`.
+Nodes marked (srf-nav), (srf-manipulation), (srf-cartographer), (srf-map), (srf-scheduler), (srf-mux), (srf-control) or (srf-system-agent) live in those repos and link as `srf_nav::srf_nav` / `srf_manipulation::srf_manipulation` / `srf_cartographer::srf_cartographer` / `srf_map::srf_map` / `srf_scheduler::srf_scheduler` / `srf_mux::srf_mux` / `srf_control::srf_control` / `srf_system_agent::srf_system_agent`; the rest are in `srf_engine::srf_engine`.
 
 | Package | Contents |
 |---|---|
 | [nav2](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/README.md) (srf-nav) | Costmap, global planners (Navfn, Theta*, Smac), local controllers (Pure Pursuit, DWB, MPPI, Rotation Shim), behavior server, behavior tree navigator |
 | [moveit](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/README.md) (srf-manipulation) | Arm motion planning: kinematics, Cartesian and joint-space planners, execution |
-| [control](../control/README.md) | Hardware control: controller manager, joint state broadcaster, trajectory, forward, and diff drive controllers |
+| [control](https://github.com/dooboostore-robotics/srf-control/blob/main/docs/control.md) (srf-control) | Hardware control: controller manager, joint state broadcaster, trajectory, forward, and diff drive controllers |
 
 ## Common rules
 
@@ -91,4 +91,4 @@ Nodes marked (srf-nav), (srf-manipulation), (srf-cartographer), (srf-map), (srf-
 
 - Headers: [`include/srf_engine/nodes/`](../../include/srf_engine/nodes/)
 - Implementation: [`src/nodes/`](../../src/nodes/)
-- Tests: [`tests/`](../../tests/) (`test_nodes.cpp`, `test_control.cpp` …)
+- Tests: [`tests/`](../../tests/) (`test_nodes.cpp` …)

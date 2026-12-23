@@ -17,7 +17,7 @@ body:
         - "TF / URDF"
         - "Peer network (multi-process)"
         - "Built-in nodes (navigation, SLAM, maps, MoveIt-style, scheduler)"
-        - "Control / sensors"
+        - "Sensors"
         - "Utilities (srf/util)"
         - "Build / CI"
         - "Other"

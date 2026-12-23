@@ -76,7 +76,7 @@ Please do **not** report security vulnerabilities in public issues — see [SECU
 
 ## Documentation
 
-[`docs/`](docs/) — core concepts ([`docs/README.md`](docs/README.md)), built-in nodes ([`docs/nodes/`](docs/nodes/)), control and peer networking.
+[`docs/`](docs/) — core concepts ([`docs/README.md`](docs/README.md)), built-in nodes ([`docs/nodes/`](docs/nodes/)) and peer networking.
 
 ## License
 

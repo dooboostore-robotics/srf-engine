@@ -748,6 +748,7 @@ SRF messages are plain C++ value types (`struct`s with defaults) that use **the 
 | std_srvs | `SetBoolRequest/Response`, `TriggerRequest/Response` |
 | SRF-specific | `MapMarker`, `MapZone`, `MapMarkers` ([map_marker](https://github.com/dooboostore-robotics/srf-map/blob/main/docs/map_marker.md)) |
 | control_msgs | [`msgs/control_msgs.hpp`](../include/srf_engine/msgs/control_msgs.hpp) (`follow_joint_trajectory`) |
+| controller_manager_msgs | [`msgs/controller_manager_msgs.hpp`](../include/srf_engine/msgs/controller_manager_msgs.hpp): list / load / configure / switch controller services, answered by the `ControllerManagerNode` of [srf-control](https://github.com/dooboostore-robotics/srf-control) |
 | nav2 / moveit | not in the engine: [srf-nav](https://github.com/dooboostore-robotics/srf-nav) (`srf_nav/msgs.hpp`, `srf_map/map_srv.hpp`) and [srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation) (`srf_manipulation/msgs.hpp`) own them and register their wire codecs |
 
 ### Point clouds (`cloud_io.hpp`)
@@ -915,6 +916,6 @@ For details (sending only subscribed topics, QoS propagation, auth tokens, auto-
 ## See also
 
 - [Built-in node list](nodes/README.md) — SLAM, maps, navigation, safety
-- [nav2](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/README.md) · [moveit](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/README.md) · [control](control/README.md)
+- [nav2](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/README.md) · [moveit](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/README.md) · [control](https://github.com/dooboostore-robotics/srf-control/blob/main/docs/control.md)
 - [PeerNetwork](peer-network.md) · [bag recording and playback](https://github.com/dooboostore-robotics/srf/blob/main/docs/bag.md) · [ROS 2 bridge](https://github.com/dooboostore-robotics/ros2-bridge-srf/blob/main/README.md)
-- The tests double as usage examples: [`tests/`](../tests/) (`test_topics.cpp`, `test_timers.cpp`, `test_parameters.cpp`, `test_urdf.cpp`, `test_util.cpp`, `test_net.cpp`, `test_nodes.cpp`, `test_control.cpp`, `test_action.cpp`, `test_concurrency.cpp` …)
+- The tests double as usage examples: [`tests/`](../tests/) (`test_topics.cpp`, `test_timers.cpp`, `test_parameters.cpp`, `test_urdf.cpp`, `test_util.cpp`, `test_net.cpp`, `test_nodes.cpp`, `test_action.cpp`, `test_concurrency.cpp` …)

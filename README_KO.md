@@ -2,7 +2,7 @@
 
 # srf-engine — SRF 핵심 라이브러리
 
-[SRF (Simple Robot Framework)](https://github.com/dooboostore-robotics/srf#readme)의 핵심입니다: node, QoS가 붙은 topic, executor와 node별 strand, timer, parameter, service, action, URDF, 메시지, 로깅, 진단(node마다 자기 상태를 냄), 프로세스와 머신을 잇는 PeerNetwork, 하드웨어 제어, 그리고 내장 node(diagnostic aggregator). 정적 라이브러리 하나 `srf_engine`(CMake target `srf_engine::srf_engine`)이며, C++20으로 **표준 라이브러리 + pthread만** 사용해 작성했습니다(앱 사이의 topic은 zstd로, 브라우저로 가는 depth 이미지는 zlib으로 압축). TF([srf-tf](https://github.com/dooboostore-robotics/srf-tf)), odometry와 EKF([srf-localization](https://github.com/dooboostore-robotics/srf-localization)), 내비게이션([srf-nav](https://github.com/dooboostore-robotics/srf-nav)), 팔 경로 계획([srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation)), 뷰어, 시뮬레이터, `srf` 명령, ROS 2 브리지, 하드웨어 드라이버는 [각자의 저장소](https://github.com/dooboostore-robotics/srf#the-srf-family)에 있고 이 라이브러리 위에 만들어집니다.
+[SRF (Simple Robot Framework)](https://github.com/dooboostore-robotics/srf#readme)의 핵심입니다: node, QoS가 붙은 topic, executor와 node별 strand, timer, parameter, service, action, URDF, 메시지, 로깅, 진단(node마다 자기 상태를 냄), 프로세스와 머신을 잇는 PeerNetwork, 그리고 내장 node(diagnostic aggregator). 정적 라이브러리 하나 `srf_engine`(CMake target `srf_engine::srf_engine`)이며, C++20으로 **표준 라이브러리 + pthread만** 사용해 작성했습니다(앱 사이의 topic은 zstd로, 브라우저로 가는 depth 이미지는 zlib으로 압축). TF([srf-tf](https://github.com/dooboostore-robotics/srf-tf)), odometry와 EKF([srf-localization](https://github.com/dooboostore-robotics/srf-localization)), 하드웨어 제어([srf-control](https://github.com/dooboostore-robotics/srf-control)), 내비게이션([srf-nav](https://github.com/dooboostore-robotics/srf-nav)), 팔 경로 계획([srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation)), 뷰어, 시뮬레이터, `srf` 명령, ROS 2 브리지, 하드웨어 드라이버는 [각자의 저장소](https://github.com/dooboostore-robotics/srf#the-srf-family)에 있고 이 라이브러리 위에 만들어집니다.
 
 ## 시작하기
 
@@ -53,7 +53,7 @@ cmake --build build -j 4
 ctest --test-dir build --output-on-failure
 ```
 
-`100% tests passed, 0 tests failed out of 1`이 보이면 성공입니다(`srf_engine_tests`는 약 95개 케이스를 실행합니다: topic, QoS, strand, timer, parameter, service, action, 네트워킹, 제어).
+`100% tests passed, 0 tests failed out of 1`이 보이면 성공입니다(`srf_engine_tests`는 약 95개 케이스를 실행합니다: topic, QoS, strand, timer, parameter, service, action, 네트워킹).
 
 ### 6. 내 프로젝트에서 쓰기
 
@@ -279,16 +279,16 @@ bool inside = srf_map::zone_contains(zone, x, y, z);       // 3D test (without z
 |---|---|---|
 | `include/srf_engine/` · `src/` | 핵심 `srf_engine`: Node/Context, topic + QoS, executor, timer, parameter, service, action, 수학, URDF, 메시지, PointCloud2 / PLY 도우미(`cloud_io`), PeerNetwork | [엔진 가이드](docs/README.md) · [Peer 네트워킹](docs/peer-network.md) |
 | [`nodes/`](include/srf_engine/nodes/) | diagnostic_aggregator | [내장 node](docs/nodes/README.md) |
-| [`control/`](include/srf_engine/control/) | 하드웨어 제어: controller manager, joint state broadcaster, trajectory / forward command / diff drive controller | [하드웨어 제어](docs/control/README.md) |
 
-내비게이션과 팔 경로 계획은 `srf_engine::srf_engine` 위에 만든 별도 라이브러리입니다(헤더는 `srf_nav/`와 `srf_manipulation/` 아래):
+하드웨어 제어, 내비게이션, 팔 경로 계획은 `srf_engine::srf_engine` 위에 만든 별도 라이브러리입니다(헤더는 `srf_control/`, `srf_nav/`, `srf_manipulation/` 아래):
 
 | 저장소 | 제공하는 것 | CMake target |
 |---|---|---|
+| [srf-control](https://github.com/dooboostore-robotics/srf-control) | ros2_control 방식 하드웨어 제어: `Control`(hardware interface), `ControlManager`(읽기 · 쓰기 루프), `ControllerManagerNode`, joint state broadcaster와 trajectory / forward command / diff drive controller | `srf_control::srf_control` |
 | [srf-nav](https://github.com/dooboostore-robotics/srf-nav) | Nav2 방식 스택(`BtNavigatorNode`, `PlannerServerNode`, `ControllerServerNode`, `BehaviorServerNode`, `CostmapNode`, planner와 controller 플러그인), `NavigatorNode`, `VelocitySmootherNode`, `CollisionMonitorNode`, `FrontierExplorerNode`, nav2 메시지와 그 wire codec | `srf_nav::srf_nav` |
 | [srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation) | MoveIt 방식 팔 경로 계획(`MoveGroupNode`, `MoveItPlannerNode`, `MoveItExecutorNode`, kinematics / planner / controller-manager 플러그인), `ArmServoNode`, `ArmChain`, moveit 메시지와 그 wire codec | `srf_manipulation::srf_manipulation` |
 
-각 라이브러리는 자기 메시지(`srf_nav/msgs.hpp`, `srf_map/map_srv.hpp`, `srf_manipulation/msgs.hpp`)를 직접 가지고, 그 wire codec도 엔진의 registry에 직접 등록합니다(`net::register_action_codec` / `net::register_rpc_codec`). 그래서 엔진에는 내비게이션이나 팔 관련 타입이 전혀 없습니다. 엔진에는 범용 action 기반 코드, `control_msgs`(`follow_joint_trajectory`), `rcl_interfaces`만 남아 있습니다.
+각 라이브러리는 자기 메시지(`srf_nav/msgs.hpp`, `srf_map/map_srv.hpp`, `srf_manipulation/msgs.hpp`)를 직접 가지고, 그 wire codec도 엔진의 registry에 직접 등록합니다(`net::register_action_codec` / `net::register_rpc_codec`). 그래서 엔진에는 내비게이션이나 팔 관련 타입이 전혀 없습니다. 엔진에는 범용 action 기반 코드, `control_msgs`(`follow_joint_trajectory`), `controller_manager_msgs`, `rcl_interfaces`만 남아 있습니다.
 
 ### 확장 기능 — 브리지, 기록
 
@@ -311,8 +311,8 @@ srf_engine::App app(create_nodes, options,
 |---|---|---|
 | 로컬 controller ([srf-nav](https://github.com/dooboostore-robotics/srf-nav)) | `NavControllerPlugin` | Pure Pursuit, DWB, MPPI, Rotation Shim |
 | 전역 planner ([srf-nav](https://github.com/dooboostore-robotics/srf-nav)) | `NavPlannerPlugin` | Navfn, Theta*, Smac 2D, Smac Hybrid |
-| 하드웨어 | `Control` | (프로젝트에서 직접 구현) |
-| Controller | `Controller` | Joint state, trajectory, forward command, diff drive |
+| 하드웨어 ([srf-control](https://github.com/dooboostore-robotics/srf-control)) | `Control` | (프로젝트에서 직접 구현) |
+| Controller ([srf-control](https://github.com/dooboostore-robotics/srf-control)) | `Controller` | Joint state, trajectory, forward command, diff drive |
 | 팔 kinematics / 경로 계획 / 실행 ([srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation)) | `MoveItKinematicsPlugin` / `MoveItPlannerPlugin` / `MoveItControllerManagerPlugin` | ArmChain / Cartesian·JointSpace / Simple |
 
 뷰어 패널은 [srf-viz](https://github.com/dooboostore-robotics/srf-viz#readme) 쪽에서 끼워 넣습니다: Qt는 `VizPluginRegistry`, 웹은 `VizWebPluginRegistry` + `www/plugins/*.js`.
@@ -339,15 +339,15 @@ cmake -S . -B build-tsan -DSRF_SANITIZE=thread && cmake --build build-tsan --tar
 SRF_TEST_FILTER=concurrency ./build/srf_engine_tests   # 이름에 "concurrency"가 들어간 테스트만 실행 (TSan 빌드 권장)
 ```
 
-테스트는 테스트 프레임워크 없이 [`tests/test_framework.hpp`](tests/test_framework.hpp) 파일 하나로 돌아갑니다. topic, QoS, strand, timer, parameter, URDF, service, action, 네트워킹, 내장 node, 제어를 다룹니다.
+테스트는 테스트 프레임워크 없이 [`tests/test_framework.hpp`](tests/test_framework.hpp) 파일 하나로 돌아갑니다. topic, QoS, strand, timer, parameter, URDF, service, action, 네트워킹, 내장 node를 다룹니다.
 
 ## 디렉터리 구조
 
 ```
-include/srf_engine/   public headers (namespace srf_engine) — app, node, topic, qos, executor, msgs, net, nodes, control, util …
+include/srf_engine/   public headers (namespace srf_engine) — app, node, topic, qos, executor, msgs, net, nodes, util …
 src/           implementation, mirroring include/srf_engine/
 tests/         srf_engine_tests (test_framework.hpp, one test_*.cpp per area)
-docs/          the engine guide, built-in nodes, control, peer networking
+docs/          the engine guide, built-in nodes, peer networking
 ```
 
 ## 문서
@@ -367,7 +367,7 @@ docs/          the engine guide, built-in nodes, control, peer networking
 | 탐색 · 주행 | [diagnostic_aggregator](docs/nodes/diagnostic_aggregator.md) · [srf-mux](https://github.com/dooboostore-robotics/srf-mux): [twist_mux](https://github.com/dooboostore-robotics/srf-mux/blob/main/docs/twist_mux.md) · srf-nav: [frontier_explorer](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/frontier_explorer.md) · [navigator](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/navigator.md) · [velocity_smoother](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/velocity_smoother.md) · [collision_monitor](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/collision_monitor.md) |
 | 내비게이션 (Nav2, [srf-nav](https://github.com/dooboostore-robotics/srf-nav)) | [개요](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/README.md) · [bt_navigator](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/bt_navigator.md) · [planner_server](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/planner_server.md) · [controller_server](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/controller_server.md) · [behavior_server](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/behavior_server.md) · [costmap](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/costmap.md) · [로컬 controller](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/controllers.md) · [전역 planner](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/planners.md) |
 | 팔 (MoveIt, [srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation)) | [개요](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/README.md) · [move_group](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/move_group.md) · [Planner](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/planners.md) · [Kinematics](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/kinematics.md) · [Controller](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/controllers.md) |
-| 하드웨어 제어 | [개요 (Control · ControllerManagerNode)](docs/control/README.md) · [joint_state_broadcaster](docs/control/joint_state_broadcaster.md) · [내장 controller (trajectory · forward command · diff drive)](docs/control/README.md#built-in-controllers-builtin_controllers) |
+| 하드웨어 제어 ([srf-control](https://github.com/dooboostore-robotics/srf-control)) | [개요 (Control · ControllerManagerNode)](https://github.com/dooboostore-robotics/srf-control/blob/main/docs/control.md) · [joint_state_broadcaster](https://github.com/dooboostore-robotics/srf-control/blob/main/docs/joint_state_broadcaster.md) · [내장 controller (trajectory · forward command · diff drive)](https://github.com/dooboostore-robotics/srf-control/blob/main/docs/control.md#built-in-controllers-builtin_controllers) |
 | 로봇 모델 · TF ([srf-tf](https://github.com/dooboostore-robotics/srf-tf)) | [robot_state_publisher](https://github.com/dooboostore-robotics/srf-tf/blob/main/docs/robot_state_publisher.md) · [tf_echo](https://github.com/dooboostore-robotics/srf-tf/blob/main/docs/tf_echo.md) |
 | 스케줄링 ([srf-scheduler](https://github.com/dooboostore-robotics/srf-scheduler)) | [scheduler (crontab · 영속 저장 · 실행별 로그)](https://github.com/dooboostore-robotics/srf-scheduler#readme) |
 | 시스템 ([srf-system-agent](https://github.com/dooboostore-robotics/srf-system-agent)) | [system_agent (머신 상태 · 명령 · 터미널)](https://github.com/dooboostore-robotics/srf-system-agent#readme) |

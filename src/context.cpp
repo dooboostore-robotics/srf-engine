@@ -2,7 +2,6 @@
 
 #include <filesystem>
 
-#include "srf_engine/control/control_manager.hpp"
 #include "srf_engine/sensor/sensor_manager.hpp"
 
 #include <memory>
@@ -52,8 +51,7 @@ Context::Context(Options options, std::uint64_t id)
       services_(std::make_unique<ServiceRegistry>()),
       timers_(std::make_unique<TimerManager>(*time_source_, *executor_)),
       parameters_(std::make_unique<ParameterManager>(std::move(options.parameters))),
-      sensors_(std::make_unique<sensor::SensorManager>()),
-      controls_(std::make_unique<control::ControlManager>()) {
+      sensors_(std::make_unique<sensor::SensorManager>()) {
   net::check_app_name(name_);
   for (const auto& rule : remappings_) {
     if (rule.from.empty() || rule.to.empty()) throw std::invalid_argument("remappings: from 과 to 가 있어야 한다 ('" + rule.from + ":=" + rule.to + "')");
@@ -63,7 +61,6 @@ Context::Context(Options options, std::uint64_t id)
   sensors_->set_time_source(time_source_.get());
   services_->set_self(id_);
   net::detail::remember_app(id_, name_);  // 내 이름도 이름표에 (peer 들에게 알릴 때 · 필터가 이 App 을 고를 때)
-  controls_->set_time_source(time_source_.get());
   if (options.network.enabled()) {
     peer_network_ = std::make_unique<net::PeerNetwork>(*this, std::move(options.network));
   }
@@ -114,8 +111,7 @@ void Context::shutdown() {
     return;
   }
   shutdown_ = true;
-  // 하드웨어 루프부터 멈춘다 (Control 의 쓰기 · Sensor 의 발행이 아래 토픽 · 실행기 정리와 겹치지 않게)
-  controls_->stop();
+  // 하드웨어 루프부터 멈춘다 (Sensor 의 발행이 아래 토픽 · 실행기 정리와 겹치지 않게)
   sensors_->stop();
   if (peer_network_) {
     peer_network_->shutdown();
