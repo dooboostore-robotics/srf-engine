@@ -874,7 +874,7 @@ struct PeerNetwork::Impl {
     if (locked()) app_lane.worker = std::thread([this] { rpc_loop(app_lane); });
     // srf app graph: 앱마다 자기 연결 · 토픽 · 서비스를 알려 주는 서비스. 이름에 앱 id — 앱마다 다르다 (중계로 어느 앱에서든 다 부를 수 있다)
     graph_service.emplace(context.services().create_service<msgs::Empty, msgs::String>(
-        std::string(kGraphServicePrefix) + hex_id(origin_id), [this](const msgs::Empty&) { return msgs::String{graph_json()}; }));
+        std::string(kGraphServicePrefix) + hex_id(origin_id), [this](const msgs::Empty&) { return msgs::String{graph_json()}; }, ServiceIntrospection::Metadata));
 
     if (options.listen_enabled()) {
       listen_fd = ::socket(AF_INET, SOCK_STREAM, 0);
