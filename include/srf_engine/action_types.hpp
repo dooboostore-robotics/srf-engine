@@ -40,6 +40,7 @@ struct ActionEvent {
   std::any feedback;
   std::any result;
   GoalStatus status = GoalStatus::Accepted;
+  bool withheld = false;  // 서버가 내용을 빼라고 했다 (ServiceIntrospection::Metadata): 클라이언트에는 다 가지만 녹화기는 내용을 담지 않는다
 };
 
 }  // namespace srf_engine

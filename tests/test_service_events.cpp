@@ -174,6 +174,22 @@ SRF_TEST(service_event_tells_who_sent_a_goal) {
   CHECK_EQ(std::string("caller"), canceled.wait(2)[0].client_node);
 }
 
+// 내용을 뺀 액션: 클라이언트는 다 받고, 이벤트에는 누가 보냈는지만, 액션 이벤트에는 뺐다는 표시가 있다 (녹화기가 본다)
+SRF_TEST(service_event_leaves_out_the_contents_of_an_action) {
+  Context context;
+  srf_engine::ActionServer<String, String, String> server(context, "sign_in", [](srf_engine::ServerGoalHandle<String, String>& handle) { return handle.goal(); }, {}, 1, ServiceIntrospection::Metadata);
+  srf_engine::ActionClient<String, String, String> client(context, "sign_in");
+  std::atomic<bool> marked{false};
+  const auto events = context.topics().subscribe<srf_engine::ActionEvent>("sign_in/_action/event", [&](const srf_engine::ActionEvent& event) { marked = event.withheld; });
+  Listener sent(context, "sign_in/send_goal");
+  const auto goal = client.send_goal(String{"hunter2"});
+  CHECK_EQ(std::string("hunter2"), std::any_cast<const String&>(goal->result(5.0).result).data);
+  CHECK_EQ(ServiceEvent::WITHHELD, sent.wait(1)[0].contents);
+  CHECK(sent.wait(1)[0].data.empty());
+  for (int i = 0; i < 400 && !marked; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  CHECK(marked);
+}
+
 SRF_TEST(service_event_only_when_someone_listens) {
   Context context;
   auto server = context.services().create_service<String, String>("echo", [](const String& r) { return r; });

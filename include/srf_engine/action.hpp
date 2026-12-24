@@ -83,13 +83,15 @@ class ActionServer {
   using Execute = std::function<Result(ServerGoalHandle<Goal, Feedback>&)>;
   using GoalCallback = std::function<bool(const Goal&)>;
 
+  // introspection: Metadata 면 녹화와 <액션>/send_goal/_service_event 에 goal · 피드백 · 결과를 담지 않는다 (누가 언제 보냈고 어떻게 끝났는지만)
   ActionServer(Context& context, std::string name, Execute execute, GoalCallback goal_callback = {},
-               std::size_t workers = 1)
-      : ActionServer(context, std::string(), std::move(name), std::move(execute), std::move(goal_callback), workers) {}
+               std::size_t workers = 1, ServiceIntrospection introspection = ServiceIntrospection::Contents)
+      : ActionServer(context, std::string(), std::move(name), std::move(execute), std::move(goal_callback), workers, introspection) {}
 
   // 노드 안에서 만들 때: 그 노드의 diagnostics 에 action_server 로 나오고, 이름 바꾸기 (remappings) 가 액션 이름에 걸린다.
-  ActionServer(Node& node, std::string name, Execute execute, GoalCallback goal_callback = {}, std::size_t workers = 1)
-      : ActionServer(node.context(), node.name(), node.resolve_name(name), std::move(execute), std::move(goal_callback), workers) {
+  ActionServer(Node& node, std::string name, Execute execute, GoalCallback goal_callback = {}, std::size_t workers = 1,
+               ServiceIntrospection introspection = ServiceIntrospection::Contents)
+      : ActionServer(node.context(), node.name(), node.resolve_name(name), std::move(execute), std::move(goal_callback), workers, introspection) {
     node.record_interface("action_server", name_, msgs::message_type_name<Goal>());
   }
 
@@ -130,14 +132,15 @@ class ActionServer {
 
  private:
   // node: 이 서버를 만든 노드의 이름 (이벤트를 낸 노드로 보인다. "" = 노드 없이)
-  ActionServer(Context& context, std::string node, std::string name, Execute execute, GoalCallback goal_callback, std::size_t workers)
+  ActionServer(Context& context, std::string node, std::string name, Execute execute, GoalCallback goal_callback, std::size_t workers, ServiceIntrospection introspection)
       : context_(context),
         node_(std::move(node)),
         name_(std::move(name)),
         execute_(std::move(execute)),
-        goal_callback_(std::move(goal_callback)) {
+        goal_callback_(std::move(goal_callback)),
+        withheld_(introspection == ServiceIntrospection::Metadata) {
     send_service_ = context_.services().template create_service<SendGoalRequest, SendGoalResponse>(
-        name_ + "/send_goal", [this](const SendGoalRequest& request) { return on_send_goal(request); });
+        name_ + "/send_goal", [this](const SendGoalRequest& request) { return on_send_goal(request); }, introspection);
     cancel_service_ = context_.services().template create_service<CancelGoalRequest, CancelGoalResponse>(
         name_ + "/cancel_goal", [this](const CancelGoalRequest& request) { return on_cancel_goal(request); });
     for (std::size_t i = 0; i < (workers == 0 ? 1 : workers); ++i) {
@@ -243,9 +246,10 @@ class ActionServer {
     }
   }
 
-  void publish(const ActionEvent& event) {
+  void publish(ActionEvent event) {
+    event.withheld = withheld_;
     // 상태/결과가 이 토픽 하나로 온다. ROS는 결과를 서비스로 받아 잃지 않으므로 여기도 KEEP_ALL.
-    context_.topics().publish(name_ + "/_action/event", event, QOS_KEEP_ALL, node_);
+    context_.topics().publish(name_ + "/_action/event", std::move(event), QOS_KEEP_ALL, node_);
   }
 
   Context& context_;
@@ -253,6 +257,7 @@ class ActionServer {
   std::string name_;
   Execute execute_;
   GoalCallback goal_callback_;
+  const bool withheld_;
   ServiceServer send_service_;
   ServiceServer cancel_service_;
   std::vector<std::thread> workers_;

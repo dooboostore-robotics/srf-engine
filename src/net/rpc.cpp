@@ -279,6 +279,8 @@ std::any decode_rpc_response(const std::string& service, const std::string& type
   return decode_rpc_value(type_name, data, size);
 }
 
+constexpr std::uint8_t kWithheld = 0x80;  // 상태 바이트의 윗자리: 옛 녹화의 액션 이벤트도 그대로 읽힌다
+
 std::vector<std::uint8_t> encode_action_event(const std::string& topic,
                                               const ActionEvent& event) {
   const ActionCodec* codec = find_action_codec(action_name_from_event_topic(topic));
@@ -302,7 +304,7 @@ std::vector<std::uint8_t> encode_action_event(const std::string& topic,
   writer.bytes(feedback);
   writer.u32(static_cast<std::uint32_t>(result.size()));
   writer.bytes(result);
-  writer.u8(static_cast<std::uint8_t>(event.status));
+  writer.u8(static_cast<std::uint8_t>(static_cast<std::uint8_t>(event.status) | (event.withheld ? kWithheld : 0U)));
   return std::move(writer.data);
 }
 
@@ -338,7 +340,9 @@ std::optional<ActionEvent> decode_action_event(const std::string& topic,
   if (event.has_result) {
     if (result_length > 0) event.result = codec->decode_result(result, result_length);
   }
-  event.status = static_cast<GoalStatus>(reader.u8());
+  const std::uint8_t status = reader.u8();
+  event.withheld = (status & kWithheld) != 0;
+  event.status = static_cast<GoalStatus>(status & ~kWithheld);
   if (result_length > 0 && !event.result.has_value()) event.status = GoalStatus::Unknown;  // 못 읽은 결과 (버전이 다르다): 버리면 보낸 쪽이 끝없이 기다린다
   if (!reader.ok()) {
     return std::nullopt;
