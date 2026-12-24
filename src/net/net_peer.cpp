@@ -2619,17 +2619,20 @@ struct PeerNetwork::Impl {
 
   // 붙은 뒤에 생긴 내 토픽을 모두에게 (2 초마다, 새 것이 있을 때만)
   std::set<std::string> told_topics;  // reap 스레드만
+  // 서비스마다 하나씩 있어 서비스 목록으로 안다. 알리면 녹화 한 번에 이웃들의 토픽 목록이 서비스 수만큼 늘고 그대로 남는다 (ROS 2 도 _ 로 시작하는 이름은 목록에서 숨긴다)
+  static bool unlisted(const std::string& topic) { return topic.ends_with(SERVICE_EVENT_SUFFIX); }
   void share_new_topics() {
     std::string fresh;
     for (const auto& info : context.topics().topic_info())
-      if (told_topics.insert(info.topic).second) fresh += info.topic + "\t" + info.type + "\n";
+      if (!unlisted(info.topic) && told_topics.insert(info.topic).second) fresh += info.topic + "\t" + info.type + "\n";
     if (!fresh.empty()) send_to_others("__discover", fresh, nullptr);
   }
 
   void send_discover(Peer& peer) {
     // 이 프로세스의 토픽 + 다른 peer 에게서 들은 토픽 (중계하면 그 너머 토픽도 받을 수 있다)
     std::map<std::string, std::string> topics;
-    for (const auto& info : context.topics().topic_info()) topics[info.topic] = info.type;
+    for (const auto& info : context.topics().topic_info())
+      if (!unlisted(info.topic)) topics[info.topic] = info.type;
     {
       std::lock_guard<std::mutex> lock(latched_mutex);
       for (const auto& [name, type] : remote_topics) topics.emplace(name, type);

@@ -255,6 +255,10 @@ SRF_TEST(service_event_across_apps_names_the_caller) {
   CHECK(eventually([&] { for (const auto& e : near.all()) if (e.event_type == ServiceEvent::RESPONSE_RECEIVED && !e.ok && e.client_node == "caller") return true; return false; }));
   const auto lost = missing.wait(1);
   CHECK(!lost[0].ok && lost[0].data.empty() && lost[0].contents == ServiceEvent::NONE);
+  // 듣는 App 이 있어도 이웃의 토픽 목록은 늘지 않는다 (서비스 목록으로 안다). 보통 토픽은 알려진다
+  const auto plain = recorder.topics().subscribe<String>("plain", [](const String&) {});
+  CHECK(eventually([&] { return robot.peer_network()->remote_topics().count("plain") == 1; }));
+  for (const auto& [topic, type] : robot.peer_network()->remote_topics()) CHECK(!topic.ends_with(srf_engine::SERVICE_EVENT_SUFFIX));
   CHECK_EQ(std::size_t{2}, heard.all().size());
   (void)late.wait(2);
   pc.shutdown();
