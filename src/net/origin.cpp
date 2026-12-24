@@ -53,6 +53,10 @@ std::uint64_t& handling_origin() {
   thread_local std::uint64_t id = 0;
   return id;
 }
+const NodeName*& calling_node() {
+  thread_local const NodeName* node = nullptr;
+  return node;
+}
 AppFilter& publish_target() {
   thread_local AppFilter to;
   return to;

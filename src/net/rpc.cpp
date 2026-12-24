@@ -76,7 +76,7 @@ const ActionCodec* find_action_codec_locked(const std::string& action_name) {
 std::vector<std::uint8_t> encode_rpc_envelope(const RpcEnvelope& envelope) {
   RpcWriter writer;
   // 큰 답 뒤에 몇 바이트를 더 쓰다가 버퍼가 두 배로 자라지 않게 (고정 칸은 64 바이트 안)
-  writer.data.reserve(envelope.request_type.size() + envelope.response_type.size() + envelope.payload.size() + envelope.error.size() + envelope.seal.size() + 64);
+  writer.data.reserve(envelope.request_type.size() + envelope.response_type.size() + envelope.payload.size() + envelope.error.size() + envelope.caller_node.size() + envelope.seal.size() + 64);
   writer.u32(envelope.request_id);
   writer.u8(envelope.status);
   writer.u8(envelope.packed ? 1 : 0);
@@ -88,6 +88,7 @@ std::vector<std::uint8_t> encode_rpc_envelope(const RpcEnvelope& envelope) {
   writer.u8(envelope.hops);
   writer.u64(envelope.target);
   writer.u64(envelope.caller);
+  writer.str(envelope.caller_node);
   writer.u8(static_cast<std::uint8_t>(envelope.seal.size()));
   writer.bytes(envelope.seal);
   return std::move(writer.data);
@@ -111,6 +112,7 @@ std::optional<RpcEnvelope> decode_rpc_envelope(const std::vector<std::uint8_t>& 
   envelope.hops = reader.u8();
   envelope.target = reader.u64();
   envelope.caller = reader.u64();
+  envelope.caller_node = reader.str();
   const std::size_t seal = reader.u8();
   if (!reader.ok() || seal > reader.remaining()) {
     return std::nullopt;
@@ -132,6 +134,9 @@ void register_rpc_codec(std::type_index type, RpcCodec codec) {
 }
 
 std::optional<std::string> rpc_type_name(std::type_index type) {
+  // goal 과 취소의 코덱은 액션마다 있다 (encode_rpc_request 가 고른다)
+  if (type == typeid(SendGoalRequest)) return "srf/action/SendGoalRequest";
+  if (type == typeid(CancelGoalRequest)) return "srf/action/CancelGoalRequest";
   ensure_builtin_rpc_codecs();
   std::lock_guard<std::mutex> lock(codec_mutex());
   const auto found = codec_table().by_type.find(type);

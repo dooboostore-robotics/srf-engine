@@ -19,7 +19,7 @@ class Context;
 namespace srf_engine::net {
 
 // 피어 규격 번호. 프레임의 꼴이 바뀌면 올린다 — 다른 번호끼리는 붙지 않는다 (까닭과 역사: net_peer.cpp)
-inline constexpr int kPeerProtocolVersion = 17;
+inline constexpr int kPeerProtocolVersion = 18;
 // 이 App 에 붙을 수 있는 App: 그 이름 (PeerNetworkOptions::name) 이나 "/regex/" (이름 전체에 맞는 App 들) 하나 이상과, 그 App 의 공개키 ("srf-key:…", keys.hpp). 기계가 여럿이면 키도 여럿 — 그중 하나면 된다
 struct PeerClient {
   std::vector<std::string> names;  // id ("이름#id") 는 안 된다: App 을 켤 때마다 바뀐다

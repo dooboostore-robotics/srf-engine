@@ -3,6 +3,7 @@
 #include <filesystem>
 
 #include "net/session.hpp"
+#include "srf_engine/net/rpc.hpp"
 #include "srf_engine/sensor/sensor_manager.hpp"
 #include "srf_engine/util/i18n.hpp"
 
@@ -64,6 +65,26 @@ Context::Context(Options options, std::uint64_t id)
   topics_->set_time(time_source_, *timers_);
   sensors_->set_time_source(time_source_.get());
   services_->set_self(id_);
+  auto events = std::make_shared<detail::ServiceEvents>();
+  events->wanted = [this](const std::string& service) { return topics_->subscription_count(service + SERVICE_EVENT_SUFFIX) > 0; };
+  events->publish = [this](const std::string& service, msgs::ServiceEvent event, std::type_index type, const void* value, ServiceIntrospection introspection) {
+    using Event = msgs::ServiceEvent;
+    event.stamp = now();
+    const auto type_name = net::rpc_type_name(type);
+    if (type_name) event.type = *type_name;
+    if (value == nullptr) {
+      event.contents = Event::NONE;
+    } else if (introspection == ServiceIntrospection::Metadata) {
+      event.contents = Event::WITHHELD;
+    } else {
+      if (event.event_type == Event::REQUEST_RECEIVED) event.data = net::encode_rpc_request(service, type, value);
+      else event.data = net::encode_rpc_response(service, type, value);
+      const bool known = type_name && !(event.data.empty() && type == std::type_index(typeid(SendGoalRequest)));  // goal 은 액션마다의 코덱이 따로 있다
+      event.contents = known ? Event::INCLUDED : Event::UNKNOWN_TYPE;
+    }
+    topics_->publish(service + SERVICE_EVENT_SUFFIX, std::move(event), QOS_KEEP_ALL);
+  };
+  services_->set_events(std::move(events));
   net::detail::remember_app(id_, name_);  // 내 이름도 이름표에 (peer 들에게 알릴 때 · 필터가 이 App 을 고를 때)
   if (options.network.enabled()) {
     peer_network_ = std::make_unique<net::PeerNetwork>(*this, std::move(options.network));

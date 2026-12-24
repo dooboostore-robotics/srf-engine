@@ -12,7 +12,7 @@
 namespace srf_engine::net {
 
 // 메시지 · 요청을 보낸 곳: App · 노드 · 노드의 클래스. id 는 그 App 의 Context::id() (시작할 때 만드는 64비트: 무작위, 보안을 켰으면 아래 절반은 공개키에서), name 은 Context::name().
-// node · node_class 는 토픽 메시지에만 찬다 (서비스 · 액션 핸들러에서는 ""). 노드 없이 context().topics() 로 바로 낸 것도 "".
+// node 는 토픽을 낸 · 서비스를 부른 노드. 노드 없이 context() 로 바로 한 것은 "". node_class 는 토픽 메시지에만 찬다. 액션의 execute 에서는 둘 다 "".
 // 보내는 쪽이 스스로 밝히는 값이다 — 표시 · 로그 · 실수 방지 필터용이고 인증이 아니다. PeerNetworkOptions::clients 를 둔 App 이 받은 토픽 · 서비스 · 액션의 App 이름은 토큰으로 확인된 것이다 (노드 이름은 아니다).
 struct MessageOrigin {
   std::uint64_t id = 0;  // 0 = 이 App 안에서 발행 · 호출했다
@@ -96,6 +96,8 @@ struct Received {
 Received& receiving_message();
 // 콜백 · 핸들러가 도는 동안 message_origin() 이 돌려줄 값 (thread_local)
 std::uint64_t& handling_origin();
+// 지금 서비스를 부르는 노드 (thread_local). Node::call_service 가 걸고, 부르는 쪽이 꺼내 가며 비운다 — 그 핸들러 안에서 다시 부르는 것까지 이 노드의 것이 되지 않게
+const NodeName*& calling_node();
 // id 의 이름을 적는다. confirmed: 키로 확인한 이름 — 소문 (hello · __apps) 은 이것을 못 바꾼다 (그 App 이 사라진 뒤에도: 큐에 남은 메시지의 이름이 바뀌지 않게). 이름이 바뀌었으면 true
 bool remember_app(std::uint64_t id, std::string name, bool confirmed = false);
 // publish(..., to) 가 발행하는 동안만 거는 대상 (thread_local). PeerNetwork 의 발행 훅이 읽어 맞는 peer 에게만 보낸다.

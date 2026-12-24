@@ -1,6 +1,7 @@
 #pragma once
 
 #include <any>
+#include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
@@ -31,6 +32,16 @@ class ServiceTypeError : public std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
+class ServiceTimeoutError : public std::runtime_error {
+ public:
+  using std::runtime_error::runtime_error;
+};
+
+inline constexpr const char* SERVICE_EVENT_SUFFIX = "/_service_event";
+// 서비스가 불린 것을 <서비스>/_service_event 로 얼마나 알리나 (ROS 2 configure_introspection 의 METADATA · CONTENTS). 듣는 곳 (구독 · 녹화기) 이 있을 때만 낸다
+//   Metadata: 누가 언제 불렀는지만. 비밀번호 · 열쇠 · 터미널에 친 글처럼 파일이나 화면에 남으면 안 되는 것이 오가는 서비스
+enum class ServiceIntrospection { Metadata, Contents };
+
 namespace detail {
 
 using ServiceResponseEncoder =
@@ -41,6 +52,7 @@ struct ServiceBase {
   std::type_index request_type{typeid(void)};
   std::type_index response_type{typeid(void)};
   std::string type_name;
+  ServiceIntrospection introspection = ServiceIntrospection::Contents;
   // 도는 처리기의 수. ServiceServer::destroy 가 기다린다
   std::mutex calls_mutex;
   std::condition_variable calls_cv;
@@ -74,8 +86,17 @@ using RemoteServiceCall = std::function<std::any(
 // 이 서비스의 주인 App 들 중 to 에 맞는 것 (이 App 도)
 using RemoteOwners = std::function<std::set<std::uint64_t>(const std::string& name, const net::AppFilter& to)>;
 
+// 불린 것을 내는 길 (Context 가 단다)
+struct ServiceEvents {
+  std::function<bool(const std::string& service)> wanted;  // 이 이벤트를 듣는 곳이 있나
+  // event 의 내용을 채워 낸다. value: 요청이나 답 (nullptr = 없다)
+  std::function<void(const std::string& service, msgs::ServiceEvent event, std::type_index type, const void* value, ServiceIntrospection introspection)> publish;
+};
+
 struct ServiceState {
   mutable std::mutex mutex;
+  std::shared_ptr<const ServiceEvents> events;
+  std::atomic<int> recorders{0};  // 모두 담는 녹화기의 수
   std::unordered_map<std::string, std::shared_ptr<ServiceBase>> services;
   RemoteServiceCall remote_call;
   RemoteOwners remote_owners;
@@ -84,17 +105,45 @@ struct ServiceState {
   bool stopping = false;
 };
 
+// 한 번 불린 것: 만들 때 요청을, done · failed 가 답을 알린다. 듣는 곳이 없으면 아무 일도 하지 않는다
+class ServiceEventCall {
+ public:
+  ServiceEventCall(const std::weak_ptr<ServiceState>& state, const ServiceBase& service, const void* request, bool remote);
+  void done(const void* response) noexcept { reply(response, nullptr); }
+  void failed(const char* error) noexcept { reply(nullptr, error); }
+  // 서버가 답할 수 없었다 (없다 · 시간이 넘었다): 부른 App 이 알린다
+  static void lost(const std::shared_ptr<ServiceState>& state, const std::string& service, const net::detail::NodeName* node, const char* error) noexcept;
+
+ private:
+  void reply(const void* response, const char* error) noexcept;
+  std::shared_ptr<const ServiceEvents> events_;  // nullptr = 듣는 곳이 없다
+  const ServiceBase& service_;
+  msgs::ServiceEvent event_;
+};
+
 template <class Req, class Res>
 struct ServiceImpl final : ServiceBase {
   std::function<Res(const Req&)> handler;
-  std::any invoke(const std::any& request) override {
-    const ServiceCall call(*this);
-    return handler(std::any_cast<const Req&>(request));
+  std::weak_ptr<ServiceState> state;
+  Res run(const Req& request, bool remote) {  // 부르는 모든 길이 여기를 지난다
+    const ServiceCall running(*this);
+    ServiceEventCall call(state, *this, &request, remote);
+    try {
+      Res response = handler(request);
+      call.done(&response);
+      return response;
+    } catch (const std::exception& error) {
+      call.failed(error.what());
+      throw;
+    } catch (...) {
+      call.failed("unknown exception");
+      throw;
+    }
   }
+  std::any invoke(const std::any& request) override { return run(std::any_cast<const Req&>(request), false); }
   std::vector<std::uint8_t> invoke_encoded(const std::any& request,
                                            const ServiceResponseEncoder& encoder) override {
-    const ServiceCall call(*this);
-    const Res response = handler(std::any_cast<const Req&>(request));
+    const Res response = run(std::any_cast<const Req&>(request), true);
     return encoder(std::type_index(typeid(Res)), &response);
   }
 };
@@ -136,7 +185,7 @@ class ServiceRegistry {
   ServiceRegistry& operator=(const ServiceRegistry&) = delete;
 
   template <class Req, class Res>
-  ServiceServer create_service(const std::string& name, std::function<Res(const Req&)> handler) {
+  ServiceServer create_service(const std::string& name, std::function<Res(const Req&)> handler, ServiceIntrospection introspection = ServiceIntrospection::Contents) {
     auto state = state_;
     auto service = std::make_shared<detail::ServiceImpl<Req, Res>>();
     service->name = name;
@@ -144,6 +193,8 @@ class ServiceRegistry {
     service->response_type = std::type_index(typeid(Res));
     service->type_name = std::string(msgs::message_type_name<Req>()) + " -> " + std::string(msgs::message_type_name<Res>());
     service->handler = std::move(handler);
+    service->state = state;
+    service->introspection = introspection;
     {
       std::lock_guard<std::mutex> lock(state->mutex);
       if (state->stopping) {
@@ -166,6 +217,7 @@ class ServiceRegistry {
   template <class Req, class Res>
   Res call(const std::string& name, const Req& request, const net::AppFilter& to) {
     auto state = state_;
+    const auto* node = std::exchange(net::detail::calling_node(), nullptr);  // Node::call_service 가 건 것. 아래의 두 길이 꺼내 간다
     std::shared_ptr<detail::ServiceBase> service;
     detail::RemoteServiceCall remote;
     {
@@ -183,17 +235,29 @@ class ServiceRegistry {
     if (service && !to.any() && to.exact() == 0) net::detail::refuse_many(name, to, owners(name, to));  // 내 것 말고 다른 App 의 것도 맞나
     if (!service) {
       if (remote) {
-        std::any response = remote(name, std::type_index(typeid(Req)), &request,
-                                   std::type_index(typeid(Res)), to);
-        if (!response.has_value()) {
-          throw ServiceNotFoundError("no server for service '" + name + "'");
+        std::any response;
+        try {
+          net::detail::calling_node() = node;
+          response = remote(name, std::type_index(typeid(Req)), &request,
+                            std::type_index(typeid(Res)), to);
+          if (!response.has_value()) {
+            throw ServiceNotFoundError("no server for service '" + name + "'");
+          }
+        } catch (const ServiceNotFoundError& error) {
+          detail::ServiceEventCall::lost(state, name, node, error.what());
+          throw;
+        } catch (const ServiceTimeoutError& error) {
+          detail::ServiceEventCall::lost(state, name, node, error.what());
+          throw;
         }
         if (response.type() != typeid(Res)) {
           throw ServiceTypeError("service '" + name + "' returned " + response.type().name());
         }
         return std::any_cast<Res>(std::move(response));
       }
-      throw ServiceNotFoundError("no server for service '" + name + "'");
+      const ServiceNotFoundError error("no server for service '" + name + "'");
+      detail::ServiceEventCall::lost(state, name, node, error.what());
+      throw error;
     }
     if (service->request_type != std::type_index(typeid(Req)) ||
         service->response_type != std::type_index(typeid(Res))) {
@@ -201,6 +265,7 @@ class ServiceRegistry {
                              std::string(msgs::message_type_name<Req>()) + " -> " +
                              std::string(msgs::message_type_name<Res>()));
     }
+    net::detail::calling_node() = node;
     std::any response = service->invoke(std::any(request));
     if (response.type() != typeid(Res)) {
       throw ServiceTypeError("service '" + name + "' returned " + response.type().name());
@@ -226,6 +291,10 @@ class ServiceRegistry {
   [[nodiscard]] std::set<std::uint64_t> owners(const std::string& name, const net::AppFilter& to = {}) const;
   // 서비스 생성/삭제 시 discovery 갱신용.
   void set_change_hook(std::function<void()> hook);
+  // 불린 것을 내는 길 (Context 가 단다)
+  void set_events(std::shared_ptr<const detail::ServiceEvents> events);
+  // 이 App 의 서비스가 불린 것을 구독이 없어도 모두 낸다 — 이 App 안의 녹화기가 켜고 끈다 (여럿이면 센다)
+  void record_events(bool on);
   // 이 App 의 id (Context 가 정한다) — call(…, to) 가 로컬 서비스를 고를지 볼 때
   void set_self(std::uint64_t id);
 

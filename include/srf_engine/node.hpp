@@ -157,10 +157,10 @@ class Node {
   }
 
   template <class Req, class Res>
-  ServiceServer create_service(const std::string& service_name, std::function<Res(const Req&)> handler) {
+  ServiceServer create_service(const std::string& service_name, std::function<Res(const Req&)> handler, ServiceIntrospection introspection = ServiceIntrospection::Contents) {
     const std::string& resolved = context_.resolve_name(name_, service_name);
     record_interface("service", resolved, msgs::message_type_name<Req>());
-    ServiceServer server = context_.services().create_service<Req, Res>(resolved, std::move(handler));
+    ServiceServer server = context_.services().create_service<Req, Res>(resolved, std::move(handler), introspection);
     services_.push_back(server);
     return server;
   }
@@ -169,6 +169,7 @@ class Node {
   Res call_service(const std::string& service_name, const Req& request) {
     const std::string& resolved = context_.resolve_name(name_, service_name);
     record_interface("client", resolved, msgs::message_type_name<Req>());
+    net::detail::calling_node() = net::detail::node_name(name_, {});
     return context_.services().call<Req, Res>(resolved, request);
   }
 

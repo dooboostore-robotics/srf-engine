@@ -719,6 +719,9 @@ class TopicRegistry {
     state_->remote_subscriptions = std::move(next);
   }
 
+  // Publisher::get_subscription_count 와 같은 수를 이름으로 (아직 아무도 내지 않은 토픽도)
+  [[nodiscard]] std::size_t subscription_count(const std::string& topic) const;
+
   void remove_publish_hook(std::uint64_t id) {
     std::lock_guard<std::mutex> lock(state_->mutex);
     auto hooks = std::make_shared<detail::PublishHooks>(*state_->hook_versions.back());

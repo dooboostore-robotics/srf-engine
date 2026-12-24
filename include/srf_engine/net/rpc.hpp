@@ -39,6 +39,7 @@ struct RpcEnvelope {
   std::uint8_t hops = 0;     // 중계한 수 (고리에서 도는 요청을 끊는다)
   std::uint64_t target = 0;  // 요청: 이 App (id) 의 서비스만 (0 = 닿는 아무 주인)
   std::uint64_t caller = 0;  // 요청: 처음 부른 App (중계를 거쳐도 그대로 — relay_filter · message_origin)
+  std::string caller_node{};  // 요청: 부른 노드 ("" = 노드 없이) — message_origin().node
   std::vector<std::uint8_t> seal{};  // 끝에서 끝까지의 도장 (session.hpp, 28 바이트. 비면 없음) — 가운데 App 은 그대로 넘긴다
 };
 

@@ -88,6 +88,7 @@ constexpr std::uint8_t kPeerControl = kFramePeerControl;
 // v15: SaveMap 의 답에 message (지도는 저장했지만 빠진 것의 까닭)
 // v16: RPC 의 "아직 가는 중" 알림 (kRpcProgress), RPC 본문의 압축 (봉투의 packed 칸), 지도 파일 · 재구성 메시를 한 번에 받는 서비스
 // v17: 토큰 대신 App 마다 열쇠 한 쌍 (keys.hpp, Noise_IK). 받는 App 이 이름과 공개키를 적어 두고 (clients), 붙는 App 도 상대의 공개키를 안다. 키로 확인한 연결은 암호화한다. 영상 · 점 구름의 머리에도 도장
+// v18: 서비스를 부른 노드 (RPC 봉투), 서비스가 불린 것을 알리는 토픽 <서비스>/_service_event (Kind::ServiceEvent)
 //   지금 값은 kPeerProtocolVersion (net_peer.hpp)
 constexpr int kMaxHops = 8;  // 이보다 먼 구독 · 서비스는 광고하지 않고, RPC 는 이만큼 넘게 중계하지 않는다 (고리에서 사라진 것이 계속 돌지 않게)
 constexpr std::size_t kMaxPendingPerHost = 4;  // 한 주소에서 핸드셰이크 중인 연결 상한 (한 곳이 전체 상한을 다 쥐지 않게)
@@ -807,6 +808,7 @@ struct PeerNetwork::Impl {
     std::string request_type;
     std::vector<std::uint8_t> payload;
     std::uint64_t caller = 0;
+    const detail::NodeName* caller_node = nullptr;
     Seal seal;  // 요청의 도장 (확인된 것) — 답에 쓴다
   };
   struct RpcLane {
@@ -2847,7 +2849,7 @@ struct PeerNetwork::Impl {
 
   // 요청 · 답의 도장이 덮는 것. 부른 App · 받는 App 은 세션 키가, 답이 어느 요청의 것인지는 번호가 묶는다
   static srf_engine::hash::Sha256 request_digest(const std::string& service, const RpcEnvelope& envelope) {
-    return digest_of({"request", service, envelope.request_type, envelope.response_type, view(envelope.payload)});
+    return digest_of({"request", service, envelope.request_type, envelope.response_type, envelope.caller_node, view(envelope.payload)});
   }
   static srf_engine::hash::Sha256 answer_digest(const RpcEnvelope& envelope) {
     const char status = static_cast<char>(envelope.status);
@@ -2897,22 +2899,15 @@ struct PeerNetwork::Impl {
 
   std::any remote_call(const std::string& service, std::type_index request_type,
                        const void* request, std::type_index response_type, const AppFilter& chosen) {
+    const auto* caller = std::exchange(detail::calling_node(), nullptr);
     // 대상을 안 줬으면 지금 스레드의 대상 (PublishTargetScope — 웹 viz 가 "보는 로봇" 에게 보낼 때) 을 쓴다
     const AppFilter to = chosen.any() ? detail::publish_target() : chosen;
     if (stopping.load()) {
       throw std::runtime_error("PeerNetwork가 종료됐다");
     }
-    std::string request_name;
-    if (request_type == std::type_index(typeid(SendGoalRequest))) {
-      request_name = "srf/action/SendGoalRequest";
-    } else if (request_type == std::type_index(typeid(CancelGoalRequest))) {
-      request_name = "srf/action/CancelGoalRequest";
-    } else {
-      const auto name = rpc_type_name(request_type);
-      if (!name) {
-        throw std::runtime_error("원격 서비스 요청 타입이 등록되지 않았다: " + service);
-      }
-      request_name = *name;
+    const auto request_name = rpc_type_name(request_type);
+    if (!request_name) {
+      throw std::runtime_error("원격 서비스 요청 타입이 등록되지 않았다: " + service);
     }
     const auto response_name = rpc_type_name(response_type);
     if (!response_name) {
@@ -2953,10 +2948,11 @@ struct PeerNetwork::Impl {
     RpcEnvelope envelope;
     envelope.request_id = request_id;
     envelope.status = kRpcRequest;
-    envelope.request_type = request_name;
+    envelope.request_type = *request_name;
     envelope.response_type = *response_name;
     envelope.payload = std::move(payload);
     envelope.caller = origin_id;
+    if (caller != nullptr) envelope.caller_node = caller->node.substr(0, kMaxNodeText);
     PendingRpc waiting;
     if (options.security_on()) {
       const auto seal = sessions.seal(server, "call " + service, request_digest(service, envelope));
@@ -2991,7 +2987,7 @@ struct PeerNetwork::Impl {
         const auto until = pending.heard + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(timeout));
         if (std::chrono::steady_clock::now() >= until) {
           rpc_pending.erase(request_id);
-          throw std::runtime_error("service '" + service + "' timeout");
+          throw ServiceTimeoutError("service '" + service + "' timeout");
         }
         rpc_cv.wait_until(lock, until);
       }
@@ -3046,7 +3042,7 @@ struct PeerNetwork::Impl {
       }
       std::vector<std::uint8_t> payload;
       try {
-        const detail::OriginScope scope(task.caller);  // 핸들러 안의 net::message_origin()
+        const detail::OriginScope scope(task.caller, task.caller_node);  // 핸들러 안의 net::message_origin()
         payload = context.services().invoke_encoded(
             task.service, request, [](std::type_index type, const void* value) {
               return encode_rpc_value(type, value);
@@ -3355,6 +3351,7 @@ struct PeerNetwork::Impl {
       task.request_type = envelope->request_type;
       task.payload = std::move(envelope->payload);
       task.caller = envelope->caller;
+      if (!envelope->caller_node.empty()) task.caller_node = detail::node_name(envelope->caller_node.substr(0, kMaxNodeText), {}, 4 * kMaxKnownNodes);
       RpcLane& lane = locked() && app_service(task.service) ? app_lane : rpc_lane;
       {
         std::lock_guard<std::mutex> lock(lane.mutex);

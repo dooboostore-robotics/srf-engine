@@ -248,6 +248,22 @@ TopicRegistry::TopicRegistry(Executor& executor) : executor_(executor), state_(s
 
 TopicRegistry::~TopicRegistry() { shutdown(); }
 
+std::size_t TopicRegistry::subscription_count(const std::string& topic) const {
+  std::shared_ptr<detail::ChannelBase> channel;
+  std::shared_ptr<const std::function<std::size_t(const std::string&)>> remote;
+  {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    if (const auto found = state_->channels.find(topic); found != state_->channels.end()) channel = found->second;
+    remote = state_->remote_subscriptions;
+  }
+  std::size_t local = 0;
+  if (channel) {
+    std::lock_guard<std::mutex> lock(channel->mutex);
+    local = channel->subscribers->size();
+  }
+  return local + (remote && *remote ? (*remote)(topic) : 0);
+}
+
 void TopicRegistry::tell_closing() {
   std::vector<std::shared_ptr<const detail::OriginGone>> listeners;
   {

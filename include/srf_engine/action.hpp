@@ -316,6 +316,7 @@ class ActionClient {
     }
     if (closing) throw ServiceNotFoundError("no server for action '" + name_ + "': this App is closing");  // 결과가 올 길이 없다
     try {
+      say_who_calls();
       const SendGoalResponse response =
           context_.services().template call<SendGoalRequest, SendGoalResponse>(
               name_ + "/send_goal", SendGoalRequest{handle->goal_id(), std::any(goal)}, to);
@@ -344,6 +345,7 @@ class ActionClient {
 
   bool cancel(const std::string& goal_id, const net::AppFilter& to = {}) {
     try {
+      say_who_calls();
       const CancelGoalResponse response = context_.services().template call<CancelGoalRequest, CancelGoalResponse>(
           name_ + "/cancel_goal", CancelGoalRequest{goal_id}, to);
       return response.canceled;
@@ -412,6 +414,10 @@ class ActionClient {
   void forget(const std::string& goal_id) {
     std::lock_guard<std::mutex> lock(open_->mutex);
     open_->goals.erase(goal_id);
+  }
+
+  void say_who_calls() {  // 부르는 노드 (서비스 이벤트 · message_origin)
+    if (const auto subscription = event_subscription_.base()) net::detail::calling_node() = detail::node_of(subscription->node());
   }
 
   void on_event(const ActionEvent& event) {
