@@ -337,6 +337,24 @@ struct TriggerResponse {
   std::string message;
 };
 
+// 서비스를 부른 일 하나: 토픽 <서비스>/_service_event (ROS 2 service introspection 의 이름 · event_type 값). ROS 2 는 서비스마다 타입이 따로지만 여기서는 하나이고, 요청 · 답은 type 의 코덱으로 쓴 바이트다
+struct ServiceEvent {
+  static constexpr std::uint8_t REQUEST_SENT = 0, REQUEST_RECEIVED = 1, RESPONSE_SENT = 2, RESPONSE_RECEIVED = 3;
+  static constexpr std::uint8_t INCLUDED = 0;      // data 에 있다
+  static constexpr std::uint8_t WITHHELD = 1;      // 서버가 내용을 빼라고 했다 (ServiceIntrospection::Metadata)
+  static constexpr std::uint8_t UNKNOWN_TYPE = 2;  // 코덱이 없는 타입
+  static constexpr std::uint8_t NONE = 3;          // 답이 없다 (실패)
+  std::uint8_t event_type = REQUEST_SENT;
+  double stamp = 0.0;
+  std::uint64_t client_app = 0;  // 부른 App 의 id · 이름 · 노드 ("" = 노드 없이 불렀다)
+  std::string client_app_name, client_node;
+  std::int64_t sequence_number = 0;  // 요청과 답이 같다 (서버 App 안에서)
+  std::string type;                  // 요청 · 답의 타입
+  std::uint8_t contents = NONE;
+  std::vector<std::uint8_t> data;
+  bool ok = true;     // 답에만: false = 핸들러가 예외를 던졌거나 (RESPONSE_SENT), 서버가 없거나 시간이 넘었다 (RESPONSE_RECEIVED — 부른 App 이 낸다)
+  std::string error;  // 그 까닭. 내용을 빼는 서비스면 ""
+};
 // srf_msgs: App 이 붙어 가는 서버 하나 (app/add_server · remove_server · move_server 의 요청, 답은 TriggerResponse). 빼기는 public_key 를 보지 않는다
 struct ServerRequest {
   std::string host;
@@ -409,6 +427,7 @@ SRF_MSG_NAME(SetBoolResponse, "std_srvs/SetBool_Response")
 SRF_MSG_NAME(TriggerRequest, "std_srvs/Trigger_Request")
 SRF_MSG_NAME(TriggerResponse, "std_srvs/Trigger_Response")
 SRF_MSG_NAME(ServerRequest, "srf_msgs/Server_Request")
+SRF_MSG_NAME(ServiceEvent, "srf_msgs/ServiceEvent")
 
 #undef SRF_MSG_NAME
 

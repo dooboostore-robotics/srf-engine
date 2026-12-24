@@ -826,6 +826,39 @@ std::optional<msgs::Log> decode_log(Reader& r) {
 }
 
 
+void encode(Writer& w, const msgs::ServiceEvent& event) {
+  w.u8(event.event_type);
+  w.f64(event.stamp);
+  w.u64(event.client_app);
+  w.str(event.client_app_name);
+  w.str(event.client_node);
+  w.i64(event.sequence_number);
+  w.str(event.type);
+  w.u8(event.contents);
+  w.u32(static_cast<std::uint32_t>(event.data.size()));
+  w.bytes(event.data);
+  w.u8(event.ok ? 1 : 0);
+  w.str(event.error);
+}
+std::optional<msgs::ServiceEvent> decode_service_event(Reader& r) {
+  msgs::ServiceEvent event;
+  event.event_type = r.u8();
+  event.stamp = r.f64();
+  event.client_app = r.u64();
+  event.client_app_name = r.str();
+  event.client_node = r.str();
+  event.sequence_number = r.i64();
+  event.type = r.str();
+  event.contents = r.u8();
+  const std::uint32_t size = r.u32();
+  if (!r.ok() || size > r.remaining()) return std::nullopt;
+  event.data.assign(r.rest(), r.rest() + size);
+  r.skip(size);
+  event.ok = r.u8() != 0;
+  event.error = r.str();
+  return r.ok() ? std::optional<msgs::ServiceEvent>(std::move(event)) : std::nullopt;
+}
+
 // ---- ParameterEvent (rcl_interfaces/ParameterEvent) ----
 void encode_param(Writer& w, const ParamValue& value) {
   w.u8(static_cast<std::uint8_t>(value.index()));
@@ -1267,6 +1300,26 @@ void json(std::string& o, const msgs::Log& m) {
   jstr(j.key("function"), m.function);
   jint(j.key("line"), m.line);
 }
+void json(std::string& o, const msgs::ServiceEvent& e) {
+  constexpr const char* kEvents[] = {"REQUEST_SENT", "REQUEST_RECEIVED", "RESPONSE_SENT", "RESPONSE_RECEIVED"};
+  constexpr const char* kContents[] = {"INCLUDED", "WITHHELD", "UNKNOWN_TYPE", "NONE"};
+  JObject j(o);
+  jstr(j.key("event_type"), e.event_type < 4 ? kEvents[e.event_type] : "?");
+  jnum(j.key("stamp"), e.stamp);
+  jstr(j.key("client_app"), e.client_app == 0 ? e.client_app_name : app_tag(e.client_app_name, e.client_app));
+  jstr(j.key("client_node"), e.client_node);
+  jint(j.key("sequence_number"), e.sequence_number);
+  jstr(j.key("type"), e.type);
+  jstr(j.key("contents"), e.contents < 4 ? kContents[e.contents] : "?");
+  if (e.contents == msgs::ServiceEvent::INCLUDED) {
+    // 토픽으로도 있는 타입 (String · Bool · Empty …) 은 글로, 나머지는 크기만
+    const TopicType* codec = find_topic_type(std::string_view(e.type));
+    const auto value = codec != nullptr && codec->to_json != nullptr ? codec->decode(e.data.data(), e.data.size()) : nullptr;
+    if (value) codec->to_json(j.key("data"), value.get());
+    else j.key("data") += json_bytes(e.data.size());
+  }
+  if (!e.ok) jstr(j.key("error"), e.error);
+}
 void json(std::string& o, const ParameterEvent& e) {
   JObject j(o);
   jstr(j.key("node"), e.node);
@@ -1330,6 +1383,7 @@ struct Registry {
              entry<msgs::NavSatFix>(Kind::NavSatFix, [](Reader& r) { return decode_nav_sat_fix(r); }),
              entry<msgs::CameraInfo>(Kind::CameraInfo, [](Reader& r) { return decode_camera_info(r); }),
              entry<msgs::nvblox_msgs::Mesh>(Kind::Mesh, [](Reader& r) { return decode_mesh(r); }),
+             entry<msgs::ServiceEvent>(Kind::ServiceEvent, [](Reader& r) { return decode_service_event(r); }),
          }) {
       add_locked(type);
     }
