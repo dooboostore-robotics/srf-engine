@@ -818,6 +818,7 @@ Every service tells what happens to it on the topic `<service>/_service_event` (
 
 - **Only when somebody listens**: without a subscription to that topic, and without a recorder in the App, nothing is built or sent.
 - `data` holds the bytes of the request or answer in the codec named by `type`. `contents` says why it is empty: `WITHHELD` (declared, below), `UNKNOWN_TYPE` (no codec), `NONE` (there was no answer).
+- **Unlike ROS 2**: there introspection is off until a node chooses metadata or contents (`configure_introspection`). Here it is there for every service and carries the contents, also for services the engine knows nothing about (yours), unless `create_service` says `Metadata`. So the choice to hide is yours.
 - **Who can read it**: every App that may subscribe to topics of the serving App, as with any topic. A request used to be seen only by the caller, the server and the Apps in between; with a subscription to its event topic others see it as well. So **a service that carries a password, a key or what somebody types must say so** when it is created:
 
 ```cpp
