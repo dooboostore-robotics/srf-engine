@@ -207,6 +207,7 @@ void Node::publish_diagnostics() {
 void Node::create_parameter_services() {
   using namespace msgs::rcl_interfaces;
 
+  // 값은 서비스 이벤트에 싣지 않는다 (비밀이 든 파라미터일 수 있다): 바뀐 것은 parameter_events 가 알린다
   create_service<GetParametersRequest, GetParametersResponse>(
       name_ + "/get_parameters", [this](const GetParametersRequest& request) {
         GetParametersResponse response;
@@ -219,7 +220,7 @@ void Node::create_parameter_services() {
           }
         }
         return response;
-      });
+      }, ServiceIntrospection::Metadata);
 
   create_service<SetParametersRequest, SetParametersResponse>(
       name_ + "/set_parameters", [this](const SetParametersRequest& request) {
@@ -237,7 +238,7 @@ void Node::create_parameter_services() {
           response.results.push_back(std::move(result));
         }
         return response;
-      });
+      }, ServiceIntrospection::Metadata);
 
   create_service<SetParametersRequest, SetParametersResponse>(
       name_ + "/set_parameters_atomically", [this](const SetParametersRequest& request) {
@@ -289,7 +290,7 @@ void Node::create_parameter_services() {
           response.results.push_back(std::move(result));
         }
         return response;
-      });
+      }, ServiceIntrospection::Metadata);
 
   create_service<ListParametersRequest, ListParametersResponse>(
       name_ + "/list_parameters", [this](const ListParametersRequest& request) {

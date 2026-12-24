@@ -139,10 +139,10 @@ sequenceDiagram
   participant B as Peer B (listening)
   A->>B: TCP connect
   par both sides at once
-    A->>B: __hello  version=17, auth=1, name=pc, id=…, encrypt=1, key=(public)
-    B->>A: __hello  version=17, auth=1, name=robot, id=…, encrypt=1, key=(public)
+    A->>B: __hello  version=18, auth=1, name=pc, id=…, encrypt=1, key=(public)
+    B->>A: __hello  version=18, auth=1, name=robot, id=…, encrypt=1, key=(public)
   end
-  Note over A,B: different version → disconnect immediately<br/>"상대 v16, 이쪽 v17 — 같은 srf 버전으로 빌드하라"<br/>(peer v16, local v17 — build both with the same srf version)
+  Note over A,B: different version → disconnect immediately<br/>"상대 v17, 이쪽 v18 — 같은 srf 버전으로 빌드하라"<br/>(peer v17, local v18 — build both with the same srf version)
   A->>B: __auth 1  (Noise IK, only the holder of B's key can read it)
   Note over B: is this name listed with this key? If not, disconnect without an answer
   B->>A: __auth 2  (proves B's key)
@@ -441,7 +441,7 @@ The body shrinks to 52 % (cloud), 41 % (depth) and 54 % (colour). For a 3.7 MB c
 | 9 | Path | 19 | MapMarkers |
 | 10 | DiagnosticArray | **64~255** | **user types** |
 
-Kinds 20 (`DiagnosticStatus`), 21 (`PointCloud2`), 22 (`NavSatFix`), 23 (`CameraInfo`) and 24 (`nvblox_msgs/Mesh`) are SRF types too. Kinds 1~63 are reserved for SRF. **Register** your message **once** under a number in 64~255 and the network, bag and web all understand it (peers must use the same number):
+Kinds 20 (`DiagnosticStatus`), 21 (`PointCloud2`), 22 (`NavSatFix`), 23 (`CameraInfo`), 24 (`nvblox_msgs/Mesh`) and 25 (`srf_msgs/ServiceEvent`) are SRF types too. Kinds 1~63 are reserved for SRF. **Register** your message **once** under a number in 64~255 and the network, bag and web all understand it (peers must use the same number):
 
 ```cpp
 #include "srf_engine/net/topic_codec.hpp"
@@ -484,7 +484,7 @@ A type without a codec **still works locally**; if a remote peer subscribes to t
 ```
 u32 request_id · u8 status (0 request · 1 ok · 2 error · 3 still moving) · u8 packed · str request_type · str response_type ·
 u32 payload_len · payload (request/response message) · str error ·            (str = u32 length + bytes)
-u8 hops · u64 target App (0 = any owner) · u64 calling App · u8 tag length (0 or 28) · tag
+u8 hops · u64 target App (0 = any owner) · u64 calling App · str calling node ("" = without a node) · u8 tag length (0 or 28) · tag
 ```
 
 `packed` = 1: the payload is a zstd frame, under the same two settings as topics ([6.2b](#62b-compressed-peer-topic-type-9)) but without the rearranging. A payload of 1 MiB or more is first tried on 64 KiB from its middle and sent as it is when that saves less than 3 % (PNG, archives). `max_message_size` limits the unpacked size on both sides, the tag covers the unpacked payload, and a relay App passes the payload on without unpacking it (it unpacks only for a peer that has compression off).
@@ -749,7 +749,7 @@ Every hello carries `name=` and `id=`; a hello without a non-zero `id=` is rejec
 - **Inside a subscription callback, a service handler or an action's execute**, `srf_engine::net::message_origin()` (`srf_engine/net/origin.hpp`) returns the sender as `{id, name, node, node_class}`:
   - `id == 0` (`!remote()`): the message was published or the call was made inside this App.
   - The name is known for Apps reached through a relay too (`__apps`). It is empty for an App never heard of.
-  - `node` and `node_class`: the node that published the topic message and its C++ class with namespaces (`srf_mux::TwistMuxNode`, the form of `plugin_name` in ROS 2), also for messages of this App and through relays. Empty in service handlers and actions, and for messages published without a node.
+  - `node` and `node_class`: the node that published the topic message and its C++ class with namespaces (`srf_mux::TwistMuxNode`, the form of `plugin_name` in ROS 2), also for messages of this App and through relays. In a service handler `node` is the node that called, and `node_class` is empty. Both are empty in an action's execute, and for messages published or calls made without a node.
   - What a callback publishes is its own App's and node's, not the sender's of the message it handles.
   - A class is known once the constructor has finished. A node created outside `App` whose base class publishes in its constructor shows that base until it next publishes through `Node` (its diagnostics do, every 5 s).
   - For services, the sender is the App that made the call, also through relays.
@@ -794,7 +794,8 @@ sequenceDiagram
 - **Actions**: the same `ActionServer` / `ActionClient` API. On the network they travel as the `<action>/send_goal` and `<action>/cancel_goal` **services** +
   `<action>/_action/event` **event frames** (feedback, result). Each action name needs a registered codec (goal · feedback · result) to go remote.
 - **Parameters**: the standard parameter services such as `<node>/get_parameters` and `set_parameters` take the same path (the web viewer's parameter panel).
-- **Who called**: the request carries the calling App's id, so `message_origin()` in the handler names it also through relays.
+- **Who called**: the request carries the calling App's id and node, so `message_origin()` in the handler names them also through relays.
+- **What was called**: see [service events](#service-events).
 - **Routed through middle peers**: `__services` lists the App's own services (hop 0) **plus every service its other neighbours advertise**
   (hop + 1), each with the owning App's id. A call goes to the neighbour with the fewest hops. Only an App's own services and subscriptions may say hop 0, and a line with a hop outside 0–8 is ignored, so a connected App is always the nearest way to itself. A peer that receives a request for a service it
   doesn't host relays it toward the owner with a fresh request id, and maps the response back to the caller. So in `A ← B ← C`, C can call A's
@@ -804,6 +805,26 @@ sequenceDiagram
   nothing circles in a loop while advertisements settle.
 - Test: [`net_peer_relays_subscriptions_services_and_actions_through_a_middle_peer`](../tests/test_net.cpp) (chain `A ← B ← C`) and
   [`net_peer_relay_ring_calls_service_once_and_late_subscriber_gets_latched`](../tests/test_net.cpp).
+
+### Service events
+
+Every service tells what happens to it on the topic `<service>/_service_event` (the name and `event_type` values of ROS 2 service introspection; one message type `srf_msgs/ServiceEvent` for all services). `srf bag` records these. The goals and cancels of actions are services too: `<action>/send_goal/_service_event`.
+
+| `event_type` | Published by | Carries |
+|---|---|---|
+| `REQUEST_RECEIVED` | the App with the server | calling App and node, request |
+| `RESPONSE_SENT` | the App with the server | the same `sequence_number`, answer, or `ok` = false and the error |
+| `RESPONSE_RECEIVED` | the calling App, **only** when no server answered (none there, or `rpc_timeout_sec` passed) | `ok` = false and the reason, never the request |
+
+- **Only when somebody listens**: without a subscription to that topic, and without a recorder in the App, nothing is built or sent.
+- `data` holds the bytes of the request or answer in the codec named by `type`. `contents` says why it is empty: `WITHHELD` (declared, below), `UNKNOWN_TYPE` (no codec), `NONE` (there was no answer).
+- **Who can read it**: every App that may subscribe to topics of the serving App, as with any topic. A request used to be seen only by the caller, the server and the Apps in between; with a subscription to its event topic others see it as well. So **a service that carries a password, a key or what somebody types must say so** when it is created:
+
+```cpp
+create_service<LoginRequest, LoginResponse>("login", handler, srf_engine::ServiceIntrospection::Metadata);
+```
+
+  Its events then tell who called and when, and whether it failed, but neither the request, the answer nor the error text. The engine declares `app/add_server`, `app/remove_server` and `app/move_server` this way, and `get_parameters`, `set_parameters` and `set_parameters_atomically` of every node (what changed is on `parameter_events`).
 
 ## 11. Handling by message kind at a glance
 

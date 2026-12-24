@@ -138,6 +138,7 @@ if(SRF_BUILD_TESTS)
     tests/test_two_servers.cpp
     tests/test_managers.cpp
     tests/test_action.cpp
+    tests/test_service_events.cpp
     tests/test_concurrency.cpp
   )
   target_link_libraries(srf_engine_tests PRIVATE srf_engine::srf_engine)

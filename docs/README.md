@@ -180,7 +180,7 @@ Node(Context& context, std::string name = {}, std::map<std::string, ParamValue> 
 | `switch_topic(topic, options)` / `publishes(topic)` | [Topic switches](#switching-topics-off-and-on) |
 | `create_timer(period, callback, group = MutuallyExclusive)` | Periodic callback, on the App's clock |
 | `create_wall_timer(period, callback, group = MutuallyExclusive)` | The same on the wall clock: goes on while a simulated or replayed clock stands still |
-| `create_service<Req, Res>(name, handler)` | Service server |
+| `create_service<Req, Res>(name, handler, introspection)` | Service server. `ServiceIntrospection::Metadata` keeps what it carries out of [its events](peer-network.md#service-events): passwords, keys, typed text |
 | `call_service<Req, Res>(name, request)` | Service call (synchronous) |
 | `declare_parameter<T>(name, default, validator = {}, on_change = {})` | Declare a parameter. With a `ParameterDescriptor` as third argument: [read-only](#live-values-and-read-only-wiring), description |
 | `get_parameter(name)` / `get_parameter_as<T>(name)` / `set_parameter(name, value)` | Read / write parameters |
