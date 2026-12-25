@@ -425,8 +425,8 @@ SRF_TEST(action_results_for_a_slow_listener_are_bounded) {
   codec.decode_goal = codec.decode_feedback = codec.decode_result = [](const std::uint8_t* data, std::size_t size) { return std::any(String{std::string(data, data + size)}); };
   srf_engine::net::register_action_codec(codec);
   Context robot(network("robot"));
-  SlowLine line(robot.peer_network()->port(), 1e5);
-  Context recorder(network("recorder", line.port()));
+  auto line = std::make_unique<SlowLine>(robot.peer_network()->port(), 1e5);
+  Context recorder(network("recorder", line->port()));
   const auto heard = recorder.topics().subscribe<srf_engine::ActionEvent>("many_results/_action/event", [](const srf_engine::ActionEvent&) {}, srf_engine::QOS_KEEP_ALL);
   std::atomic<double> links{-1.0}, most{0.0}, events_lost{0.0};
   const auto card = robot.topics().subscribe<String>("srf/apps", [&](const String& text) {
@@ -448,5 +448,6 @@ SRF_TEST(action_results_for_a_slow_listener_are_bounded) {
   std::printf("    12000 results to a slow listener: at most %.0f waiting, %.0f left out\n", most.load(), events_lost.load());
   CHECK(most > 4096.0 && most < 8400.0);
   recorder.shutdown();
+  line.reset();
   CHECK(eventually([&] { return links.load() == 0.0; }));
 }
