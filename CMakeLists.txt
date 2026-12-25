@@ -39,6 +39,7 @@ add_library(srf_engine STATIC
   src/nvblox_msgs.cpp
   src/keyframe_cloud_io.cpp
   src/app_config.cpp
+  src/config_file.cpp
   src/context.cpp
   src/executor.cpp
   src/app.cpp

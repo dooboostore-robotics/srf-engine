@@ -10,8 +10,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - Texts in English or Korean by the language of the system: `srf_engine/util/i18n.hpp` (`tr`, `text`, `Error`), one `lang/ko.json` per repository (`srf_engine_translations()`), and `tools/check_translations.py`. The console follows it, `rosout` stays English ([docs](docs/translations.md)).
+- `yaml::save_update` / `yaml::update` change only the lines whose value differs: comments, blank lines and one-line `{…}` notation stay. `yaml::move` puts an entry elsewhere with its comments. `yaml::load` and `load_config_file` can read documents that are not saved yet (`texts`).
+- YAML list items may start with a quoted key (`- "a b": 1`), and `yaml::dump` quotes keys such as `1` or `true`. Both came back wrong or were refused.
 - A service call may carry a large request or answer (up to `max_message_size`): `rpc_timeout_sec` now counts from the last sign that data is moving, also through relays, so a 100 MB answer over Wi-Fi arrives, while a service that never answers still fails on time. Sending it takes about twice its size in memory. Requests and answers are compressed without loss like topics (`compression_level`, `compression_min_size`). Small calls overtake a large one, and commands are not dropped behind it. Peer protocol v16: build all Apps from the same version.
-- `Node::create_wall_timer` (as in ROS 2): a timer that goes on while a simulated or replayed clock stands still.- `AppConfig` lists settings files (`configs`) and URDF packages (`packages`, `Context::Options::packages`, `resolve_package_uri`); `load_parameters(path)` / `to_parameters(json)` turn a file into the parameters of a node. A yaml file can inherit with `extends`.
+- `Node::create_wall_timer` (as in ROS 2): a timer that goes on while a simulated or replayed clock stands still.
+- `AppConfig` lists settings files (`configs`) and URDF packages (`packages`, `Context::Options::packages`, `resolve_package_uri`); `load_parameters(path)` / `to_parameters(json)` turn a file into the parameters of a node. A yaml file can inherit with `extends`.
 - `compute/opencl_device.hpp`: picks the GPU for heavy computation (cuda → gpu → mps), built in when CMake finds OpenCL (`SRF_ENGINE_HAS_OPENCL`).
 - `nvblox_msgs::EsdfAndGradientsRequest` / `EsdfAndGradientsResponse`: distances to the nearest surface in a box. One process only, no wire codec.
 - `Context::Options::artifacts_directory`: one folder per App for the files it keeps. `srf_engine::Random`: seeded random values that repeat.

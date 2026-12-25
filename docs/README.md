@@ -557,6 +557,24 @@ network:
 
 Every file read through `srf_engine::yaml::load` can inherit; this is not part of YAML. If the top-level map has `extends: base.yaml`, the base is loaded first, recursively. `extends` can also be a list such as `[a.yaml, b.yaml]`, applied in order. Paths are relative to the file that names them. The child is deep-merged over the base: maps merge key by key, while scalars and lists are replaced. The `extends` key is dropped. A cycle throws `std::runtime_error` naming the chain of files. `yaml::parse(text)` sees only text, so it does not resolve `extends`.
 
+`load` also takes `texts` (path → text): the text of a document that is not saved yet is read instead of the file on disk, also when another file inherits it. `ConfigFileOptions::texts` does the same for `load_config_file`.
+
+### Changing a hand-written YAML file
+
+`yaml::save(value, path)` writes the whole file anew: comments and `{…}` notation are gone. For a file that people write, use `yaml::save_update(value, path, opened)` (or `yaml::update(text, value)` on text): only the lines whose value differs change.
+
+```cpp
+auto document = srf_engine::yaml::parse(text);   // as written, extends not resolved
+document["objects"]["can_1"]["mass"] = 0.013;
+srf_engine::yaml::save_update(document, path, path);   // one line differs, its comment stays
+```
+
+- The same value gives the same text to the letter, and the file is not written. Numbers are compared to the 15 digits that are written.
+- Removing an entry removes its lines, comments inside them included; a comment on a line of its own above it stays. A map that only got another name keeps everything else. Moving an entry elsewhere is a removal and an addition: call `yaml::move(text, from, to)` first and its comments, also those right above it, go along.
+- `opened` is the file the document was read from. Saving under another name starts from that text, so its comments go along and old comments of an overwritten file do not end up next to new values. `""` starts a new text.
+- New maps and lists go on one line when they fit in 100 characters.
+- The result is read back before it is written. If it does not give the value (a `nan`, say), `std::runtime_error` is thrown and the file stays as it was.
+
 ### Changing
 
 `set` order: declared? → read-only? (`ParameterRejectedError`, "read-only") → same type? (`ParameterTypeError`) → validator (`ParameterRejectedError`) → store value → call `on_change` → publish `parameter_events`.

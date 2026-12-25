@@ -1,3 +1,6 @@
+#include <cmath>
+#include <functional>
+#include <sstream>
 #include <filesystem>
 #include <fstream>
 #include <cstdio>
@@ -7,6 +10,7 @@
 #include <vector>
 
 #include "srf_engine/app_config.hpp"
+#include "srf_engine/config_file.hpp"
 #include "srf_engine/context.hpp"
 #include "srf_engine/node.hpp"
 #include "srf_engine/context.hpp"
@@ -171,6 +175,174 @@ SRF_TEST(util_yaml_dump_round_trip) {
   std::filesystem::remove(path);
 }
 
+namespace {
+const char* const kHandWritten = R"(# 부엌
+extends: package://demo/room.yaml   # 물려받는 것
+
+gravity: 9.80   # m/s²
+objects:
+  # 콜라 캔
+  can_1: {extends: can.yaml, pose: {x: 1.0, y: 0.50}}  # 식탁 위
+  desk:
+    mass: 12.0       # 어림
+    # 서랍 둘
+    objects:
+      top: {mass: 1}
+
+      bottom:
+        mass: 2      # 아래가 무겁다
+  wall: {size: [1, 2, 3], color: '#c0ffee'}
+steps:
+  - go: here   # 하나
+    fast: true
+  - stop
+  - [1, 2]
+# 끝
+)";
+
+using srf_engine::yaml::parse;
+using srf_engine::yaml::update;
+
+// 줄 단위로 달라진 것: "-뺀 줄" "+넣은 줄"
+std::string changed(const std::string& before, const std::string& after) {
+  const auto lines = [](const std::string& text) {
+    std::vector<std::string> out;
+    std::istringstream stream(text);
+    for (std::string line; std::getline(stream, line);) out.push_back(line);
+    return out;
+  };
+  const auto a = lines(before), b = lines(after);
+  std::size_t front = 0, back = 0;
+  while (front < std::min(a.size(), b.size()) && a[front] == b[front]) ++front;
+  while (back < std::min(a.size(), b.size()) - front && a[a.size() - 1 - back] == b[b.size() - 1 - back]) ++back;
+  std::string out;
+  for (std::size_t i = front; i < a.size() - back; ++i) out += "-" + a[i] + "\n";
+  for (std::size_t i = front; i < b.size() - back; ++i) out += "+" + b[i] + "\n";
+  return out;
+}
+
+srf_engine::Json without(const srf_engine::Json& from, const std::string& key) {
+  auto out = srf_engine::Json::object();
+  for (const auto& [name, value] : from.as_object()) if (name != key) out[name] = value;
+  return out;
+}
+}  // namespace
+
+SRF_TEST(util_yaml_update_touches_only_the_changed_lines) {
+  const std::string text = kHandWritten;
+  const auto base = parse(text);
+  CHECK_EQ(text, update(text, base));
+  CHECK_EQ(text, update(text, parse(srf_engine::yaml::dump(base))));  // 기계가 쓴 같은 값
+  const auto diff = [&](const std::function<void(srf_engine::Json&)>& change) {
+    auto now = base;
+    change(now);
+    const std::string out = update(text, now);
+    return changed(text, out);
+  };
+  CHECK_EQ(std::string("-gravity: 9.80   # m/s²\n+gravity: 1.62   # m/s²\n"), diff([](auto& v) { v["gravity"] = 1.62; }));
+  CHECK_EQ(std::string("-  can_1: {extends: can.yaml, pose: {x: 1.0, y: 0.50}}  # 식탁 위\n+  can_1: {extends: can.yaml, pose: {x: 2.5, y: 0.50}}  # 식탁 위\n"), diff([](auto& v) { v["objects"]["can_1"]["pose"]["x"] = 2.5; }));
+  CHECK_EQ(std::string("-  can_1: {extends: can.yaml, pose: {x: 1.0, y: 0.50}}  # 식탁 위\n+  can_1: {extends: can.yaml, pose: {x: 1.0, y: 0.50, yaw: 1}, mass: 0.3}  # 식탁 위\n"),
+           diff([](auto& v) { v["objects"]["can_1"]["pose"]["yaw"] = 1, v["objects"]["can_1"]["mass"] = 0.3; }));
+  CHECK_EQ(std::string("-  can_1: {extends: can.yaml, pose: {x: 1.0, y: 0.50}}  # 식탁 위\n+  can_1: {pose: {x: 1.0, y: 0.50}}  # 식탁 위\n"), diff([](auto& v) { v["objects"]["can_1"] = without(v["objects"]["can_1"], "extends"); }));
+  CHECK_EQ(std::string("-  can_1: {extends: can.yaml, pose: {x: 1.0, y: 0.50}}  # 식탁 위\n+  can_1: {extends: can.yaml, yaw: 2}  # 식탁 위\n"),  // 뒤쪽을 빼고 새로 넣기
+           diff([](auto& v) { v["objects"]["can_1"] = without(v["objects"]["can_1"], "pose"), v["objects"]["can_1"]["yaw"] = 2; }));
+  CHECK_EQ(std::string("-        mass: 2      # 아래가 무겁다\n+        mass: 3      # 아래가 무겁다\n"), diff([](auto& v) { v["objects"]["desk"]["objects"]["bottom"]["mass"] = 3; }));
+  CHECK_EQ(std::string("+        friction: 0.4\n"), diff([](auto& v) { v["objects"]["desk"]["objects"]["bottom"]["friction"] = 0.4; }));
+  CHECK_EQ(std::string("+  can_2: {extends: package://demo/can.yaml, pose: {x: 1.2}}\n"), diff([](auto& v) { v["objects"]["can_2"] = parse("{extends: package://demo/can.yaml, pose: {x: 1.2}}"); }));
+  CHECK_EQ(std::string("-    mass: 12.0       # 어림\n"), diff([](auto& v) { v["objects"]["desk"] = without(v["objects"]["desk"], "mass"); }));
+  CHECK_EQ(std::string("-  desk:\n+  table:\n"), diff([](auto& v) { const auto desk = v["objects"]["desk"]; v["objects"] = without(v["objects"], "desk"), v["objects"]["table"] = desk; }));
+  CHECK_EQ(std::string("-  wall: {size: [1, 2, 3], color: '#c0ffee'}\n+  wall: {size: [1, 3], color: '#c0ffee'}\n"), diff([](auto& v) { v["objects"]["wall"]["size"] = parse("[1, 3]"); }));
+  CHECK_EQ(std::string("+  - {go: there}\n"), diff([](auto& v) { v["steps"].push(parse("{go: there}")); }));
+  CHECK_EQ(std::string("-  - stop\n"), diff([](auto& v) { v["steps"] = parse("[{go: here, fast: true}, [1, 2]]"); }));
+  CHECK_EQ(std::string("-  - go: here   # 하나\n+  -\n"), diff([](auto& v) { v["steps"] = parse("[{fast: true}, stop, [1, 2]]"); }));
+  CHECK_EQ(std::string("-gravity: 9.80   # m/s²\n+gravity: null   # m/s²\n"), diff([](auto& v) { v["gravity"] = srf_engine::Json(); }));
+  CHECK_EQ(std::string("a: 2 # 끝"), update("a: 1 # 끝", parse("a: 2")));  // 줄바꿈 없는 끝
+  CHECK_EQ(std::string("a: 1\r\n# 주석\r\nb: 2\r\nc: 3\r\n"), update("a: 1\r\n# 주석\r\nb: 1\r\n", parse("a: 1\nb: 2\nc: 3")));
+  CHECK_EQ(std::string("# 빈 파일\na: 1\n"), update("# 빈 파일\n", parse("a: 1")));
+  CHECK_EQ(std::string("a: 0.3\n"), update("a: 0.3\n", parse("a: 0.30000000000000004")));  // 적히는 자리 아래의 찌꺼기는 바뀐 것이 아니다
+  auto bad = srf_engine::Json::object();
+  bad["a"] = std::nan("");
+  CHECK_THROWS_AS(update("a: 1\n", bad), std::runtime_error);
+}
+
+// 부모 바꾸기: 글 덩이가 주석째 간다
+SRF_TEST(util_yaml_move_takes_the_comments_along) {
+  using srf_engine::yaml::move;
+  const std::string text = "# 방\nobjects:\n  # 빨간 컵\n  cup:   # 금 감\n    mass: 0.2  # 잰 것\n\n    pose:\n      x: 1\n  desk:\n    mass: 12  # 어림\n# 끝\n";
+  const std::string inside = "# 방\nobjects:\n  desk:\n    mass: 12  # 어림\n    objects:\n      # 빨간 컵\n      mug:   # 금 감\n        mass: 0.2  # 잰 것\n\n        pose:\n          x: 1\n# 끝\n";
+  CHECK_EQ(inside, move(text, {"objects", "cup"}, {"objects", "desk", "objects", "mug"}));
+  const std::string back = move(inside, {"objects", "desk", "objects", "mug"}, {"objects", "cup"});  // 차례는 뒤로 간다. 비게 된 맵은 {}
+  CHECK_EQ(std::string("# 방\nobjects:\n  desk:\n    mass: 12  # 어림\n    objects: {}\n  # 빨간 컵\n  cup:   # 금 감\n    mass: 0.2  # 잰 것\n\n    pose:\n      x: 1\n# 끝\n"), back);
+  CHECK_EQ(std::string("a: {c: {y: 2}, b: {x: 1}}\n"), move("a: {c: {y: 2}}\nb: {x: 1}  # 한 줄 안으로 가면 주석은 없어진다\n", {"b"}, {"a", "b"}));
+  CHECK_EQ(std::string("b:\n  x: 1\n  a: {y: 1} # 끝"), move("a: {y: 1} # 끝\nb:\n  x: 1", {"a"}, {"b", "a"}));
+  const auto stops = [&](std::vector<std::string> from, std::vector<std::string> to) {
+    try {
+      (void)move(text, from, to);
+    } catch (const std::runtime_error&) {
+      return true;
+    }
+    return false;
+  };
+  CHECK(stops({"objects", "cap"}, {"objects", "x"}));
+  CHECK(stops({"objects", "cup"}, {"objects", "desk"}));
+  CHECK(stops({"objects", "desk"}, {"objects", "desk", "objects", "desk"}));
+  CHECK(stops({"objects", "cup"}, {"objects", "desk", "mass", "cup"}));
+}
+
+// 아무 글에서 아무 값으로든: 다시 읽으면 그 값이고 (아니면 update 가 던진다)
+SRF_TEST(util_yaml_update_reaches_any_value) {
+  const std::vector<std::string> texts{kHandWritten, "", "# 주석뿐\n", "{a: 1, b: [1, {c: 2}]}", "- 1\n- a: 1\n  b: 2\n-\n  c: 3\n", "a:\n- 1\n- 2\nb:   # 빈 칸\nc: {}\nd: []\n", "x: {a: , b: 2}\n", "a:\n  b:\n    c: 1\nz: 1", "'a b': 1\n\"c\": [ 1 , 2 ]\n",
+                                       "a:\n  long: {one: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, two: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, three: {four: [ccccccccccccccccc, 1]}}\n", "7\n"};
+  for (const auto& from : texts)
+    for (const auto& to : texts) CHECK_EQ(update(from, parse(to)), update(update(from, parse(to)), parse(to)));
+  std::uint32_t state = 7;
+  const auto roll = [&](std::uint32_t n) { state = state * 1664525u + 1013904223u; return (state >> 8) % n; };
+  const std::vector<std::string> keys{"a", "b", "c d", "1", "true", "objects", "-x", "가"};
+  const std::function<srf_engine::Json(int)> make = [&](int depth) -> srf_engine::Json {
+    const auto kind = roll(depth > 0 ? 8 : 5);
+    if (kind == 0) return srf_engine::Json();
+    if (kind == 1) return srf_engine::Json(roll(2) == 0);
+    if (kind == 2) return srf_engine::Json(roll(1000) / 8.0);
+    if (kind == 3) return srf_engine::Json(std::vector<std::string>{"글 # 아님", "yes", "a: b", "[x", "plain", "it's \"q\"", "", "1.5"}[roll(8)]);
+    if (kind == 4) return roll(2) ? srf_engine::Json::object() : srf_engine::Json::array();
+    auto out = kind == 5 ? srf_engine::Json::array() : srf_engine::Json::object();
+    for (std::uint32_t i = 0, n = roll(5); i < n; ++i) kind == 5 ? out.push(make(depth - 1)) : void(out[keys[roll(8)]] = make(depth - 1));
+    return out;
+  };
+  const std::function<srf_engine::Json(const srf_engine::Json&)> mutate = [&](const srf_engine::Json& v) -> srf_engine::Json {
+    if (roll(6) == 0) return make(3);
+    if (v.is_object()) {
+      auto out = srf_engine::Json::object();
+      for (const auto& [key, item] : v.as_object()) if (roll(8) != 0) out[roll(12) == 0 ? keys[roll(8)] : key] = roll(3) == 0 ? mutate(item) : item;
+      if (roll(4) == 0) out[keys[roll(8)]] = make(2);
+      return out;
+    }
+    if (v.is_array()) {
+      auto out = srf_engine::Json::array();
+      for (const auto& item : v.as_array()) {
+        if (roll(8) == 0) out.push(make(2));
+        if (roll(8) != 0) out.push(roll(3) == 0 ? mutate(item) : item);
+      }
+      return out;
+    }
+    return v;
+  };
+  for (const auto& start : texts) {
+    std::string text = start;
+    for (int i = 0; i < 1500; ++i) {
+      const auto next = mutate(parse(text));
+      try {
+        text = update(text, next);
+      } catch (const std::exception& e) {
+        std::fprintf(stderr, "%s\n--- 글\n%s\n--- 값\n%s\n", e.what(), text.c_str(), next.dump().c_str());
+        CHECK(false);
+        return;
+      }
+      if (i % 50 == 49) text = start;
+    }
+  }
+}
+
 SRF_TEST(util_yaml_errors_have_line) {
   const auto line_of = [](const std::string& text) {
     try {
@@ -236,6 +408,148 @@ SRF_TEST(util_yaml_extends_chain_and_deep_merge) {
   CHECK_EQ(1, doc["nested"]["x"].as_int());   // 맵은 키마다 합친다
   CHECK_EQ(20, doc["nested"]["y"].as_int());
   CHECK_EQ(std::string("child"), doc["nested"]["deep"]["k"].as_string());
+}
+
+SRF_TEST(util_yaml_extends_inside_a_map) {
+  const auto dir = yaml_dir("inside");
+  put(dir / "objects" / "can.yaml", "kind: can\nmass: 1\nmesh: can.stl\n");
+  put(dir / "objects" / "crushed.yaml", "extends: can.yaml\ncrushed: true\n");
+  put(dir / "worlds" / "a.yaml", "objects:\n  can_1: {extends: ../objects/can.yaml, x: 1}\n  can_2: {extends: ../objects/can.yaml, x: 2}\n");
+  put(dir / "other" / "b.yaml", "extends: ../worlds/a.yaml\nobjects:\n  can_1: {x: 5}\n  can_2: null\n  can_3: {extends: ../objects/crushed.yaml, mass: 3}\nitems:\n  - {extends: ../objects/can.yaml, x: 9}\n");
+  std::vector<std::string> files;
+  const auto doc = srf_engine::yaml::load((dir / "other" / "b.yaml").string(), {}, [&](srf_engine::Json& document, const std::string& path) {
+    files.push_back(std::filesystem::path(path).filename().string());
+    if (document.contains("mesh")) document["mesh"] = (std::filesystem::path(path).parent_path() / document["mesh"].as_string()).lexically_normal().string();
+  });
+  CHECK_EQ(5, doc["objects"]["can_1"]["x"].as_int());
+  CHECK_EQ(std::string("can"), doc["objects"]["can_1"]["kind"].as_string());  // 밑 파일의 extends 가 남긴 값
+  CHECK(doc["objects"].contains("can_2") && doc["objects"]["can_2"].is_null());  // null 은 값으로 남는다: 빼는 것은 읽는 쪽
+  CHECK_EQ(3, doc["objects"]["can_3"]["mass"].as_int());  // 그 맵에 적은 것이 제 extends 를 이긴다
+  CHECK(doc["objects"]["can_3"]["crushed"].as_bool() && !doc["objects"]["can_3"].contains("extends"));
+  CHECK_EQ(std::string("can"), doc["items"].as_array()[0]["kind"].as_string());  // 목록 안의 맵도
+  CHECK_EQ((dir / "objects" / "can.stl").lexically_normal().string(), doc["objects"]["can_3"]["mesh"].as_string());  // 그 줄이 적힌 파일 기준
+  CHECK_EQ(std::string("b.yaml"), files.front());
+
+  const auto message = [&](const char* name, const std::string& text) {
+    put(dir / name, text);
+    try {
+      (void)srf_engine::yaml::load((dir / name).string());
+    } catch (const std::runtime_error& error) {
+      return std::string(error.what());
+    }
+    return std::string();
+  };
+  const std::string missing = message("missing.yaml", "objects:\n  a: {extends: objects/nope.yaml}\n");
+  CHECK(missing.find("missing.yaml → ") != std::string::npos && missing.find("nope.yaml") != std::string::npos);
+  put(dir / "loop.yaml", "inner: {extends: cycle.yaml}\n");
+  const std::string cycle = message("cycle.yaml", "a: {extends: loop.yaml}\n");
+  CHECK(cycle.find("in a circle") != std::string::npos && cycle.find("loop.yaml → ") != std::string::npos);
+  CHECK(message("wrong.yaml", "a: {extends: 3}\n").find("extends takes a path") != std::string::npos);
+  // package:// 는 넘긴 표로 푼다. 모르는 이름이면 파일 · 줄 · 아는 이름을 말한다
+  put(dir / "p.yaml", "a: {extends: package://things/can.yaml}\nb: {extends: [package://things/crushed.yaml]}\n");
+  const std::map<std::string, std::string> packages{{"things", (dir / "objects").string()}};
+  CHECK(srf_engine::yaml::load((dir / "p.yaml").string(), packages)["b"]["crushed"].as_bool());
+  CHECK(message("q.yaml", "x: 1\na: {extends: package://nope/can.yaml}\n").find("q.yaml 2번째 줄") != std::string::npos);
+  try {
+    (void)srf_engine::yaml::load((dir / "q.yaml").string(), packages);
+    CHECK(false);
+  } catch (const std::runtime_error& error) {
+    CHECK(std::string(error.what()).find("이름: things") != std::string::npos);
+  }
+  // 스키마가 설명하는 extends 항목 (맵) 은 보통 칸이다
+  put(dir / "schema.yaml", "properties:\n  extends:\n    type: string\n");
+  CHECK_EQ(std::string("string"), srf_engine::yaml::load((dir / "schema.yaml").string())["properties"]["extends"]["type"].as_string());
+}
+
+SRF_TEST(util_config_file_knows_where_values_come_from) {
+  const auto dir = yaml_dir("config");
+  put(dir / "objects" / "can.yaml", "mass: 1\nmesh: can.stl\nfriction: 0.3\n");
+  put(dir / "objects" / "crushed.yaml", "extends: can.yaml\nfriction: 0.5\n");
+  put(dir / "a.yaml", "objects:\n  can_1: {extends: objects/crushed.yaml, pose: {x: 1}}\n  can_2: {extends: objects/can.yaml}\n");
+  put(dir / "far" / "b.yaml", "extends: ../a.yaml\nobjects:\n  can_1: {pose: {x: 2}}\n  can_2: null\n");
+  srf_engine::ConfigFileOptions options;
+  options.packages = {{"things", (dir / "objects").string()}};
+  options.paths = {"mesh"};
+  options.removable = {"objects"};
+  const auto root = srf_engine::load_config_file((dir / "far" / "b.yaml").string(), options);
+  const auto objects = root.map("objects").maps();
+  CHECK_EQ(1u, objects.size());  // can_2 는 뺐다
+  const auto& can = objects.at(0).second;
+  const auto name = [](const std::string& path) { return std::filesystem::path(path).filename().string(); };
+  CHECK_EQ(std::string("crushed.yaml"), name(can.file("friction")));
+  CHECK_EQ(std::string("can.yaml"), name(can.file("mass")));
+  CHECK_EQ(std::string("b.yaml"), name(can.map("pose").file("x")));
+  CHECK_EQ(2u, can.inherited().size());
+  CHECK_EQ(std::string("crushed.yaml"), name(can.inherited().back()));
+  CHECK_EQ((dir / "objects" / "can.stl").string(), *can.text("mesh"));  // 다른 폴더의 파일이 물려받아도 적은 파일 기준
+  put(dir / "same.yaml", "extends: a.yaml\n");
+  CHECK_EQ(2u, srf_engine::load_config_file((dir / "same.yaml").string(), options).map("objects").maps().size());  // 아무것도 안 고친 파일
+  const auto message = [&](const std::string& text, auto use) {
+    put(dir / "bad.yaml", text);
+    try {
+      use(srf_engine::load_config_file((dir / "bad.yaml").string(), options));
+    } catch (const std::runtime_error& error) {
+      return std::string(error.what());
+    }
+    return std::string();
+  };
+  const auto nothing = [](const srf_engine::ConfigNode&) {};
+  CHECK(message("objects:\n  chair: null\n", nothing).find("objects.chair") != std::string::npos);
+  put(dir / "desk.yaml", "objects:\n  drawer: {mass: 1}\n");
+  CHECK(message("objects:\n  a: {extends: desk.yaml, objects: {drawr: null}}\n", nothing).find("objects.a.objects.drawr") != std::string::npos);  // 안쪽도
+  CHECK_EQ(std::string(), message("objects:\n  a: {extends: desk.yaml, objects: {drawer: null}}\n", nothing));
+  CHECK(message("mesh: /tmp/can.stl\n", nothing).find("절대 경로") != std::string::npos);
+  CHECK(message("extends: /tmp/can.yaml\n", nothing).find("절대 경로") != std::string::npos);
+  CHECK(message("mesh: package://nope/can.stl\n", nothing).find("1번째 줄") != std::string::npos);
+  CHECK(message("mas: 1\n", [](const srf_engine::ConfigNode& node) { node.only({"mass"}); }).find("mas: 모르는 칸이다 (있는 칸: mass)") != std::string::npos);
+  CHECK(message("mass: heavy\n", [](const srf_engine::ConfigNode& node) { (void)node.number("mass"); }).find("숫자여야") != std::string::npos);
+  CHECK_EQ(std::string("package://things/can.stl"), srf_engine::portable_path((dir / "objects" / "can.stl").string(), (dir / "far" / "b.yaml").string(), options.packages));
+  CHECK_EQ(std::string("../a.yaml"), srf_engine::portable_path((dir / "a.yaml").string(), (dir / "far" / "b.yaml").string(), options.packages));
+  // 차이를 밑 위에 합치면 지금 것이 된다
+  const auto base = srf_engine::yaml::parse("a: 1\nb: {c: 2, d: 3}\ne: [1, 2]\n"), now = srf_engine::yaml::parse("a: 1\nb: {c: 5}\nf: 7\n");
+  CHECK_EQ(srf_engine::yaml::parse("b: {c: 5, d: null}\nf: 7\ne: null\n").dump(), srf_engine::config_changes(base, now).dump());
+}
+
+// 저장하지 않은 글로 읽기 · 디스크의 파일을 고쳐 쓰기
+SRF_TEST(util_config_reads_unsaved_texts_and_saves_in_place) {
+  const auto dir = yaml_dir("texts");
+  put(dir / "can.yaml", "mass: 1   # 어림\nmesh: can.obj\n");
+  put(dir / "room.yaml", "extends: can.yaml\nx: 1\n");
+  srf_engine::ConfigFileOptions options;
+  options.paths = {"mesh"};
+  const auto mass = [&] { return srf_engine::load_config_file((dir / "room.yaml").string(), options).number("mass").value(); };
+  CHECK_EQ(1.0, mass());
+  options.texts[(dir / "far" / ".." / "can.yaml").string()] = "mass: 5\nmesh: can.obj\n";  // 물려받는 파일 · 다르게 적은 경로
+  CHECK_EQ(5.0, mass());
+  options.texts[(dir / "new.yaml").string()] = "extends: can.yaml\n";  // 디스크에 아직 없는 파일
+  const auto unsaved = srf_engine::load_config_file((dir / "new.yaml").string(), options);
+  CHECK_EQ(5.0, unsaved.number("mass").value());
+  CHECK_EQ((dir / "can.obj").string(), unsaved.text("mesh").value());
+  CHECK_EQ((dir / "can.yaml").string(), unsaved.file("mass"));
+  options.texts.clear();
+  CHECK_EQ(1.0, mass());
+
+  const auto path = (dir / "can.yaml").string();
+  const auto text = [&] { std::stringstream out; out << std::ifstream(path).rdbuf(); return out.str(); };
+  auto value = srf_engine::yaml::parse(text());
+  const auto before = std::filesystem::last_write_time(path);
+  srf_engine::yaml::save_update(value, path, path);
+  CHECK(before == std::filesystem::last_write_time(path));  // 같은 값이면 안 쓴다
+  value["mass"] = 2;
+  srf_engine::yaml::save_update(value, path, path);
+  CHECK_EQ(std::string("mass: 2   # 어림\nmesh: can.obj\n"), text());
+  value["mass"] = std::nan("");
+  CHECK_THROWS_AS(srf_engine::yaml::save_update(value, path, path), std::runtime_error);
+  CHECK_EQ(std::string("mass: 2   # 어림\nmesh: can.obj\n"), text());  // 못 쓰면 그대로
+  // 다른 이름으로: 연 글의 주석이 가고, 덮이는 파일의 것은 안 남는다
+  const auto other = (dir / "other.yaml").string();
+  put(other, "mass: 7   # 남의 설명\n");
+  value["mass"] = 3;
+  srf_engine::yaml::save_update(value, other, path);
+  std::stringstream copied;
+  copied << std::ifstream(other).rdbuf();
+  CHECK_EQ(std::string("mass: 3   # 어림\nmesh: can.obj\n"), copied.str());
+  CHECK_EQ(std::string("mass: 2   # 어림\nmesh: can.obj\n"), text());
 }
 
 SRF_TEST(util_yaml_extends_list_and_cycle) {
