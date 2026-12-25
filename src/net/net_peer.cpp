@@ -587,6 +587,7 @@ struct PeerNetwork::Impl {
   std::vector<std::shared_ptr<Peer>> peers;
   std::mutex retired_mutex;
   std::condition_variable retired_cv;
+  std::atomic<bool> new_topic{false};  // 이 App 이 처음 내는 토픽이 생겼다
   std::atomic<bool> way_cut{false};  // 보내는 쪽이 끊긴 연결이 생겼다
   std::deque<std::shared_ptr<Peer>> retired;
   std::mutex subscriptions_mutex;
@@ -1353,13 +1354,18 @@ struct PeerNetwork::Impl {
       std::shared_ptr<Peer> peer;
       {
         std::unique_lock<std::mutex> lock(retired_mutex);
-        retired_cv.wait_for(lock, std::chrono::seconds(1), [this] { return stopping.load() || !retired.empty() || way_cut.load(); });
+        retired_cv.wait_for(lock, std::chrono::seconds(1), [this] { return stopping.load() || !retired.empty() || way_cut.load() || new_topic.load(); });
         if (!retired.empty()) {
           peer = retired.front();
           retired.pop_front();
         } else if (stopping.load()) {
           return;
         }
+      }
+      if (new_topic.load() && !stopping.load()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));  // App 이 뜨며 한꺼번에 처음 내는 토픽들을 모아 한 번에
+        new_topic = false;
+        share_new_topics();
       }
       if (way_cut.exchange(false) && !stopping.load()) {  // 읽기 스레드가 끝나기를 기다리지 않고, 그 길로 닿던 구독 · 서비스를 이웃에게서 내린다: 이 App 을 거쳐 보내던 App 이 다른 길을 고르게
         propagate_subscriptions();
@@ -3091,7 +3097,10 @@ struct PeerNetwork::Impl {
     }
     {  // 이 앱이 내는 토픽 (srf app graph — 같은 토픽을 여러 앱이 내는지)
       std::lock_guard<std::mutex> lock(published_mutex);
-      if (published.find(topic) == published.end()) published.insert(topic);
+      if (published.find(topic) == published.end() && published.insert(topic).second) {  // 처음 낸다: 2 초를 기다리지 않고 바로 알린다 (녹화가 앞부분을 덜 놓친다)
+        { const std::lock_guard<std::mutex> retired_lock(retired_mutex); new_topic = true; }
+        retired_cv.notify_all();
+      }
     }
     if (type == std::type_index(typeid(ActionEvent))) {
       // 액션 이벤트는 피드백/결과 타입이 action 이름마다 다르다. 코덱이 없으면 로컬 전용.

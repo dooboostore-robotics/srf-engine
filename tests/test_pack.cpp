@@ -11,6 +11,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -359,5 +360,45 @@ SRF_TEST(packed_services_pass_a_relay_unopened) {
     try { (void)caller.services().call<String, String>("get", String{}); } catch (const std::exception& error) { why = error.what(); }
     CHECK(why.find("max_message_size") != std::string::npos);
     CHECK(std::chrono::steady_clock::now() - start < 2s);  // 시간이 다 되어 끝난 것이 아니다
+  }
+}
+
+// App 이 뜨며 토픽 100 개를 한꺼번에 처음 낸다: 이웃 셋이 저마다 알림을 몇 번, 몇 바이트 받나
+SRF_TEST(new_topics_are_told_together_and_soon) {
+  Context robot(app("robot"));
+  sockaddr_in to{};
+  to.sin_family = AF_INET, to.sin_port = htons(static_cast<std::uint16_t>(robot.peer_network()->port())), to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  std::vector<int> fds;
+  for (int i = 0; i < 3; ++i) {
+    const int fd = fds.emplace_back(::socket(AF_INET, SOCK_STREAM, 0));
+    const timeval timeout{3, 0};
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    CHECK(::connect(fd, reinterpret_cast<sockaddr*>(&to), sizeof(to)) == 0);
+    const std::string hello = "srf\nversion=" + std::to_string(kPeerProtocolVersion) + "\nauth=0\nname=raw" + std::to_string(i) + "\nid=" + std::to_string(70 + i) + "\npack=none";
+    CHECK(write_frames(fd, {std::make_shared<const Frame>(Frame{kFramePeerControl, "__hello", Kind::String, {hello.begin(), hello.end()}})}));
+  }
+  CHECK(eventually([&] { return robot.peer_network()->peers().size() == 3; }));
+  const auto start = std::chrono::steady_clock::now();
+  const auto since = [&] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(); };
+  for (int i = 0; i < 100; ++i) robot.topics().publish("robot/sensor/topic_" + std::to_string(i), String{"x"});
+  for (const int fd : fds) {
+    srf_engine::net::FrameReader reader(fd);
+    std::set<std::string> names;
+    int told = 0;
+    std::size_t bytes = 0;
+    double last = 0;
+    Frame got;
+    while (names.size() < 100 && reader.read(got)) {
+      if (got.topic != "__discover") continue;
+      const std::string text(got.payload.begin(), got.payload.end());
+      const std::size_t before = names.size();
+      for (std::size_t at = text.find("robot/sensor/"); at != std::string::npos; at = text.find("robot/sensor/", at + 1)) names.insert(text.substr(at, text.find('\t', at) - at));
+      if (names.size() > before) ++told, bytes += text.size(), last = since();
+    }
+    std::printf("    100 new topics: told %d times, %zu bytes, all within %.0f ms\n", told, bytes, last);
+    CHECK_EQ(std::size_t{100}, names.size());
+    CHECK(told <= 3);
+    CHECK(last < 500);  // 알리지 않으면 다음 2 초 박자까지 기다린다
+    ::close(fd);
   }
 }
