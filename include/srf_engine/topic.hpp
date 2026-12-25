@@ -301,6 +301,7 @@ struct ChannelBase {
   std::shared_ptr<const SubscriberList> subscribers = std::make_shared<const SubscriberList>();
   std::atomic<std::uint64_t> messages{0};
   std::vector<std::pair<NodeCell, QoS>> publishers;  // 이 App 의 발행자: 노드 → 마지막으로 낸 QoS (mutex)
+  QoS kept_qos;  // latched 기록에 마지막으로 넣은 것의 QoS (mutex)
   void note_publisher_locked(const NodeCell& node, const QoS& qos) {
     for (auto& [name, known] : publishers) {
       if (name != node) continue;
@@ -329,6 +330,9 @@ struct ChannelBase {
     for (const auto& subscriber : *list) subscriber->origin_back(origin);
   }
 
+  // latched 기록을 옛것부터 준다. 그동안 채널을 잠근다: 새로 나온 값이 옛값보다 먼저 가지 않는다
+  virtual void each_kept(const std::function<void(const std::shared_ptr<const void>&, const QoS&, const Delivery&)>& give) = 0;
+
  protected:
   virtual void forget_history_locked(std::uint64_t origin) = 0;
 };
@@ -336,6 +340,10 @@ struct ChannelBase {
 template <class T>
 struct Channel final : ChannelBase {
   std::deque<std::pair<std::shared_ptr<const T>, Delivery>> history;  // latched 기록
+  void each_kept(const std::function<void(const std::shared_ptr<const void>&, const QoS&, const Delivery&)>& give) override {
+    std::lock_guard<std::mutex> lock(mutex);
+    for (const auto& [message, delivery] : history) give(message, kept_qos, delivery);
+  }
 
  protected:
   void forget_history_locked(std::uint64_t origin) override {
@@ -416,6 +424,7 @@ void publish_to(TopicState& state, Channel<T>& channel, const std::string& topic
     if (net::detail::receiving_message().message != message.get()) channel.note_publisher_locked(node, qos);  // 네트워크로 온 것은 이 App 이 낸 것이 아니다
     if (qos.latched()) {
       channel.history.emplace_back(message, delivery);
+      channel.kept_qos = qos;
       keep_last_per_origin(channel.history, delivery.origin, qos.depth.value_or(1));
     }
     subscribers = channel.subscribers;
@@ -710,6 +719,21 @@ class TopicRegistry {
     hooks->emplace_back(id, std::move(hook));
     install_hooks_locked(std::move(hooks));
     return id;
+  }
+
+  // 이 App 에 남아 있는 latched 값 (받은 것도, App 마다) 을 훅과 같은 꼴로 한 번씩 준다: 훅을 단 뒤에 부르면 앞서 나온 것도 빠지지 않는다 (사이에 나온 것은 두 번 올 수 있다).
+  // give 안에서 발행하지 않는다 (그 토픽이 잠겨 있다)
+  void each_kept(const detail::PublishHook& give) {
+    std::vector<std::pair<std::string, std::shared_ptr<detail::ChannelBase>>> all;
+    {
+      std::lock_guard<std::mutex> lock(state_->mutex);
+      all.assign(state_->channels.begin(), state_->channels.end());
+    }
+    const double now = state_->time->monotonic();
+    for (const auto& [topic, channel] : all)
+      channel->each_kept([&](const std::shared_ptr<const void>& message, const QoS& qos, const detail::Delivery& delivery) {
+        if (now <= delivery.expires) give(topic, channel->type, message, qos, delivery);
+      });
   }
 
   // 다른 App 의 구독 수를 묻는 길 (PeerNetwork). 빈 함수 = 뗀다
