@@ -841,7 +841,7 @@ srf_engine::ActionServer<Goal, Feedback, Result> action(node, "sign_in", execute
 | Latched topic (map, model, tf_static) | subscribed peers | newest `depth` of each App | only by a newer one | yes | **resent** (depth frames) |
 | Service request/response | the nearest peer advertising the service | never dropped (2 s wait) | timeout (5 s) | routed (up to 8 hops) | — |
 | Action goal/cancel | like services | | | routed | — |
-| Action feedback/result | subscribed peers | nobody waits: a result is always queued, feedback is dropped when full | feedback, if the peer is slow | yes (once each via origin·seq) | — |
+| Action feedback/result | subscribed peers | nobody waits: feedback is dropped when the queue is full, a result only when it is twice as full (8192 frames or 128 MB). The queue goes when the peer does | if the peer is slow | yes (once each via origin·seq) | — |
 | Control (`__hello` …) | that peer | never dropped | | no | sent again on reconnect |
 | Large frame (`> fragment_threshold`) | | large queue, 64 KiB fragments | if KEEP_LAST, large ones dropped first (latched: never, only replaced) | yes | |
 

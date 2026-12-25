@@ -501,8 +501,8 @@ struct Peer : public std::enable_shared_from_this<Peer> {
   void erase_locked(std::deque<std::shared_ptr<const Frame>>& from, std::deque<std::shared_ptr<const Frame>>::iterator it);
   void push_locked(std::shared_ptr<const Frame> frame);
   void finished_locked(const Frame& frame);  // 큐에서 빠진 프레임의 집계를 내린다
-  [[nodiscard]] bool full_locked() const {
-    return queue.size() + bulk.size() >= kMaxQueue || queued_bytes >= kMaxQueueBytes;
+  [[nodiscard]] bool full_locked(std::size_t times = 1) const {
+    return queue.size() + bulk.size() >= times * kMaxQueue || queued_bytes >= times * kMaxQueueBytes;
   }
   // 보낼 것이 하나도 안 남았나
   [[nodiscard]] bool sent_all() {
@@ -3702,7 +3702,8 @@ void Peer::send(std::shared_ptr<const Frame> frame, WhenFull when_full) {
       system_log(LogLevel::Warn, "srf.net", "%s 가 읽지 않아 연결을 끊는다: 알릴 것 (구독 · 서비스 · 이름) 이 너무 많이 밀렸다", endpoint.c_str());
       return;
     }
-    if (full_locked() && !must_arrive(*frame) && frame->type != kPeerControl && when_full != WhenFull::queue) {
+    // WhenFull::queue 는 한도의 두 배까지 선다: 읽지 않는 상대가 메모리를 채우지 못하게
+    if (full_locked(when_full == WhenFull::queue ? 2 : 1) && !must_arrive(*frame) && frame->type != kPeerControl) {
       // 버릴 수 있는 프레임(KEEP_LAST 토픽, latched 는 빼고)을 오래된 것부터 버린다.
       const auto droppable = [](const auto& queued) { return queue_keep(*queued) > 0 && !must_arrive(*queued); };
       auto victim = std::find_if(bulk.begin(), bulk.end(), droppable);  // 큰 것부터 버린다
@@ -3714,7 +3715,7 @@ void Peer::send(std::shared_ptr<const Frame> frame, WhenFull when_full) {
       if (victim != lane->end()) {
         lose_locked(**victim, "상대가 느려 보내기 큐가 가득하다");
         erase_locked(*lane, victim);
-      } else if (keep > 0 || when_full == WhenFull::drop) {
+      } else if (keep > 0 || when_full != WhenFull::wait) {
         lose_locked(*frame, "상대가 느려 보내기 큐가 가득하다");  // 큐가 버릴 수 없는 프레임으로만 찼다: 새 KEEP_LAST 프레임 · 기다리지 않는 (중계) 프레임을 버린다
         return;
       } else if (!space_cv.wait_for(lock, kBackpressureTimeout, [&] { return !alive.load() || muted || !full_locked(); })) {

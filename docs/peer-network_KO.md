@@ -841,7 +841,7 @@ srf_engine::ActionServer<Goal, Feedback, Result> action(node, "sign_in", execute
 | latched 토픽 (지도, 모델, tf_static) | 구독한 peer | App마다 가장 새것 `depth`개 | 더 새것에만 밀린다 | 예 | **다시 보낸다** (depth개) |
 | 서비스 요청/응답 | 그 서비스를 알린 가장 가까운 peer | 버리지 않는다 (2초 기다림) | 제한 시간 (5초) | 길을 찾아 (많아야 8 hop) | — |
 | 액션 goal/취소 | 서비스와 같다 | | | 길을 찾아 | — |
-| 액션 feedback/result | 구독한 peer | 기다리지 않는다: result는 늘 줄에 세우고, feedback은 차면 버린다 | 상대가 느리면 feedback | 예 (origin·seq로 저마다 한 번) | — |
+| 액션 feedback/result | 구독한 peer | 기다리지 않는다: feedback은 줄이 차면, result는 그 두 배(8192개나 128 MB)가 차야 버린다. 상대가 떠나면 줄도 없어진다 | 상대가 느리면 | 예 (origin·seq로 저마다 한 번) | — |
 | 제어 (`__hello` …) | 그 peer | 버리지 않는다 | | 아니오 | 다시 붙으면 다시 보낸다 |
 | 큰 프레임 (`> fragment_threshold`) | | 큰 큐, 64 KiB 조각 | KEEP_LAST면 큰 것부터 버린다 (latched: 버리지 않고 바뀌기만) | 예 | |
 

@@ -416,3 +416,37 @@ SRF_TEST(service_events_never_hold_up_a_call) {
       frames.join();
     }
 }
+
+// 버리지 않고 줄에 세우는 액션의 결과도 끝없이 쌓이지 않는다 (한도의 두 배까지). 듣던 App 이 떠나면 줄도 없어진다
+SRF_TEST(action_results_for_a_slow_listener_are_bounded) {
+  srf_engine::net::ActionCodec codec;
+  codec.name = "many_results";
+  codec.encode_goal = codec.encode_feedback = codec.encode_result = [](const std::any& value) { const auto& s = std::any_cast<const String&>(value).data; return std::vector<std::uint8_t>(s.begin(), s.end()); };
+  codec.decode_goal = codec.decode_feedback = codec.decode_result = [](const std::uint8_t* data, std::size_t size) { return std::any(String{std::string(data, data + size)}); };
+  srf_engine::net::register_action_codec(codec);
+  Context robot(network("robot"));
+  SlowLine line(robot.peer_network()->port(), 1e5);
+  Context recorder(network("recorder", line.port()));
+  const auto heard = recorder.topics().subscribe<srf_engine::ActionEvent>("many_results/_action/event", [](const srf_engine::ActionEvent&) {}, srf_engine::QOS_KEEP_ALL);
+  std::atomic<double> links{-1.0}, most{0.0}, events_lost{0.0};
+  const auto card = robot.topics().subscribe<String>("srf/apps", [&](const String& text) {
+    const auto apps = srf_engine::Json::parse(text.data);
+    const auto& all = (*apps)["links"].as_array();
+    links = static_cast<double>(all.size());
+    for (const auto& link : all) most = std::max(most.load(), link["queued"].as_double()), events_lost = link["events_lost"].as_double();
+  });
+  CHECK(eventually([&] { return robot.topics().subscription_count("many_results/_action/event") == 1; }));
+  std::string noise(2000, 0);
+  std::uint64_t word = 1;
+  for (int i = 0; i < 12000; ++i) {
+    for (auto& byte : noise) word = word * 6364136223846793005ULL + 1442695040888963407ULL, byte = static_cast<char>(word >> 56);
+    srf_engine::ActionEvent event;
+    event.goal_id = std::to_string(i), event.has_result = true, event.result = String{noise};
+    robot.topics().publish("many_results/_action/event", event, srf_engine::QOS_KEEP_ALL);
+  }
+  CHECK(eventually([&] { return events_lost.load() > 0.0; }));
+  std::printf("    12000 results to a slow listener: at most %.0f waiting, %.0f left out\n", most.load(), events_lost.load());
+  CHECK(most > 4096.0 && most < 8400.0);
+  recorder.shutdown();
+  CHECK(eventually([&] { return links.load() == 0.0; }));
+}
