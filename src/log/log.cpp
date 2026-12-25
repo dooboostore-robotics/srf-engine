@@ -1,4 +1,5 @@
 #include "srf_engine/log/log.hpp"
+#include "srf_engine/util/i18n.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -101,7 +102,7 @@ class ConsoleWriter {
       out += line;
     }
     if (dropped > 0) {
-      out += "[WARN] [srf.log]: 콘솔 출력이 밀려 " + std::to_string(dropped) + "줄을 버렸다\n";
+      out += "[WARN] [srf.log]: " + i18n::text("the console was too slow, %zu lines were dropped", dropped) + "\n";
     }
     if (!out.empty()) {
       std::fwrite(out.data(), 1, out.size(), stderr);
@@ -186,11 +187,7 @@ bool NodeLogger::allow(const std::source_location& location, double seconds) {
   return true;
 }
 
-void NodeLogger::write(LogLevel level, std::string message, const std::source_location& location) {
-  if (!enabled_for(level)) {
-    return;
-  }
-  write_console(level, name_, message);
+void NodeLogger::publish(LogLevel level, std::string message, const std::source_location& location) {
   if (publish_) {
     msgs::Log log;
     log.stamp = now_ ? now_() : 0.0;

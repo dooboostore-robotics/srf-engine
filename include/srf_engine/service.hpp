@@ -18,6 +18,7 @@
 
 #include "srf_engine/msgs.hpp"
 #include "srf_engine/net/origin.hpp"
+#include "srf_engine/util/i18n.hpp"
 
 namespace srf_engine {
 
@@ -146,7 +147,7 @@ class ServiceRegistry {
     {
       std::lock_guard<std::mutex> lock(state->mutex);
       if (state->stopping) {
-        throw std::runtime_error("ServiceRegistry가 종료됐다");
+        throw i18n::Error("the ServiceRegistry has shut down");
       }
       if (state->services.count(name) != 0) {
         throw std::runtime_error("service '" + name + "' already has a server");

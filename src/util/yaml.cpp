@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "srf_engine/util/strings.hpp"
+#include "srf_engine/util/i18n.hpp"
 
 namespace srf_engine::yaml {
 
@@ -48,7 +49,7 @@ Json scalar(const std::string& raw, int line) {
   if (text == "true" || text == "True" || text == "TRUE") return Json(true);
   if (text == "false" || text == "False" || text == "FALSE") return Json(false);
   if (text.front() == '"') {
-    if (text.size() < 2 || text.back() != '"') throw Error(line, "닫히지 않은 문자열: " + text);
+    if (text.size() < 2 || text.back() != '"') throw Error(line, i18n::Error("a text is not closed: %s", text.c_str()));
     std::string out;
     for (std::size_t i = 1; i + 1 < text.size(); ++i) {
       char c = text[i];
@@ -62,11 +63,11 @@ Json scalar(const std::string& raw, int line) {
     return Json(out);
   }
   if (text.front() == '\'') {
-    if (text.size() < 2 || text.back() != '\'') throw Error(line, "닫히지 않은 문자열: " + text);
+    if (text.size() < 2 || text.back() != '\'') throw Error(line, i18n::Error("a text is not closed: %s", text.c_str()));
     return Json(text.substr(1, text.size() - 2));
   }
-  if (text[0] == '|' || text[0] == '>') throw Error(line, "여러 줄 문자열은 지원하지 않는다");
-  if (text[0] == '&' || text[0] == '*' || text.rfind("!!", 0) == 0) throw Error(line, "앵커·별칭·태그는 지원하지 않는다");
+  if (text[0] == '|' || text[0] == '>') throw Error(line, i18n::Error("texts over several lines are not supported"));
+  if (text[0] == '&' || text[0] == '*' || text.rfind("!!", 0) == 0) throw Error(line, i18n::Error("anchors, aliases and tags are not supported"));
   // 숫자 (정수·소수·지수)
   char* end = nullptr;
   const double number = std::strtod(text.c_str(), &end);
@@ -90,7 +91,7 @@ class Flow {
 
   void finish() {
     skip();
-    if (i_ != s_.size()) throw Error(line_, "흐름 표기 뒤에 남은 글자: " + s_.substr(i_));
+    if (i_ != s_.size()) throw Error(line_, i18n::Error("left over after the brackets: %s", s_.substr(i_).c_str()));
   }
 
  private:
@@ -100,7 +101,7 @@ class Flow {
   }
   void expect(char c) {
     skip();
-    if (!at(c)) throw Error(line_, std::string("'") + c + "' 가 와야 한다: " + s_);
+    if (!at(c)) throw Error(line_, i18n::Error("'%c' is missing: %s", c, s_.c_str()));
     ++i_;
   }
 
@@ -111,7 +112,7 @@ class Flow {
     if (at('"') || at('\'')) {
       const char q = s_[i_++];
       while (i_ < s_.size() && s_[i_] != q) i_ += s_[i_] == '\\' && q == '"' ? 2 : 1;
-      if (i_ >= s_.size()) throw Error(line_, "닫히지 않은 문자열");
+      if (i_ >= s_.size()) throw Error(line_, i18n::Error("a text is not closed"));
       ++i_;
       return scalar(s_.substr(start, i_ - start), line_);
     }
@@ -207,7 +208,7 @@ class Parser {
   Json document() {
     if (lines_.empty()) return Json();
     Json out = node(lines_[0].indent);
-    if (i_ < lines_.size()) throw Error(lines_[i_].number, "들여쓰기가 맞지 않는다");
+    if (i_ < lines_.size()) throw Error(lines_[i_].number, i18n::Error("the indent does not fit"));
     return out;
   }
 
@@ -233,14 +234,14 @@ class Parser {
     while (i_ < lines_.size() && lines_[i_].indent == indent && !is_item(lines_[i_].content)) {
       const Line line = lines_[i_];
       const auto colon = key_colon(line.content);
-      if (colon == std::string::npos) throw Error(line.number, "key: value 형식이 아니다: " + line.content);
+      if (colon == std::string::npos) throw Error(line.number, i18n::Error("not in the form key: value: %s", line.content.c_str()));
       const std::string key = scalar(line.content.substr(0, colon), line.number).as_string();
-      if (out.contains(key)) throw Error(line.number, "같은 키가 두 번: " + key);
+      if (out.contains(key)) throw Error(line.number, i18n::Error("the same key twice: %s", key.c_str()));
       const std::string rest = srf_engine::strings::trim(line.content.substr(colon + 1));
       ++i_;
       out[key] = rest.empty() ? block_after(indent) : inline_value(rest, line.number);
     }
-    if (i_ < lines_.size() && lines_[i_].indent > indent) throw Error(lines_[i_].number, "들여쓰기가 맞지 않는다");
+    if (i_ < lines_.size() && lines_[i_].indent > indent) throw Error(lines_[i_].number, i18n::Error("the indent does not fit"));
     return out;
   }
 
@@ -283,11 +284,11 @@ Json parse(std::string_view text) {
     if (!raw.empty() && raw.back() == '\r') raw.pop_back();
     if (raw.rfind("---", 0) == 0 || raw.rfind("...", 0) == 0) {
       if (lines.empty()) continue;  // 문서 시작 표시는 허용
-      throw Error(number, "여러 문서는 지원하지 않는다");
+      throw Error(number, i18n::Error("several documents are not supported"));
     }
     if (raw.find('\t') != std::string::npos && raw.find_first_not_of(" \t") != std::string::npos &&
         raw.find('\t') < raw.find_first_not_of(" \t")) {
-      throw Error(number, "들여쓰기에 탭을 쓸 수 없다");
+      throw Error(number, i18n::Error("a tab cannot indent"));
     }
     const std::string body = strip_comment(raw);
     const auto first = body.find_first_not_of(' ');
@@ -304,7 +305,7 @@ namespace {
 
 Json read_file(const std::string& path) {
   std::ifstream file(path);
-  if (!file) throw std::runtime_error("yaml 을 열 수 없다: " + path);
+  if (!file) throw i18n::Error("cannot open the yaml: %s", path.c_str());
   std::stringstream text;
   text << file.rdbuf();
   return parse(text.str());
@@ -324,7 +325,7 @@ Json load_extends(const std::filesystem::path& path, std::vector<std::string>& s
   if (std::find(stack.begin(), stack.end(), canonical) != stack.end()) {
     std::string chain;
     for (const auto& item : stack) chain += item + " → ";
-    throw std::runtime_error("yaml extends 가 돌고 돈다: " + chain + canonical);
+    throw i18n::Error("yaml extends goes in a circle: %s", (chain + canonical).c_str());
   }
   Json doc = read_file(path.string());
   if (!doc.is_object() || !doc.contains("extends")) return doc;
@@ -333,7 +334,7 @@ Json load_extends(const std::filesystem::path& path, std::vector<std::string>& s
   if (extends.is_string()) bases.push_back(extends.as_string());
   else if (extends.is_array()) for (const auto& item : extends.as_array()) bases.push_back(item.as_string());
   if (bases.empty() || std::find(bases.begin(), bases.end(), "") != bases.end())
-    throw std::runtime_error(path.string() + ": extends 는 경로 또는 경로 목록이어야 한다");
+    throw i18n::Error("%s: extends takes a path or a list of paths", path.string().c_str());
   stack.push_back(canonical);
   Json merged = Json::object();
   for (const auto& base : bases) merged = merge(merged, load_extends(path.parent_path() / base, stack));
@@ -453,14 +454,14 @@ void save(const Json& value, const std::string& path, const std::string& header)
   const std::string temp = path + ".tmp";
   {
     std::ofstream file(temp);
-    if (!file) throw std::runtime_error("yaml: 쓸 수 없다: " + temp);
+    if (!file) throw i18n::Error("cannot write the yaml: %s", temp.c_str());
     std::istringstream lines(header);
     for (std::string line; std::getline(lines, line);) file << "# " << line << "\n";
     file << dump(value);
-    if (!file) throw std::runtime_error("yaml: 쓰기 실패: " + temp);
+    if (!file) throw i18n::Error("cannot write the yaml: %s", temp.c_str());
   }
   std::filesystem::rename(temp, target, ec);
-  if (ec) throw std::runtime_error("yaml: 이름 바꾸기 실패: " + path + " (" + ec.message() + ")");
+  if (ec) throw i18n::Error("cannot rename the yaml: %s (%s)", path.c_str(), ec.message().c_str());
 }
 
 }  // namespace srf_engine::yaml

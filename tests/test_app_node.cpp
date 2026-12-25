@@ -132,7 +132,7 @@ SRF_TEST(app_node_adds_and_removes_a_server) {
   Pc pc(with_server(options("pc", {}), a));
   CHECK(pc.reaches("robot"));
   const auto added = pc.ask("add", to(b));
-  CHECK(added.success && has(added.message, "다시 켜면"));
+  CHECK(added.success && has(added.message, "After a restart"));
   CHECK(attached(b) == std::set<std::string>{"robot"});  // 답이 왔으면 이미 붙어 있다
   CHECK_EQ(std::size_t{2}, about(robot)["servers"].as_array().size());
   const auto again = pc.ask("add", to(b));
@@ -175,12 +175,12 @@ SRF_TEST(app_node_says_why_it_could_not_attach) {
     refused(to(open), "받아 주지 않음");    // 그 App 은 보안을 껐다
     refused({"127.0.0.1", silent.port, public_key("x")}, "시간 초과");
     refused({"127.0.0.1", port(robot), public_key("robot")}, "자기 자신");
-    refused({"127.0.0.1", 0, public_key("x")}, "주소가 잘못됐다");
-    refused({"", 9000, public_key("x")}, "주소가 잘못됐다");
-    refused({"a b", 9000, public_key("x")}, "주소가 잘못됐다");
-    refused({"127.0.0.1", port(closed), ""}, "공개키");
-    refused({"127.0.0.1", port(closed), "srf-key:garbage-value"}, "공개키");
-    refused({"127.0.0.1", port(closed), secret_key("x")}, "공개키");  // 비밀키를 잘못 넣었다
+    refused({"127.0.0.1", 0, public_key("x")}, "wrong address");
+    refused({"", 9000, public_key("x")}, "wrong address");
+    refused({"a b", 9000, public_key("x")}, "wrong address");
+    refused({"127.0.0.1", port(closed), ""}, "public key");
+    refused({"127.0.0.1", port(closed), "srf-key:garbage-value"}, "public key");
+    refused({"127.0.0.1", port(closed), secret_key("x")}, "public key");  // 비밀키를 잘못 넣었다
     CHECK(attached(a) == (std::set<std::string>{"robot", "pc"}));
     log = console.text();
   }
@@ -206,7 +206,7 @@ SRF_TEST(app_node_moves_a_robot_to_another_server) {
   CHECK(attached(a) == (std::set<std::string>{"robot", "robot2", "pc"}) && eventually([&] { return got > before + 5; }));
 
   const auto moved = pc.ask("move", to(b));  // 이 답은 옛 서버를 거쳐 온다
-  CHECK(moved.success && has(moved.message, "돌아가지 않는다"));
+  CHECK(moved.success && has(moved.message, "does not go back"));
   CHECK(attached(b).count("robot") == 1);
   CHECK(eventually([&] { return attached(a) == (std::set<std::string>{"robot2", "pc"}); }));  // 고른 App 만 옮겼다
   before = got;

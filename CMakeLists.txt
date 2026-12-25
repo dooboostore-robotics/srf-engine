@@ -72,6 +72,7 @@ add_library(srf_engine STATIC
   src/util/env.cpp
   src/util/hash.cpp
   src/util/http.cpp
+  src/util/i18n.cpp
   src/util/json.cpp
   src/util/serial.cpp
   src/util/strings.cpp
@@ -82,6 +83,9 @@ add_library(srf_engine STATIC
 )
 
 add_library(srf_engine::srf_engine ALIAS srf_engine)
+
+include(cmake/translations.cmake)  # srf_engine_translations(): 다른 레포도 쓴다
+srf_engine_translations(srf_engine)
 
 target_include_directories(srf_engine
   PUBLIC
@@ -121,6 +125,7 @@ if(SRF_BUILD_TESTS)
     tests/test_urdf.cpp
     tests/test_nodes.cpp
     tests/test_util.cpp
+    tests/test_i18n.cpp
     tests/test_net.cpp
     tests/test_large_messages.cpp
     tests/test_nvblox_msgs.cpp

@@ -5,13 +5,15 @@
 #include <algorithm>
 #include <stdexcept>
 
+#include "srf_engine/util/i18n.hpp"
+
 namespace srf_engine::net {
 
 namespace {
 
 void ready() {
   static const bool ok = sodium_init() >= 0;
-  if (!ok) throw std::runtime_error("libsodium 을 시작하지 못했다");
+  if (!ok) throw i18n::Error("libsodium did not start");
 }
 const std::uint8_t* raw(std::string_view text) { return reinterpret_cast<const std::uint8_t*>(text.data()); }
 Key hmac(const Key& key, const std::uint8_t* data, std::size_t size) {

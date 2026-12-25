@@ -1,4 +1,5 @@
 #include "srf_engine/parameter_rpc.hpp"
+#include "srf_engine/util/i18n.hpp"
 
 namespace srf_engine {
 
@@ -83,7 +84,7 @@ ParamValue param_value_from_message(const msgs::rcl_interfaces::ParameterValue& 
       return value.string_array_value;
     case rcl::ParameterType::NotSet:
     default:
-      throw ParameterTypeError("ParameterValue type이 설정되지 않았다");
+      throw i18n::ErrorOf<ParameterTypeError>("the ParameterValue has no type");
   }
 }
 

@@ -1,4 +1,5 @@
 #include "srf_engine/parameter.hpp"
+#include "srf_engine/util/i18n.hpp"
 
 #include <algorithm>
 #include <utility>
@@ -82,7 +83,7 @@ std::string param_to_string(const ParamValue& value) {
 }
 
 std::string param_quote_hint(const ParamValue& wanted, const ParamValue& given) {
-  return std::holds_alternative<std::string>(wanted) && given.index() < 3 ? " — 글이니 따옴표로 감싼다: '" + param_to_string(given) + "'" : std::string();
+  return std::holds_alternative<std::string>(wanted) && given.index() < 3 ? " (it takes a text, put it in quotes: '" + param_to_string(given) + "')" : std::string();
 }
 
 ParameterManager::ParameterManager(Overrides overrides) : overrides_(std::move(overrides)) {}
@@ -108,7 +109,7 @@ const ParameterManager::Entry& ParameterManager::find_entry(const std::string& n
       return value_it->second;
     }
   }
-  throw ParameterNotDeclaredError(node + "." + name + "는 선언되지 않았다");
+  throw i18n::ErrorOf<ParameterNotDeclaredError>("%s.%s is not declared", node.c_str(), name.c_str());
 }
 
 bool ParameterManager::read_only(const std::string& node, const std::string& name) const {
@@ -134,22 +135,21 @@ void ParameterManager::set(const std::string& node, const std::string& name, con
     std::lock_guard<std::mutex> lock(mutex_);
     auto node_it = entries_.find(node);
     if (node_it == entries_.end()) {
-      throw ParameterNotDeclaredError(node + "." + name + "는 선언되지 않았다");
+      throw i18n::ErrorOf<ParameterNotDeclaredError>("%s.%s is not declared", node.c_str(), name.c_str());
     }
     auto value_it = node_it->second.find(name);
     if (value_it == node_it->second.end()) {
-      throw ParameterNotDeclaredError(node + "." + name + "는 선언되지 않았다");
+      throw i18n::ErrorOf<ParameterNotDeclaredError>("%s.%s is not declared", node.c_str(), name.c_str());
     }
     Entry& entry = value_it->second;
     if (entry.read_only) {
-      throw ParameterRejectedError(node + "." + name + "는 읽기 전용이다 (켤 때만 정한다 — 바꾸려면 다시 켠다)");
+      throw i18n::ErrorOf<ParameterRejectedError>("%s.%s is read-only: it is set when the App starts, restart to change it", node.c_str(), name.c_str());
     }
     if (entry.value.index() != value.index()) {
-      throw ParameterTypeError(node + "." + name + "는 " + param_type_name(entry.value) + " 타입으로 선언됐다: " +
-                               param_to_string(value) + " (" + param_type_name(value) + ")" + param_quote_hint(entry.value, value));
+      throw i18n::ErrorOf<ParameterTypeError>("%s.%s is of type %s: %s (%s)%s", node.c_str(), name.c_str(), param_type_name(entry.value).c_str(), param_to_string(value).c_str(), param_type_name(value).c_str(), param_quote_hint(entry.value, value).c_str());
     }
     if (entry.validator && !entry.validator(value)) {
-      throw ParameterRejectedError(node + "." + name + "가 값 " + param_to_string(value) + "를 거절했다");
+      throw i18n::ErrorOf<ParameterRejectedError>("%s.%s refused the value %s", node.c_str(), name.c_str(), param_to_string(value).c_str());
     }
     if (entry.value == value) {
       on_change = entry.on_change;  // Python kros처럼 같은 값이어도 on_change는 부른다 (이벤트는 내지 않는다)

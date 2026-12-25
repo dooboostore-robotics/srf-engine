@@ -4,6 +4,7 @@
 
 #include "net/session.hpp"
 #include "srf_engine/sensor/sensor_manager.hpp"
+#include "srf_engine/util/i18n.hpp"
 
 #include <memory>
 #include <random>
@@ -19,7 +20,7 @@ std::uint64_t new_app_id(const net::PeerNetworkOptions& network) {
   std::uint64_t id = 0;
   while (id == 0) id = (static_cast<std::uint64_t>(device()) << 32) ^ device();
   if (!network.enabled() || !network.security_on() || network.secret_key.empty()) return id;
-  return (id & ~std::uint64_t{0xffffffff}) | net::key_mark(net::key_pair(net::parse_secret_key(network.secret_key, "이 App 의 비밀키")).open);
+  return (id & ~std::uint64_t{0xffffffff}) | net::key_mark(net::key_pair(net::parse_secret_key(network.secret_key, "the secret key of this App")).open);
 }
 
 // 이름은 하나: 기본값("srf")이 아닌 쪽을 다른 쪽에도 쓴다.
@@ -57,7 +58,7 @@ Context::Context(Options options, std::uint64_t id)
       sensors_(std::make_unique<sensor::SensorManager>()) {
   net::check_app_name(name_);
   for (const auto& rule : remappings_) {
-    if (rule.from.empty() || rule.to.empty()) throw std::invalid_argument("remappings: from 과 to 가 있어야 한다 ('" + rule.from + ":=" + rule.to + "')");
+    if (rule.from.empty() || rule.to.empty()) throw i18n::ErrorOf<std::invalid_argument>("remappings: both from and to are needed ('%s:=%s')", rule.from.c_str(), rule.to.c_str());
   }
   if (!artifacts_directory_.empty()) std::filesystem::create_directories(artifacts_directory_);  // 없으면 만든다 (실패하면 예외 — 쓸 수 없는 폴더를 늦게 알지 않게)
   topics_->set_time(time_source_, *timers_);
@@ -100,7 +101,7 @@ std::vector<std::string> Context::unused_remappings() const {
 void Context::register_node(const std::string& name) {
   std::lock_guard<std::mutex> lock(node_mutex_);
   if (!node_names_.insert(name).second) {
-    throw std::runtime_error("노드 이름이 겹친다: '" + name + "' (같은 클래스를 여럿 만들면 name을 따로 줘라)");
+    throw i18n::Error("two nodes have the name '%s': give each a name when one class is made several times", name.c_str());
   }
 }
 

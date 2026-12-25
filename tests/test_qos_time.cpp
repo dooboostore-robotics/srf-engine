@@ -111,7 +111,7 @@ SRF_TEST(qos_lifespan_drops_what_waited_too_long_in_the_queue) {
   CHECK_EQ(1u, stats.expired);
   CHECK_EQ(0u, stats.dropped);
   CHECK_NEAR(0.2, stats.age, 1e-6);
-  CHECK_EQ(std::string("받음 3 · 버림 1 (늦음 1) · 나이 200 ms"), srf_engine::to_string(stats));
+  CHECK_EQ(std::string("received 3 · dropped 1 (late 1) · age 200 ms"), srf_engine::to_string(stats));
 }
 
 SRF_TEST(qos_cmd_vel_skips_a_command_that_got_stuck) {

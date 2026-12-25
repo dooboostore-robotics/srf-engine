@@ -1,4 +1,5 @@
 #include "srf_engine/msgs/nvblox_msgs.hpp"
+#include "srf_engine/util/i18n.hpp"
 
 #include <cmath>
 #include <map>
@@ -11,12 +12,12 @@ namespace srf_engine::msgs::nvblox_msgs {
 Mesh make_mesh(const std::vector<std::array<float, 3>>& vertices, const std::vector<std::array<float, 3>>& normals, const std::vector<std::array<std::uint8_t, 3>>& colors,
                const std::vector<std::array<std::uint32_t, 3>>& triangles, std::size_t filled, float block_size_m, const std::string& frame_id, double stamp, bool loaded) {
   const auto fits = [&](std::size_t n) { return n == 0 || n == vertices.size(); };
-  if (!(block_size_m > 0.0F) || !fits(normals.size()) || !fits(colors.size()) || filled > triangles.size()) throw std::invalid_argument("make_mesh: 배열의 길이나 블록 크기가 맞지 않는다");
+  if (!(block_size_m > 0.0F) || !fits(normals.size()) || !fits(colors.size()) || filled > triangles.size()) throw i18n::ErrorOf<std::invalid_argument>("make_mesh: the array lengths or the block size do not fit");
   std::map<std::array<std::int32_t, 3>, std::vector<std::uint32_t>> parts;  // 블록 → 삼각형 (번호 차례라 같은 메시는 같은 바이트가 된다)
   for (std::uint32_t t = 0; t < triangles.size(); ++t) {
     std::array<std::int32_t, 3> key{};
     for (const auto i : triangles[t])
-      if (i >= vertices.size()) throw std::invalid_argument("make_mesh: 없는 꼭짓점을 가리키는 삼각형");
+      if (i >= vertices.size()) throw i18n::ErrorOf<std::invalid_argument>("make_mesh: a triangle points to a missing vertex");
     for (std::size_t k = 0; k < 3; ++k)
       key[k] = static_cast<std::int32_t>(std::floor((vertices[triangles[t][0]][k] + vertices[triangles[t][1]][k] + vertices[triangles[t][2]][k]) / (3.0F * block_size_m)));
     parts[key].push_back(t);

@@ -1,4 +1,5 @@
 #include "srf_engine/urdf.hpp"
+#include "srf_engine/util/i18n.hpp"
 
 #include <cctype>
 #include <cstdlib>
@@ -26,7 +27,7 @@ void skip_space(std::string_view text, std::size_t& pos) {
 void skip_comment(std::string_view text, std::size_t& pos) {
   const std::size_t end = text.find("-->", pos + 4);
   if (end == std::string_view::npos) {
-    throw UrdfError("XML 주석이 닫히지 않았다");
+    throw i18n::ErrorOf<UrdfError>("XML: a comment is not closed");
   }
   pos = end + 3;
 }
@@ -34,7 +35,7 @@ void skip_comment(std::string_view text, std::size_t& pos) {
 void skip_until(std::string_view text, std::size_t& pos, std::string_view terminator, const char* what) {
   const std::size_t end = text.find(terminator, pos);
   if (end == std::string_view::npos) {
-    throw UrdfError(std::string(what) + "이(가) 닫히지 않았다");
+    throw i18n::ErrorOf<UrdfError>("XML: not closed: %s", what);
   }
   pos = end + terminator.size();
 }
@@ -81,7 +82,7 @@ std::string parse_name(std::string_view text, std::size_t& pos) {
     ++pos;
   }
   if (pos == start) {
-    throw UrdfError("XML 태그 이름이 비었다");
+    throw i18n::ErrorOf<UrdfError>("XML: a tag has no name");
   }
   return std::string(text.substr(start, pos - start));
 }
@@ -103,7 +104,7 @@ XmlNode parse_xml(std::string_view text) {
       continue;
     }
     if (text.compare(pos, 2, "<?") == 0) {
-      skip_until(text, pos, "?>", "XML 선언");
+      skip_until(text, pos, "?>", "the XML declaration");
       continue;
     }
     if (text.compare(pos, 2, "<!") == 0) {
@@ -116,11 +117,11 @@ XmlNode parse_xml(std::string_view text) {
       const std::string name = parse_name(text, pos);
       skip_space(text, pos);
       if (pos >= text.size() || text[pos] != '>') {
-        throw UrdfError("XML 닫는 태그가 올바르지 않다: " + name);
+        throw i18n::ErrorOf<UrdfError>("XML: wrong closing tag: %s", name.c_str());
       }
       ++pos;
       if (stack.size() <= 1 || stack.back()->name != name) {
-        throw UrdfError("XML 태그 짝이 맞지 않다: " + name);
+        throw i18n::ErrorOf<UrdfError>("XML: tags do not match: %s", name.c_str());
       }
       stack.pop_back();
       continue;
@@ -161,7 +162,7 @@ XmlNode parse_xml(std::string_view text) {
         ++pos;
         skip_space(text, pos);
         if (pos >= text.size() || (text[pos] != '"' && text[pos] != '\'')) {
-          throw UrdfError("XML 속성값이 따옴표로 시작하지 않는다: " + name + "." + key);
+          throw i18n::ErrorOf<UrdfError>("XML: the value does not start with a quote: %s.%s", name.c_str(), key.c_str());
         }
         const char quote = text[pos++];
         const std::size_t value_start = pos;
@@ -169,7 +170,7 @@ XmlNode parse_xml(std::string_view text) {
           ++pos;
         }
         if (pos >= text.size()) {
-          throw UrdfError("XML 속성값이 닫히지 않았다: " + name + "." + key);
+          throw i18n::ErrorOf<UrdfError>("XML: the value is not closed: %s.%s", name.c_str(), key.c_str());
         }
         value = decode_entities(text.substr(value_start, pos - value_start));
         ++pos;
@@ -187,10 +188,10 @@ XmlNode parse_xml(std::string_view text) {
     }
   }
   if (stack.size() != 1) {
-    throw UrdfError("XML 태그가 닫히지 않았다: " + stack.back()->name);
+    throw i18n::ErrorOf<UrdfError>("XML: the tag is not closed: %s", stack.back()->name.c_str());
   }
   if (document.children.size() != 1) {
-    throw UrdfError("XML 최상위 요소가 하나가 아니다");
+    throw i18n::ErrorOf<UrdfError>("XML: there must be exactly one top element");
   }
   XmlNode root = std::move(*document.children.front());
   return root;
@@ -220,7 +221,7 @@ const std::string& attribute(const XmlNode& node, const std::string& name, bool 
   auto it = node.attributes.find(name);
   if (it == node.attributes.end()) {
     if (required) {
-      throw UrdfError("<" + node.name + ">에 " + name + " 속성이 없다");
+      throw i18n::ErrorOf<UrdfError>("<%s> has no attribute %s", node.name.c_str(), name.c_str());
     }
     return empty;
   }
@@ -234,23 +235,23 @@ std::array<double, 3> floats3(const std::string& text, const std::array<double, 
   std::istringstream stream(text);
   std::array<double, 3> result{};
   if (!(stream >> result[0] >> result[1] >> result[2])) {
-    throw UrdfError(where + ": 숫자 3개가 아니다: " + text);
+    throw i18n::ErrorOf<UrdfError>("%s: not three numbers: %s", where.c_str(), text.c_str());
   }
   std::string extra;
   if (stream >> extra) {
-    throw UrdfError(where + ": 숫자가 너무 많다: " + text);
+    throw i18n::ErrorOf<UrdfError>("%s: too many numbers: %s", where.c_str(), text.c_str());
   }
   return result;
 }
 
 double number(const std::string& text, const std::string& where) {
   if (text.empty()) {
-    throw UrdfError(where + ": 값이 없다");
+    throw i18n::ErrorOf<UrdfError>("%s: no value", where.c_str());
   }
   char* end = nullptr;
   const double value = std::strtod(text.c_str(), &end);
   if (end == text.c_str() || *end != '\0') {
-    throw UrdfError(where + ": 숫자가 아니다: " + text);
+    throw i18n::ErrorOf<UrdfError>("%s: not a number: %s", where.c_str(), text.c_str());
   }
   return value;
 }
@@ -308,7 +309,7 @@ UrdfRobot parse_urdf(std::string_view text, const std::map<std::string, std::str
   }
   const XmlNode root = parse_xml(source);
   if (root.name != "robot") {
-    throw UrdfError("최상위 태그가 <robot>이 아니다: <" + root.name + ">");
+    throw i18n::ErrorOf<UrdfError>("the top tag is not <robot>: <%s>", root.name.c_str());
   }
 
   UrdfRobot robot;
@@ -326,7 +327,7 @@ UrdfRobot parse_urdf(std::string_view text, const std::map<std::string, std::str
       const std::string text_value = attribute(*color, "rgba");
       std::istringstream stream(text_value);
       if (!(stream >> rgba[0] >> rgba[1] >> rgba[2] >> rgba[3])) {
-        throw UrdfError("material " + name + "의 color rgba를 읽을 수 없다: " + text_value);
+        throw i18n::ErrorOf<UrdfError>("material %s: cannot read the color rgba: %s", name.c_str(), text_value.c_str());
       }
     }
     if (overwrite) {
@@ -349,15 +350,15 @@ UrdfRobot parse_urdf(std::string_view text, const std::map<std::string, std::str
   for (const XmlNode* link : children(root, "link")) {
     const std::string name = attribute(*link, "name");
     if (name.empty()) {
-      throw UrdfError("이름 없는 <link>가 있다");
+      throw i18n::ErrorOf<UrdfError>("a <link> has no name");
     }
     if (robot.find_link(name) != nullptr) {
-      throw UrdfError("링크 이름이 겹친다: " + name);
+      throw i18n::ErrorOf<UrdfError>("two links have the same name: %s", name.c_str());
     }
     UrdfLink parsed;
     parsed.name = name;
-    parsed.visuals = parse_visuals(*link, "visual", "링크 " + name);
-    parsed.collisions = parse_visuals(*link, "collision", "링크 " + name);
+    parsed.visuals = parse_visuals(*link, "visual", "link " + name);
+    parsed.collisions = parse_visuals(*link, "collision", "link " + name);
     robot.links.push_back(std::move(parsed));
   }
 
@@ -368,31 +369,31 @@ UrdfRobot parse_urdf(std::string_view text, const std::map<std::string, std::str
     parsed.name = attribute(*joint, "name");
     parsed.type = attribute(*joint, "type");
     if (parsed.name.empty()) {
-      throw UrdfError("이름 없는 <joint>가 있다");
+      throw i18n::ErrorOf<UrdfError>("a <joint> has no name");
     }
     bool known_type = false;
     for (const char* type : joint_types) {
       known_type = known_type || parsed.type == type;
     }
     if (!known_type) {
-      throw UrdfError("관절 " + parsed.name + "의 type이 올바르지 않다: " + parsed.type);
+      throw i18n::ErrorOf<UrdfError>("joint %s: wrong type: %s", parsed.name.c_str(), parsed.type.c_str());
     }
     const XmlNode* parent = child(*joint, "parent");
     const XmlNode* child_link = child(*joint, "child");
     if (parent == nullptr || child_link == nullptr) {
-      throw UrdfError("관절 " + parsed.name + "에 <parent>/<child>가 없다");
+      throw i18n::ErrorOf<UrdfError>("joint %s: no <parent> or <child>", parsed.name.c_str());
     }
     parsed.parent = attribute(*parent, "link");
     parsed.child = attribute(*child_link, "link");
     if (parsed.parent.empty() || parsed.child.empty()) {
-      throw UrdfError("관절 " + parsed.name + "에 parent link/child link가 없다");
+      throw i18n::ErrorOf<UrdfError>("joint %s: no parent link or child link", parsed.name.c_str());
     }
     if (const XmlNode* origin = child(*joint, "origin"); origin != nullptr) {
-      parsed.xyz = floats3(attribute(*origin, "xyz"), {0.0, 0.0, 0.0}, "관절 " + parsed.name + " origin xyz");
-      parsed.rpy = floats3(attribute(*origin, "rpy"), {0.0, 0.0, 0.0}, "관절 " + parsed.name + " origin rpy");
+      parsed.xyz = floats3(attribute(*origin, "xyz"), {0.0, 0.0, 0.0}, "joint " + parsed.name + " origin xyz");
+      parsed.rpy = floats3(attribute(*origin, "rpy"), {0.0, 0.0, 0.0}, "joint " + parsed.name + " origin rpy");
     }
     if (const XmlNode* axis = child(*joint, "axis"); axis != nullptr) {
-      parsed.axis = floats3(attribute(*axis, "xyz"), {1.0, 0.0, 0.0}, "관절 " + parsed.name + " axis");
+      parsed.axis = floats3(attribute(*axis, "xyz"), {1.0, 0.0, 0.0}, "joint " + parsed.name + " axis");
     }
     if (const XmlNode* limit = child(*joint, "limit"); limit != nullptr) {
       const std::string lower = attribute(*limit, "lower");
@@ -411,22 +412,22 @@ UrdfRobot parse_urdf(std::string_view text, const std::map<std::string, std::str
   }
 
   if (robot.links.empty()) {
-    throw UrdfError("<link>가 하나도 없다");
+    throw i18n::ErrorOf<UrdfError>("there is no <link>");
   }
   std::map<std::string, std::string> parent_of;
   std::set<std::string> joint_names;
   for (const auto& joint : robot.joints) {
     if (!joint_names.insert(joint.name).second) {
-      throw UrdfError("관절 이름이 겹친다: " + joint.name);
+      throw i18n::ErrorOf<UrdfError>("two joints have the same name: %s", joint.name.c_str());
     }
     if (robot.find_link(joint.parent) == nullptr) {
-      throw UrdfError("관절 " + joint.name + "이 없는 링크를 가리킨다: " + joint.parent);
+      throw i18n::ErrorOf<UrdfError>("joint %s points to a missing link: %s", joint.name.c_str(), joint.parent.c_str());
     }
     if (robot.find_link(joint.child) == nullptr) {
-      throw UrdfError("관절 " + joint.name + "이 없는 링크를 가리킨다: " + joint.child);
+      throw i18n::ErrorOf<UrdfError>("joint %s points to a missing link: %s", joint.name.c_str(), joint.child.c_str());
     }
     if (parent_of.count(joint.child) != 0) {
-      throw UrdfError("링크 " + joint.child + "의 부모가 둘 이상이다");
+      throw i18n::ErrorOf<UrdfError>("link %s has more than one parent", joint.child.c_str());
     }
     parent_of[joint.child] = joint.parent;
   }
@@ -437,7 +438,7 @@ UrdfRobot parse_urdf(std::string_view text, const std::map<std::string, std::str
     }
   }
   if (roots.size() != 1) {
-    throw UrdfError("뿌리 링크(부모가 없는 링크)가 정확히 하나여야 한다");
+    throw i18n::ErrorOf<UrdfError>("there must be exactly one root link (a link without a parent)");
   }
   robot.root = roots.front();
   for (const auto& link : robot.links) {
@@ -446,19 +447,19 @@ UrdfRobot parse_urdf(std::string_view text, const std::map<std::string, std::str
     while (parent_of.count(node) != 0) {
       node = parent_of[node];
       if (++hops > robot.links.size()) {
-        throw UrdfError("링크 " + link.name + "에서 관절 순환이 있다");
+        throw i18n::ErrorOf<UrdfError>("link %s: the joints go in a circle", link.name.c_str());
       }
     }
     if (node != robot.root) {
-      throw UrdfError("링크 " + link.name + "이 뿌리 " + robot.root + "에 이어져 있지 않다");
+      throw i18n::ErrorOf<UrdfError>("link %s is not connected to the root %s", link.name.c_str(), robot.root.c_str());
     }
     if (link.name.find("${") != std::string::npos) {
-      throw UrdfError("치환하지 못한 xacro 표현이 이름에 남았다: " + link.name);
+      throw i18n::ErrorOf<UrdfError>("a name still holds an xacro expression: %s", link.name.c_str());
     }
   }
   for (const auto& joint : robot.joints) {
     if (joint.name.find("${") != std::string::npos) {
-      throw UrdfError("치환하지 못한 xacro 표현이 이름에 남았다: " + joint.name);
+      throw i18n::ErrorOf<UrdfError>("a name still holds an xacro expression: %s", joint.name.c_str());
     }
   }
   return robot;

@@ -559,7 +559,7 @@ Every file read through `srf_engine::yaml::load` can inherit; this is not part o
 
 ### Changing
 
-`set` order: declared? → read-only? (`ParameterRejectedError`, "읽기 전용") → same type? (`ParameterTypeError`) → validator (`ParameterRejectedError`) → store value → call `on_change` → publish `parameter_events`.
+`set` order: declared? → read-only? (`ParameterRejectedError`, "read-only") → same type? (`ParameterTypeError`) → validator (`ParameterRejectedError`) → store value → call `on_change` → publish `parameter_events`.
 
 - **`on_change` is called even if the value is unchanged** (no event is published).
 - `on_change` runs on the thread that called `set` ([outside the queue](#what-runs-outside-the-queue-may-need-locks)).
@@ -827,6 +827,7 @@ flowchart LR
 - With the environment variable `SRF_LOG_TIME` set, console lines start with the wall-clock time.
 - If the console queue overflows, messages are dropped and the drop count is reported on the next line. `FATAL` is written immediately.
 - `rosout` is published with `QOS_DEFAULT`.
+- The console shows the text in the language of the program, `rosout` always the English one: [Texts in the language of the reader](translations.md).
 - Code outside nodes (engine internals such as the executor, timers, network and TF) writes to the console only, in the same format: `srf_engine::system_log(srf_engine::LogLevel::Warn, "srf.net", "invalid address: %s", text.c_str());`
 
 ---
@@ -901,7 +902,7 @@ Built only when CMake finds OpenCL (then `SRF_ENGINE_HAS_OPENCL` is defined and 
 
 ```cpp
 #ifdef SRF_ENGINE_HAS_OPENCL
-std::string log;  // why devices were skipped ("cuda 장치 없음 · …")
+std::string log;  // why devices were skipped ("cuda device missing · …")
 for (const auto& device : srf_engine::compute::opencl_devices("auto", log)) { /* device.device · device.kind · device.name — try the next one if setup fails */ }
 auto first = srf_engine::compute::select_opencl_device("cuda", log);  // std::optional<OpenClDevice>
 #endif

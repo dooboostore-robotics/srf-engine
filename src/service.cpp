@@ -56,7 +56,7 @@ void ServiceServer::destroy() {
   std::unique_lock<std::mutex> lock(service->calls_mutex);
   service->closed = true;
   while (!inside && !service->calls_cv.wait_for(lock, std::chrono::seconds(2), [&] { return service->calls == 0; }))
-    system_log(LogLevel::Warn, "srf.service", "서비스 '%s' 를 내리려고 도는 처리기가 끝나기를 기다린다", service->name.c_str());
+    system_log(LogLevel::Warn, "srf.service", "service '%s': waiting for a running handler before it closes", service->name.c_str());
 }
 
 ServiceRegistry::ServiceRegistry() : state_(std::make_shared<detail::ServiceState>()) {}

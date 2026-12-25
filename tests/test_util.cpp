@@ -256,7 +256,7 @@ SRF_TEST(util_yaml_extends_list_and_cycle) {
   } catch (const std::runtime_error& error) {
     message = error.what();
   }
-  CHECK(message.find("돌고 돈다") != std::string::npos);
+  CHECK(message.find("in a circle") != std::string::npos);
   CHECK(message.find("x.yaml → ") != std::string::npos && message.find("y.yaml") != std::string::npos);
   CHECK_THROWS_AS(srf_engine::yaml::load((dir / "missing_base.yaml").string()), std::runtime_error);
 }
@@ -387,7 +387,7 @@ SRF_TEST(util_key_files_are_private_and_never_overwritten) {
       return error.what();
     }
   };
-  CHECK(reason([&] { (void)srf_engine::net::create_key_file(path); }).find("이미 있다") != std::string::npos);
+  CHECK(reason([&] { (void)srf_engine::net::create_key_file(path); }).find("already exists") != std::string::npos);
   CHECK(srf_engine::net::read_key_file(path) == secret);
   fs::permissions(path, fs::perms::group_read, fs::perm_options::add);
   CHECK(reason([&] { (void)srf_engine::net::read_key_file(path); }).find("chmod 600") != std::string::npos);
@@ -400,7 +400,7 @@ SRF_TEST(util_key_files_are_private_and_never_overwritten) {
   }
   fs::permissions(path, fs::perms::owner_read | fs::perms::owner_write);
   CHECK(srf_engine::net::key_argument(srf_engine::Args({"--key-file", path})) == secret && srf_engine::net::key_argument(srf_engine::Args(std::vector<std::string>{})).empty());
-  for (const char* gone : {"--token", "--token-file", "--peer-token-file"}) CHECK(reason([&] { (void)srf_engine::net::key_argument(srf_engine::Args({gone, "x"})); }).find("없앴다") != std::string::npos);
+  for (const char* gone : {"--token", "--token-file", "--peer-token-file"}) CHECK(reason([&] { (void)srf_engine::net::key_argument(srf_engine::Args({gone, "x"})); }).find("is gone") != std::string::npos);
 }
 
 // 설정 파일 → 노드 파라미터: 점 이름 · 타입 · extends · 노드가 받는다 (정수는 double 파라미터에 넓혀 받는다)

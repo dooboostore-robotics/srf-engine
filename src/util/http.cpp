@@ -36,7 +36,7 @@ Endpoint parse_endpoint(const std::string& url) {
   constexpr std::string_view kScheme = "http://";
   Endpoint endpoint;
   if (url.rfind(kScheme, 0) != 0) {
-    endpoint.error = "http:// URL만 지원한다: " + url;
+    endpoint.error = "only http:// URLs work: " + url;
     return endpoint;
   }
   std::string rest = url.substr(kScheme.size());
@@ -50,7 +50,7 @@ Endpoint parse_endpoint(const std::string& url) {
     char* end = nullptr;
     const unsigned long value = std::strtoul(port.c_str(), &end, 10);
     if (end == port.c_str() || value == 0 || value > 65535) {
-      endpoint.error = "포트가 잘못됐다: " + port;
+      endpoint.error = "wrong port: " + port;
       return endpoint;
     }
     endpoint.port = static_cast<std::uint16_t>(value);
@@ -58,7 +58,7 @@ Endpoint parse_endpoint(const std::string& url) {
     endpoint.host = authority;
   }
   if (endpoint.host.empty()) {
-    endpoint.error = "host가 비어 있다";
+    endpoint.error = "the host is empty";
     return endpoint;
   }
   endpoint.ok = true;
@@ -85,7 +85,7 @@ int connect_socket(const Endpoint& endpoint, double timeout_s, std::string& erro
   const std::string port = std::to_string(endpoint.port);
   const int lookup = getaddrinfo(endpoint.host.c_str(), port.c_str(), &hints, &result);
   if (lookup != 0) {
-    error = std::string("DNS 실패: ") + gai_strerror(lookup);
+    error = std::string("DNS failed: ") + gai_strerror(lookup);
     return -1;
   }
   int fd = -1;
@@ -123,7 +123,7 @@ int connect_socket(const Endpoint& endpoint, double timeout_s, std::string& erro
   }
   freeaddrinfo(result);
   if (fd < 0) {
-    error = "연결 실패: " + endpoint.host + ":" + port;
+    error = "cannot connect: " + endpoint.host + ":" + port;
   }
   return fd;
 }
@@ -143,7 +143,7 @@ bool send_all(int fd, std::string_view data, std::string& error) {
     if (count < 0 && errno == EINTR) {
       continue;
     }
-    error = "send 실패: ";
+    error = "send failed: ";
     error += std::strerror(errno);
     return false;
   }
@@ -157,7 +157,7 @@ bool receive_all(int fd, std::string& out, std::string& error) {
     if (count > 0) {
       out.append(buffer, static_cast<std::size_t>(count));
       if (out.size() > 16U * 1024U * 1024U) {
-        error = "응답이 너무 크다";
+        error = "the response is too large";
         return false;
       }
       continue;
@@ -169,9 +169,9 @@ bool receive_all(int fd, std::string& out, std::string& error) {
       continue;
     }
     if (errno == EAGAIN || errno == EWOULDBLOCK) {
-      error = "응답 타임아웃";
+      error = "the response timed out";
     } else {
-      error = std::string("recv 실패: ") + std::strerror(errno);
+      error = std::string("recv failed: ") + std::strerror(errno);
     }
     return false;
   }
@@ -271,7 +271,7 @@ bool receive_response(int fd, std::string& out, bool& reusable, std::string& err
     if (count > 0) {
       out.append(buffer, static_cast<std::size_t>(count));
       if (out.size() > 16U * 1024U * 1024U) {
-        error = "응답이 너무 크다";
+        error = "the response is too large";
         return false;
       }
       continue;
@@ -279,11 +279,11 @@ bool receive_response(int fd, std::string& out, bool& reusable, std::string& err
     if (count == 0) {
       reusable = false;
       if (want == std::string::npos - 1) return true;
-      error = out.empty() ? "연결이 닫혔다" : "응답이 중간에 끊겼다";
+      error = out.empty() ? "the connection was closed" : "the response was cut off";
       return false;
     }
     if (errno == EINTR) continue;
-    error = errno == EAGAIN || errno == EWOULDBLOCK ? "응답 타임아웃" : std::string("recv 실패: ") + std::strerror(errno);
+    error = errno == EAGAIN || errno == EWOULDBLOCK ? "the response timed out" : std::string("recv failed: ") + std::strerror(errno);
     return false;
   }
 }
@@ -348,7 +348,7 @@ Response post(const std::string& url, const std::string& content_type, const std
   }
   const std::size_t header_end = raw.find("\r\n\r\n");
   if (header_end == std::string::npos) {
-    response.error = "HTTP 헤더를 찾지 못했다";
+    response.error = "no HTTP header in the response";
     return response;
   }
   const std::size_t status_end = raw.find("\r\n");
@@ -394,7 +394,7 @@ Response get(const std::string& url, double timeout_s) {
   }
   const std::size_t header_end = raw.find("\r\n\r\n");
   if (header_end == std::string::npos) {
-    response.error = "HTTP 헤더를 찾지 못했다";
+    response.error = "no HTTP header in the response";
     return response;
   }
   const std::size_t status_end = raw.find("\r\n");

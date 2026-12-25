@@ -43,10 +43,10 @@ App::App(NodeCreate node_create, Context::Options options, Extensions extensions
   }
   for (const auto& unused : context_->parameters().unused_overrides()) {
     if (unused.find(".enable_") != std::string::npos || unused.ends_with(".publish_tf")) continue;  // 토픽 스위치는 처음 낼 때 선언되기도 한다
-    system_log(LogLevel::Warn, "srf.app", "값을 줬는데 선언된 파라미터가 없다 (오타?): %s", unused.c_str());
+    system_log(LogLevel::Warn, "srf.app", "a value was given but no such parameter is declared (a typo?): %s", unused.c_str());
   }
   for (const auto& unused : context_->unused_remappings()) {
-    system_log(LogLevel::Warn, "srf.app", "이름 바꾸기 규칙을 아직 아무 노드도 쓰지 않았다 (오타? 나중에 처음 publish 하는 토픽이면 괜찮다): %s", unused.c_str());
+    system_log(LogLevel::Warn, "srf.app", "no node has used this remapping yet (a typo? fine if the topic is published later for the first time): %s", unused.c_str());
   }
 }
 

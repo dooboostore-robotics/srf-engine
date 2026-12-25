@@ -207,7 +207,7 @@ SRF_TEST(door_uses_the_first_line_that_fits_the_name) {
   several.names.push_back("/srf_.*/");
   const Door both({several, rest});
   CHECK(admitted(both, "viz", "pc") == 0 && admitted(both, "srf_topic", "pc") == 0 && admitted(both, "srf_topic", "rest") == 99 && admitted(both, "phone", "rest") == 1);
-  CHECK(has(refused({several, line("srf_app", {"pc"})}), "쓰일 일이 없다"));
+  CHECK(has(refused({several, line("srf_app", {"pc"})}), "is never used"));
 }
 
 SRF_TEST(door_refuses_a_list_that_does_not_mean_what_it_says) {
@@ -217,11 +217,11 @@ SRF_TEST(door_refuses_a_list_that_does_not_mean_what_it_says) {
     pc.names = {"pc"}, pc.public_keys = keys;
     return refused({pc});
   };
-  CHECK(has(refused({line("/robot.*/", {"a"}), line("robot1", {"b"})}), "쓰일 일이 없다") && has(refused({line("pc", {"a"}), line("pc", {"b"})}), "쓰일 일이 없다"));
-  CHECK(has(with("//"), "비었다") && has(with("/(/"), "잘못됐다") && has(with("/(a)\\1/"), "잘못됐다") && has(with("pc#e2a643"), "#") && has(with(""), "비었다"));
-  CHECK(has(keyed({}), "없다") && has(keyed({""}), "잘못됐다") && has(keyed({public_key("pc") + "A"}), "잘못됐다") && has(keyed({"srf-key:AAAA"}), "잘못됐다"));
+  CHECK(has(refused({line("/robot.*/", {"a"}), line("robot1", {"b"})}), "is never used") && has(refused({line("pc", {"a"}), line("pc", {"b"})}), "is never used"));
+  CHECK(has(with("//"), "is empty") && has(with("/(/"), "wrong regex") && has(with("/(a)\\1/"), "wrong regex") && has(with("pc#e2a643"), "#") && has(with(""), "is empty"));
+  CHECK(has(keyed({}), "is missing") && has(keyed({""}), "not a public key") && has(keyed({public_key("pc") + "A"}), "not a public key") && has(keyed({"srf-key:AAAA"}), "not a public key"));
   const std::string mixed_up = keyed({secret_key("pc")});  // 비밀키를 적었다: 값은 오류에 안 나온다
-  CHECK(has(mixed_up, "비밀키를 적었다") && !has(mixed_up, secret_key("pc").substr(15, 8)));
+  CHECK(has(mixed_up, "this is a secret key") && !has(mixed_up, secret_key("pc").substr(15, 8)));
 }
 
 SRF_TEST(session_name_and_key_must_fit_together) {
@@ -241,7 +241,7 @@ SRF_TEST(session_name_and_key_must_fit_together) {
   const auto unknown = answer(strict, "xx", "pc"), wrong = answer(strict, "pc", "xx");
   CHECK(unknown.reply && wrong.reply && unknown.reply->size() == wrong.reply->size());
   CHECK(std::equal(unknown.reply->begin(), unknown.reply->begin() + 3, wrong.reply->begin()));
-  CHECK(has(unknown.denied, "없는 이름") && has(wrong.denied, "1 째 줄과 다르다") && has(wrong.denied, public_key("xx")));
+  CHECK(has(unknown.denied, "is not a name in") && has(wrong.denied, "another key than line 1 ") && has(wrong.denied, public_key("xx")));
 }
 
 SRF_TEST(session_name_cannot_be_changed_on_the_way) {
@@ -283,7 +283,7 @@ SRF_TEST(session_one_id_has_one_name) {
   CHECK_EQ(std::string("pc"), app_name(kId));
   Sessions again{kId, "phone", pair("phone"), kOpen, clock};
   const auto late = robot.receive(kId, again.open(2, to));
-  CHECK(!late.reply && has(late.denied, "다른 이름"));
+  CHECK(!late.reply && has(late.denied, "another name"));
   // 열다 만 것을 가득 채워도 pc 는 들어온다
   for (std::uint64_t id = 1000; id < 1200; ++id) {
     Sessions flood{id, "phone", pair("phone"), kOpen, clock};
@@ -1037,7 +1037,7 @@ SRF_TEST(clients_let_in_only_the_listed_names_with_their_own_keys) {
   CHECK(all_in && pc_back);
   CHECK(first == (std::set<std::string>{"pc", "phone", "robot2"}) && second == (std::set<std::string>{"pc", "robot2"}));
   // 까닭은 로그에, 비밀키는 어디에도
-  CHECK(has(log, "'tablet' 은 network.clients 에 없는 이름이다") && has(log, "'pc' 의 키가 network.clients 의 1 째 줄과 다르다") && has(log, public_key("phone")) && has(log, "서로인 척할 수 있다"));
+  CHECK(has(log, "'tablet' is not a name in network.clients") && has(log, "'pc' has another key than line 1 of network.clients") && has(log, public_key("phone")) && has(log, "서로인 척할 수 있다"));
   CHECK(!has(log, "srf-secret-key"));
   for (const char* who : {"robot", "pc", "phone", "robots", "tablet"}) CHECK(!has(log, secret_key(who).substr(15, 12)));
 }

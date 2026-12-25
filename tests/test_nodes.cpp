@@ -361,7 +361,7 @@ SRF_TEST(node_read_only_parameter_rejects_set_parameters_and_describes_itself) {
   CHECK_EQ(2U, response.results.size());
   if (response.results.size() == 2) {
     CHECK(!response.results[0].successful);
-    CHECK(response.results[0].reason.find("읽기 전용") != std::string::npos);
+    CHECK(response.results[0].reason.find("read-only") != std::string::npos);
     CHECK(response.results[1].successful);
   }
   CHECK_EQ(std::string("scan"), topic.value());

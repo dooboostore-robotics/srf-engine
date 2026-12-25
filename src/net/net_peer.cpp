@@ -48,6 +48,7 @@
 #include "srf_engine/net/origin.hpp"
 #include "srf_engine/msgs.hpp"
 #include "srf_engine/service.hpp"
+#include "srf_engine/util/i18n.hpp"
 #include "srf_engine/util/json.hpp"
 #include "pack.hpp"
 #include "session.hpp"
@@ -1142,7 +1143,7 @@ struct PeerNetwork::Impl {
     server->address = given.address;
     if (!parse_endpoint(given.address, server->host, server->port) ||
         std::any_of(given.address.begin(), given.address.end(), [](unsigned char c) { return c <= ' ' || c == 0x7f; }))
-      throw std::invalid_argument("주소가 잘못됐다 (HOST:PORT)");
+      throw i18n::ErrorOf<std::invalid_argument>("wrong address (HOST:PORT)");
     check_security_said(!given.public_key.empty());
     if (options.security_on()) {
       server->key = parse_public_key(given.public_key, "서버 " + given.address);

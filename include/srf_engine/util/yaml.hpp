@@ -5,6 +5,7 @@
 #include <string_view>
 
 #include "srf_engine/util/json.hpp"
+#include "srf_engine/util/i18n.hpp"
 
 namespace srf_engine::yaml {
 
@@ -12,10 +13,10 @@ namespace srf_engine::yaml {
 //   지원: 블록 맵(key: value), 블록 목록(- 값 / - key: value …), 흐름 표기 [a, b] {k: v} (중첩 가능),
 //         "…"·'…' 문자열, 숫자, true/false, null/~, # 주석 (줄 처음 또는 공백 뒤).
 //   미지원(오류): 여러 줄 문자열(| >), 앵커·별칭(& *), 태그(!!), 여러 문서(---).
-class Error : public std::runtime_error {
+class Error : public i18n::Error {
  public:
-  Error(int line, const std::string& message)
-      : std::runtime_error("yaml " + std::to_string(line) + "번째 줄: " + message), line_(line) {}
+  Error(int line, const i18n::Error& why)
+      : i18n::Error(i18n::Both{"yaml line " + std::to_string(line) + ": " + why.what(), i18n::text("yaml line %d: %s", line, why.local().c_str())}), line_(line) {}
   [[nodiscard]] int line() const { return line_; }
 
  private:

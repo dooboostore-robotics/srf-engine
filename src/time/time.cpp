@@ -1,4 +1,5 @@
 #include "srf_engine/time/time.hpp"
+#include "srf_engine/util/i18n.hpp"
 
 #include <chrono>
 #include <stdexcept>
@@ -36,7 +37,7 @@ void SimulatedTimeSource::set(double time) {
   {
     std::lock_guard<std::mutex> lock(mutex_);
     if (time < time_) {
-      throw std::invalid_argument("시뮬레이션 시간은 되돌릴 수 없다");
+      throw i18n::ErrorOf<std::invalid_argument>("simulation time cannot go back");
     }
     time_ = time;
     listeners = listeners_;

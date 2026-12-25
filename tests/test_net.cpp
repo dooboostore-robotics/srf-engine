@@ -1171,7 +1171,7 @@ SRF_TEST(net_peer_security_is_the_same_on_both_sides_and_enforced) {
   };
   CHECK(fails([](auto& n) { n.add_client("/.*/", public_key("viz")); }).find("비밀키가 없다") != std::string::npos);
   CHECK(fails([](auto& n) { n.add_server("127.0.0.1", 1, public_key("viz")); }).find("비밀키가 없다") != std::string::npos);
-  CHECK(fails([](auto& n) { n.secret_key = secret_key("robot"), n.add_server("127.0.0.1", 1, "hunter2"); }).find("공개키가 잘못됐다") != std::string::npos);
+  CHECK(fails([](auto& n) { n.secret_key = secret_key("robot"), n.add_server("127.0.0.1", 1, "hunter2"); }).find("not a public key") != std::string::npos);
   const auto swapped = fails([](auto& n) { n.secret_key = secret_key("robot"), n.add_app("viz", secret_key("viz")); });
   CHECK(!swapped.empty() && swapped.find(secret_key("viz").substr(15, 12)) == std::string::npos);
 }

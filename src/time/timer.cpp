@@ -1,6 +1,7 @@
 #include "srf_engine/time/timer.hpp"
 
 #include "srf_engine/log/log.hpp"
+#include "srf_engine/util/i18n.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -219,7 +220,7 @@ TimerManager::~TimerManager() { shutdown(); }
 Timer TimerManager::create(double period, std::function<void()> callback, std::string name,
                            std::shared_ptr<Strand> strand) {
   if (!(period > 0.0)) {
-    throw std::invalid_argument("타이머 주기는 0보다 커야 한다");
+    throw i18n::ErrorOf<std::invalid_argument>("a timer period must be more than 0");
   }
   auto timer = std::make_shared<detail::TimerState>();
   timer->period = period;
@@ -229,7 +230,7 @@ Timer TimerManager::create(double period, std::function<void()> callback, std::s
   {
     std::lock_guard<std::mutex> lock(state_->mutex);
     if (state_->stopping) {
-      throw std::runtime_error("타이머 매니저가 종료됐다");
+      throw i18n::Error("the timer manager has shut down");
     }
     timer->id = state_->next_id++;
     timer->next_due = time_source_.monotonic() + period;

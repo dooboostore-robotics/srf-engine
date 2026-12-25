@@ -1,4 +1,5 @@
 #include "srf_engine/util/args.hpp"
+#include "srf_engine/util/i18n.hpp"
 
 #include "srf_engine/util/strings.hpp"
 
@@ -65,7 +66,7 @@ template <class T, class Parse>
 T number(std::string_view name, const std::optional<std::string>& text, T fallback, Parse parse) {
   if (!text) return fallback;
   const auto value = parse(*text);
-  if (!value) throw std::invalid_argument(std::string(name) + " 값이 숫자가 아니다: " + *text);
+  if (!value) throw i18n::ErrorOf<std::invalid_argument>("%s takes a number, got %s", std::string(name).c_str(), text->c_str());
   return static_cast<T>(*value);
 }
 }  // namespace
@@ -91,7 +92,7 @@ std::optional<std::vector<double>> Args::numbers(std::string_view name, char sep
   std::vector<double> out;
   for (const auto& part : srf_engine::strings::split(*text, sep)) {
     const auto number = srf_engine::strings::to_double(part);
-    if (!number) throw std::invalid_argument(std::string(name) + " 값이 숫자 목록이 아니다: " + *text);
+    if (!number) throw i18n::ErrorOf<std::invalid_argument>("%s takes a list of numbers, got %s", std::string(name).c_str(), text->c_str());
     out.push_back(*number);
   }
   return out;

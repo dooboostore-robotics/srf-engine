@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "srf_engine/net/origin.hpp"
+#include "srf_engine/util/i18n.hpp"
 
 namespace srf_engine::net {
 
@@ -38,8 +39,8 @@ Sessions::Bytes message(Step step, const std::string& text = {}) {
 
 std::optional<std::regex> parse_name_regex(const std::string& text, const std::string& where) {
   if (text.empty() || text.front() != '/') return std::nullopt;
-  if (text.size() < 2 || text.back() != '/') throw std::invalid_argument(where + " '" + text + "' — '/' 로 시작하면 regex 다: '/' 로 닫는다");
-  if (text.size() == 2) throw std::invalid_argument(where + " '" + text + "' — regex 가 비었다 (모든 App 은 \"/.*/\")");
+  if (text.size() < 2 || text.back() != '/') throw i18n::ErrorOf<std::invalid_argument>("%s '%s': a text that starts with '/' is a regex, close it with '/'", where.c_str(), text.c_str());
+  if (text.size() == 2) throw i18n::ErrorOf<std::invalid_argument>("%s '%s': the regex is empty (all Apps: \"/.*/\")", where.c_str(), text.c_str());
   auto flags = std::regex::ECMAScript | std::regex::optimize;
 #ifdef __GLIBCXX__
   flags |= std::regex_constants::__polynomial;  // 이름은 상대가 보내는 글이다: "(a+)+b" 같은 regex 에도 지수 시간이 걸리지 않게 (역참조는 오류). libc++ 는 스스로 멈춘다 (error_complexity)
@@ -47,7 +48,7 @@ std::optional<std::regex> parse_name_regex(const std::string& text, const std::s
   try {
     return std::regex(text.substr(1, text.size() - 2), flags);
   } catch (const std::regex_error& error) {
-    throw std::invalid_argument(where + " '" + text + "' — regex 가 잘못됐다: " + error.what());
+    throw i18n::ErrorOf<std::invalid_argument>("%s '%s': wrong regex: %s", where.c_str(), text.c_str(), error.what());
   }
 }
 
@@ -69,8 +70,8 @@ std::string shown(const std::string& name) {
 Door::Door(const std::vector<PeerClient>& clients) {
   for (const auto& client : clients) {
     const std::string where = "clients[" + std::to_string(lines_.size()) + "]";
-    if (client.names.empty() || std::count(client.names.begin(), client.names.end(), "") != 0) throw std::invalid_argument(where + " 의 이름이 비었다");
-    if (client.public_keys.empty()) throw std::invalid_argument(where + " '" + client.names.front() + "' 의 공개키가 없다");
+    if (client.names.empty() || std::count(client.names.begin(), client.names.end(), "") != 0) throw i18n::ErrorOf<std::invalid_argument>("%s: a name is empty", where.c_str());
+    if (client.public_keys.empty()) throw i18n::ErrorOf<std::invalid_argument>("%s '%s': the public key is missing", where.c_str(), client.names.front().c_str());
     Line line;
     for (const auto& key : client.public_keys) line.keys.push_back(parse_public_key(key, where + " '" + client.names.front() + "'"));
     for (const auto& name : client.names) {
@@ -78,7 +79,7 @@ Door::Door(const std::vector<PeerClient>& clients) {
       if (line.names.back().regex) continue;
       check_app_name(name);
       if (const std::size_t above = line_of(name); above < lines_.size())
-        throw std::invalid_argument(where + " '" + name + "' 은 쓰일 일이 없다: 위의 '" + lines_[above].names.front().text + "' 이 먼저 맞는다 — 정확한 이름을 위로 옮긴다 (키가 여럿이면 한 줄에)");
+        throw i18n::ErrorOf<std::invalid_argument>("%s '%s' is never used: '%s' above fits first. Move the exact name up (several keys go on one line)", where.c_str(), name.c_str(), lines_[above].names.front().text.c_str());
     }
     lines_.push_back(std::move(line));
   }
@@ -98,7 +99,7 @@ std::optional<std::size_t> Door::admits(const std::string& name, const Key& key)
 
 std::string Door::refusal(const std::string& name, const Key& key) const {
   const std::size_t line = line_of(name);
-  return "'" + shown(name) + (line == lines_.size() ? "' 은 network.clients 에 없는 이름이다" : "' 의 키가 network.clients 의 " + std::to_string(line + 1) + " 째 줄과 다르다") + " (그 App 이 댄 키: " + public_key_text(key) + " — 받아들이려면 그 기계에서 srf key show 로 나온 것과 같은지 먼저 본다)";
+  return "'" + shown(name) + (line == lines_.size() ? "' is not a name in network.clients" : "' has another key than line " + std::to_string(line + 1) + " of network.clients") + " (the key it gave: " + public_key_text(key) + ". Before you accept it, compare it with srf key show on that machine)";
 }
 
 void write_seal(RpcWriter& writer, const Seal& seal) {
@@ -167,7 +168,7 @@ Sessions::Received Sessions::receive(std::uint64_t from, const Bytes& body) {
     if (text.size() > kEcho + sizeof(Key) + 2 * kTagSize + kMaxMatchedName) return out;
     Handshake noise(false, keys_, {}, about_session(from, self_));
     const auto name = noise.read(body.data() + 2, body.size() - 2);
-    if (!name) return out.denied = "풀리지 않는 글이다: 상대가 이 App 의 공개키를 잘못 알고 있다 (이 App 의 것: " + public_key_text(keys_.open) + ")", refuse(Refusal::Denied, echo), out;
+    if (!name) return out.denied = "cannot be opened: the other App has a wrong public key for this App (the right one: " + public_key_text(keys_.open) + ")", refuse(Refusal::Denied, echo), out;
     const auto line = door_.admits(*name, noise.remote());
     if (!line) return out.denied = door_.refusal(*name, noise.remote()), refuse(Refusal::Denied, echo), out;
     const auto accept = noise.write(name_);
@@ -180,7 +181,7 @@ Sessions::Received Sessions::receive(std::uint64_t from, const Bytes& body) {
     for (const auto& [app, list] : sessions_) waiting += static_cast<std::size_t>(std::count_if(list.begin(), list.end(), waits));
     if (waiting >= kMaxOpening) return out;
     auto& list = sessions_[from];
-    if (clashes(list, *name)) return out.denied = "'" + shown(*name) + "' 이 다른 이름의 App 이 쓰는 id 로 붙으려 한다", out;
+    if (clashes(list, *name)) return out.denied = "'" + shown(*name) + "' wants to connect with the id of an App of another name", out;
     if (std::count_if(list.begin(), list.end(), waits) >= static_cast<std::ptrdiff_t>(kMaxPerApp)) {
       list.erase(std::next(std::find_if(list.rbegin(), list.rend(), waits)).base());  // 가장 오래 기다린 것
     }
@@ -198,7 +199,7 @@ Sessions::Received Sessions::receive(std::uint64_t from, const Bytes& body) {
     if (!read || read->size() > kMaxMatchedName) return out;
     const std::string& name = *read;
     auto& list = sessions_[from];
-    if ((!found->second.expected.empty() && name != found->second.expected) || clashes(list, name)) return out.denied = "'" + shown(found->second.expected) + "' 의 공개키로 연 App 이 다른 이름 '" + shown(name) + "' 을 댄다", out;
+    if ((!found->second.expected.empty() && name != found->second.expected) || clashes(list, name)) return out.denied = "the App with the public key of '" + shown(found->second.expected) + "' gives another name: '" + shown(name) + "'", out;
     Session session = derive(noise, false, name);
     session.confirmed = true;
     detail::remember_app(from, name, true);

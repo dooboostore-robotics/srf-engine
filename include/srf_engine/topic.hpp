@@ -25,6 +25,7 @@
 #include "srf_engine/msgs.hpp"
 #include "srf_engine/qos.hpp"
 #include "srf_engine/time/timer.hpp"
+#include "srf_engine/util/i18n.hpp"
 
 namespace srf_engine {
 
@@ -508,7 +509,7 @@ class Publisher {
 
   // 약속한 간격 (qos.deadline) 안에 내지 않으면 부른다 (OfferedDeadlineMissed). qos.deadline 이 없으면 std::logic_error
   void on_deadline_missed(DeadlineCallback callback) const {
-    if (!watch_) throw std::logic_error("on_deadline_missed: '" + topic_ + "' 의 QoS 에 deadline 이 없다");
+    if (!watch_) throw i18n::ErrorOf<std::logic_error>("on_deadline_missed: the QoS of '%s' has no deadline", topic_.c_str());
     watch_->set_callback(std::move(callback));
   }
   [[nodiscard]] std::uint64_t deadline_missed() const { return watch_ ? watch_->missed() : 0; }
@@ -614,7 +615,7 @@ class TopicRegistry {
     {
       std::lock_guard<std::mutex> lock(state->mutex);
       if (state->stopping.load()) {
-        throw std::runtime_error("TopicRegistry가 종료됐다");
+        throw i18n::Error("the TopicRegistry has shut down");
       }
       auto channel = get_or_create_channel_locked<T>(state, topic);
       impl = std::make_shared<detail::SubscriptionImpl<T>>(topic, qos, executor_, std::move(strand), state, channel,
@@ -683,7 +684,7 @@ class TopicRegistry {
   Publisher<T> create_publisher(const std::string& topic, QoS qos = QOS_DEFAULT, std::shared_ptr<Strand> strand = nullptr, std::string_view node = {}) {
     std::lock_guard<std::mutex> lock(state_->mutex);
     if (state_->stopping.load()) {
-      throw std::runtime_error("TopicRegistry가 종료됐다");
+      throw i18n::Error("the TopicRegistry has shut down");
     }
     auto channel = get_or_create_channel_locked<T>(state_, topic);
     auto cell = state_->node_locked(node);

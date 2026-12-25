@@ -1,4 +1,5 @@
 #include "srf_engine/net/origin.hpp"
+#include "srf_engine/util/i18n.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -105,8 +106,8 @@ bool AppEntry::matches(std::uint64_t app, const std::string& app_name) const {
 
 namespace {
 AppEntry read_entry(std::string_view text) {
-  if (text.empty()) throw std::invalid_argument("App 을 고르는 글이 비었다 — \"#id\" 는 셸 · YAML 에서 주석으로 읽히니 따옴표로 감싼다 ('#e2a643')");
-  if (auto regex = parse_name_regex(std::string(text), "App 을 고르는 글")) {
+  if (text.empty()) throw i18n::ErrorOf<std::invalid_argument>("the App selector is empty. A shell and YAML read \"#id\" as a comment, put it in quotes ('#e2a643')");
+  if (auto regex = parse_name_regex(std::string(text), "App selector")) {
     auto shared = std::make_shared<NameRegex>();
     shared->regex = std::move(*regex);
     return {0, std::string(text), 0, std::move(shared)};
@@ -115,7 +116,7 @@ AppEntry read_entry(std::string_view text) {
   if (mark == std::string_view::npos) return {0, std::string(text), 0, nullptr};
   const std::string_view digits = text.substr(mark + 1);
   if (digits.size() < 6 || digits.size() > 16 || digits.find_first_not_of("0123456789abcdef") != std::string_view::npos) {
-    throw std::invalid_argument("App 을 고르는 글 '" + std::string(text) + "' — '#' 뒤는 id 의 앞자리 (소문자 16 진 6~16 자리) 여야 한다");
+    throw i18n::ErrorOf<std::invalid_argument>("App selector '%s': after '#' comes the start of an id (6 to 16 lowercase hex digits)", std::string(text).c_str());
   }
   std::string padded(digits);
   padded.resize(16, '0');
@@ -163,7 +164,7 @@ std::string entry_text(const AppEntry& entry) { return entry.name + (entry.id_di
 }  // namespace
 
 std::string to_string(const AppFilter& app) {
-  if (app.any()) return "모두";
+  if (app.any()) return "all";
   std::string out;
   for (const auto& entry : app.entries()) out += (out.empty() ? "" : " · ") + entry_text(entry);
   return out;
@@ -196,19 +197,19 @@ void refuse_ambiguous(const AppFilter& to, const std::set<std::uint64_t>& reacha
     std::set<std::uint64_t> found;
     for (const auto id : reachable)
       if (entry.matches(id, app_name(id))) found.insert(id);
-    if (found.size() > 1) throw std::invalid_argument("'" + entry_text(entry) + "' 에 App 이 둘 이상 걸린다: " + candidates(found) + " — id 를 더 길게 적는다");
+    if (found.size() > 1) throw i18n::ErrorOf<std::invalid_argument>("'%s' fits more than one App: %s. Write more digits of the id", entry_text(entry).c_str(), candidates(found).c_str());
   }
 }
 void refuse_many(const std::string& service, const AppFilter& to, const std::set<std::uint64_t>& owners) {
-  if (!to.any() && owners.size() > 1) throw std::invalid_argument("'" + to_string(to) + "' 에 맞고 '" + service + "' 를 받는 App 이 둘 이상이다: " + candidates(owners) + " — 하나만 맞게 고른다");
+  if (!to.any() && owners.size() > 1) throw i18n::ErrorOf<std::invalid_argument>("more than one App fits '%s' and serves '%s': %s. Choose just one", to_string(to).c_str(), service.c_str(), candidates(owners).c_str());
 }
 }  // namespace detail
 
 void check_app_name(std::string_view name) {
   if (name.find('#') != std::string_view::npos) {
-    throw std::invalid_argument("App 이름 '" + std::string(name) + "' 에 '#' 을 쓸 수 없다 — \"이름#id\" 로 App 을 고르기 때문이다");
+    throw i18n::ErrorOf<std::invalid_argument>("the App name '%s' has a '#', which is kept for choosing an App (\"name#id\")", std::string(name).c_str());
   }
-  if (name.substr(0, 1) == "/") throw std::invalid_argument("App 이름 '" + std::string(name) + "' 이 '/' 로 시작할 수 없다 — \"/regex/\" 로 App 을 고르기 때문이다");
+  if (name.substr(0, 1) == "/") throw i18n::ErrorOf<std::invalid_argument>("the App name '%s' starts with '/', which is kept for choosing Apps (\"/regex/\")", std::string(name).c_str());
 }
 
 MessageOrigin message_origin() {

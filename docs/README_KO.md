@@ -559,7 +559,7 @@ network:
 
 ### 바꾸기
 
-`set`의 차례: 선언됐나? → 읽기 전용인가? (`ParameterRejectedError`, "읽기 전용") → 타입이 같은가? (`ParameterTypeError`) → 검사 함수 (`ParameterRejectedError`) → 값을 저장 → `on_change` 부르기 → `parameter_events` 내기.
+`set`의 차례: 선언됐나? → 읽기 전용인가? (`ParameterRejectedError`, "read-only") → 타입이 같은가? (`ParameterTypeError`) → 검사 함수 (`ParameterRejectedError`) → 값을 저장 → `on_change` 부르기 → `parameter_events` 내기.
 
 - **값이 그대로여도 `on_change`를 부른다** (이벤트는 내지 않는다).
 - `on_change`는 `set`을 부른 스레드에서 돈다([줄 밖](#줄-밖에서-도는-것-자물쇠가-필요할-수-있다)).
@@ -901,7 +901,7 @@ CMake가 OpenCL을 찾았을 때만 빌드된다(그때 `SRF_ENGINE_HAS_OPENCL`�
 
 ```cpp
 #ifdef SRF_ENGINE_HAS_OPENCL
-std::string log;  // why devices were skipped ("cuda 장치 없음 · …")
+std::string log;  // why devices were skipped ("cuda device missing · …")
 for (const auto& device : srf_engine::compute::opencl_devices("auto", log)) { /* device.device · device.kind · device.name — try the next one if setup fails */ }
 auto first = srf_engine::compute::select_opencl_device("cuda", log);  // std::optional<OpenClDevice>
 #endif

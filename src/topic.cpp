@@ -8,20 +8,18 @@
 #include <utility>
 
 #include "srf_engine/log/log.hpp"
+#include "srf_engine/util/i18n.hpp"
 
 namespace srf_engine {
 
 std::string to_string(const SubscriptionStats& stats) {
-  std::string out = "받음 " + std::to_string(stats.received) + " · 버림 " + std::to_string(stats.dropped + stats.expired);
-  if (stats.expired > 0) out += " (늦음 " + std::to_string(stats.expired) + ")";
-  if (stats.age_unknown) out += " · 나이 모름 (시계 차이를 못 쟀다)";
-  else if (stats.age >= 0.0) {
-    char text[32];
-    std::snprintf(text, sizeof(text), stats.age < 0.01 ? " · 나이 %.1f ms" : stats.age < 1.0 ? " · 나이 %.0f ms" : " · 나이 %.2f s", stats.age < 1.0 ? stats.age * 1e3 : stats.age);
-    out += text;
-  }
-  if (stats.deadline > 0.0) out += " · deadline 어김 " + std::to_string(stats.deadline_missed) + (stats.late ? " (지금 안 온다)" : "");
-  if (stats.incompatible > 0) out += " · deadline 이 안 맞아 이어지지 않음 " + std::to_string(stats.incompatible);
+  std::string out = i18n::text("received %zu · dropped %zu", stats.received, stats.dropped + stats.expired);
+  if (stats.expired > 0) out += i18n::text(" (late %zu)", stats.expired);
+  if (stats.age_unknown) out += i18n::tr(" · age unknown (the clocks could not be compared)");
+  else if (stats.age >= 1.0) out += i18n::text(" · age %.2f s", stats.age);
+  else if (stats.age >= 0.0) out += i18n::text(" · age %.*f ms", stats.age < 0.01 ? 1 : 0, stats.age * 1e3);
+  if (stats.deadline > 0.0) out += i18n::text(" · deadline missed %zu", stats.deadline_missed) + (stats.late ? i18n::tr(" (nothing comes now)") : "");
+  if (stats.incompatible > 0) out += i18n::text(" · not connected, the deadline does not fit: %zu", stats.incompatible);
   return out;
 }
 
@@ -109,11 +107,10 @@ SubscriptionBase::SubscriptionBase(std::string topic, QoS qos, Executor& executo
 bool SubscriptionBase::accept(const Delivery& delivery, double now) {
   if (qos_.deadline > 0.0 && !(delivery.deadline > 0.0 && delivery.deadline <= qos_.deadline)) {  // ROS 2 (DDS) 의 호환 규칙: offered <= requested
     if (incompatible_.fetch_add(1, std::memory_order_relaxed) == 0) {
-      const std::string from = delivery.origin == 0 ? std::string("이 App") : net::app_name(delivery.origin);
-      char offered[48] = "없다";
-      if (delivery.deadline > 0.0) std::snprintf(offered, sizeof(offered), "%g 초로 더 길다", delivery.deadline);
-      system_log(LogLevel::Warn, "srf.topic", "'%s' 의 메시지를 받지 않는다 — 구독은 deadline %g 초를 바라는데 보내는 쪽 (%s) 의 deadline 이 %s. 보내는 쪽 QoS 에 deadline 을 %g 초 이하로 준다 (ROS 2 와 같은 규칙)",
-                 topic_.c_str(), qos_.deadline, from.c_str(), offered, qos_.deadline);
+      const std::string from = delivery.origin == 0 ? std::string("this App") : net::app_name(delivery.origin);
+      char offered[48] = "none";
+      if (delivery.deadline > 0.0) std::snprintf(offered, sizeof(offered), "%g s", delivery.deadline);
+      system_log(LogLevel::Warn, "srf.topic", "'%s': its messages are not taken. The subscription wants a deadline of %g s, the publisher (%s) offers: %s. Give the QoS of the publisher a deadline of at most %g s (the rule of ROS 2)", topic_.c_str(), qos_.deadline, from.c_str(), offered, qos_.deadline);
     }
     return false;
   }
@@ -161,7 +158,7 @@ NodeCell SubscriptionBase::node() const {
 }
 
 void SubscriptionBase::on_deadline_missed(DeadlineCallback callback) {
-  if (!watch_) throw std::logic_error("on_deadline_missed: '" + topic_ + "' 의 QoS 에 deadline 이 없다");
+  if (!watch_) throw i18n::ErrorOf<std::logic_error>("on_deadline_missed: the QoS of '%s' has no deadline", topic_.c_str());
   watch_->set_callback(std::move(callback));
 }
 

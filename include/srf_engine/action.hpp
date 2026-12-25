@@ -364,7 +364,7 @@ class ActionClient {
         try {
           return cancel({}, net::app_id(app));
         } catch (const std::exception& error) {
-          system_log(LogLevel::Warn, "srf.action", "'%s' 의 취소를 '%s' 이 받지 못했다: %s", name_.c_str(), net::app_tag(net::app_name(app), app).c_str(), error.what());
+          system_log(LogLevel::Warn, "srf.action", "'%s': '%s' did not take the cancel: %s", name_.c_str(), net::app_tag(net::app_name(app), app).c_str(), error.what());
           return false;
         }
       }));
@@ -379,7 +379,7 @@ class ActionClient {
       return;
     }
     event_subscription_.cancel();
-    while (!events_->wait_running(2.0)) system_log(LogLevel::Warn, "srf.action", "'%s' 를 끝내려고 도는 콜백이 끝나기를 기다린다", name_.c_str());  // 콜백이 이 client 와 부른 쪽의 것을 만진다
+    while (!events_->wait_running(2.0)) system_log(LogLevel::Warn, "srf.action", "'%s': waiting for a running callback before it closes", name_.c_str());  // 콜백이 이 client 와 부른 쪽의 것을 만진다
     gone_.reset();
     std::deque<std::shared_ptr<ClientGoalHandle<Goal, Feedback, Result>>> pending;
     {

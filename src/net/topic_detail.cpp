@@ -8,6 +8,7 @@
 #include "srf_engine/context.hpp"
 #include "srf_engine/net/net_peer.hpp"
 #include "srf_engine/net/origin.hpp"
+#include "srf_engine/util/i18n.hpp"
 
 namespace srf_engine::net {
 
@@ -94,7 +95,7 @@ TopicDetail topic_detail(Context& context, const std::string& topic) {
       try {
         // App 을 짚는다 — 안 짚으면 지금 스레드의 대상 (viz 가 보는 로봇) 에게만 물어 다른 App 은 답이 없다
         const auto reply = Json::parse(context.services().call<msgs::Empty, msgs::String>(service, {}, app_id(number)).data);
-        if (!reply || !(*reply)["endpoints"].is_array()) throw std::runtime_error("endpoints 가 없다");
+        if (!reply || !(*reply)["endpoints"].is_array()) throw i18n::Error("the answer has no endpoints");
         app = (*reply)["app"].as_string();
         for (const auto& entry : (*reply)["endpoints"].as_array()) add(endpoint_from(entry), app, id);
       } catch (const std::exception&) {

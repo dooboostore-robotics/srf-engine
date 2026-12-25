@@ -31,7 +31,7 @@ std::vector<OpenClDevice> opencl_devices(const std::string& want, std::string& l
   std::vector<OpenClDevice> found, ordered;
   cl_uint platform_count = 0;
   if (clGetPlatformIDs(0, nullptr, &platform_count) != CL_SUCCESS || platform_count == 0) {
-    log += "OpenCL 플랫폼 없음 · ";
+    log += "no OpenCL platform · ";
     return ordered;
   }
   std::vector<cl_platform_id> platforms(platform_count);
@@ -55,9 +55,9 @@ std::vector<OpenClDevice> opencl_devices(const std::string& want, std::string& l
     bool any = false;
     for (const auto& device : found)
       if (device.kind == *kind) ordered.push_back(device), any = true;
-    if (!any && want != "auto") log += *kind + " 장치 없음 · ";  // 고른 것이 없으면 다음 순서로
+    if (!any && want != "auto") log += *kind + " device missing · ";  // 고른 것이 없으면 다음 순서로
   }
-  if (found.empty()) log += "OpenCL GPU 없음 · ";
+  if (found.empty()) log += "no OpenCL GPU · ";
   return ordered;
 }
 
