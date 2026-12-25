@@ -53,7 +53,7 @@ int main(int argc, char** argv) {
 
 | 뷰어 | 글 | 탭 · 패널의 제목 |
 |---|---|---|
-| 웹 | `import { tr } from '../i18n.js'` 뒤에 `tr('Files: %s', count)`. HTML에서는 속성 `data-t` | `tr('…')`. `addView`에는 언어가 바뀌어도 같은 `id`를 준다 |
+| 웹 | `import { tr } from '../i18n.js'` 뒤에 `tr('Files: %s', count)`. 웹 뷰어의 컴포넌트(`artifacts/web/src`)에서는 `t('Files', '파일')`: 두 언어를 나란히 적고 표에는 넣지 않는다 | `tr('…')`. `addView`에는 언어가 바뀌어도 같은 `id`를 준다 |
 | Qt | `QObject::tr("Files: %1").arg(count)` | `tr_later("…")`, 뷰어가 옮긴다 |
 | 터미널 | `tr("…")`, `text("…", …)` | `tr("…")` |
 

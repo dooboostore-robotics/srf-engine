@@ -53,7 +53,7 @@ The table is the same `lang/ko.json`; the viewers bring the texts of all reposit
 
 | Viewer | Text | Title of a tab or panel |
 |---|---|---|
-| Web | `import { tr } from '../i18n.js'`, then `tr('Files: %s', count)`. In HTML: the attribute `data-t` | `tr('…')`; give `addView` an `id`, which stays the same in every language |
+| Web | `import { tr } from '../i18n.js'`, then `tr('Files: %s', count)`. In the components of the web viewer (`artifacts/web/src`): `t('Files', '파일')`, both languages side by side, not in the table | `tr('…')`; give `addView` an `id`, which stays the same in every language |
 | Qt | `QObject::tr("Files: %1").arg(count)` | `tr_later("…")`, the viewer translates it |
 | Terminal | `tr("…")`, `text("…", …)` | `tr("…")` |
 
