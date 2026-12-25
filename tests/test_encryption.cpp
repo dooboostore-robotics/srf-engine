@@ -18,6 +18,7 @@
 #include "srf_engine/net/net_protocol.hpp"
 #include "test_framework.hpp"
 #include "test_keys.hpp"
+#include "test_link.hpp"
 
 using namespace std::chrono_literals;
 using namespace srf_engine::net;
@@ -71,7 +72,7 @@ struct Pipe {
     address.sin_port = htons(target);
     worker = std::thread([this, address, change] {
       while (!stop) {
-        const int client = ::accept(listener, nullptr, nullptr);
+        const int client = accept_until(listener, stop);
         if (client < 0) return;
         const int server = ::socket(AF_INET, SOCK_STREAM, 0);
         ++connections;
@@ -110,7 +111,6 @@ struct Pipe {
   }
   ~Pipe() {
     stop = true;
-    ::shutdown(listener, SHUT_RDWR);
     worker.join();
     ::close(listener);
   }

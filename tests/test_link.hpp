@@ -2,6 +2,7 @@
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -12,6 +13,15 @@
 #include <mutex>
 #include <thread>
 #include <vector>
+
+// 멈추라면 -1. 맥에서는 듣는 소켓의 shutdown 이 accept 를 안 깨운다: 멈추라는지 스스로 본다
+inline int accept_until(int listener, const std::atomic<bool>& stop) {
+  while (!stop) {
+    pollfd waiting{listener, POLLIN, 0};
+    if (::poll(&waiting, 1, 50) > 0) return ::accept(listener, nullptr, nullptr);
+  }
+  return -1;
+}
 
 // 느린 연결: 로봇 앞에 서서 초당 rate 바이트만 넘긴다 (방향마다)
 class SlowLink {
@@ -27,7 +37,7 @@ class SlowLink {
     ::getsockname(listen_, reinterpret_cast<sockaddr*>(&address), &size);
     port = ntohs(address.sin_port);
     accept_ = std::thread([this] {
-      for (int in; (in = ::accept(listen_, nullptr, nullptr)) >= 0;) {
+      for (int in; (in = accept_until(listen_, stop_)) >= 0;) {
         if (refuse) { ::close(in); continue; }
         const int out = ::socket(AF_INET, SOCK_STREAM, 0);
         ::setsockopt(out, SOL_SOCKET, SO_RCVBUF, &small_, sizeof(small_));
@@ -41,7 +51,7 @@ class SlowLink {
     });
   }
   ~SlowLink() {
-    ::shutdown(listen_, SHUT_RDWR);
+    stop_ = true;
     accept_.join();
     hold = false;
     cut();
@@ -84,6 +94,7 @@ class SlowLink {
   std::uint16_t to_;
   std::size_t rate_;
   int listen_ = -1;
+  std::atomic<bool> stop_{false};
   std::thread accept_;
   std::mutex mutex_;
   std::vector<int> fds_;

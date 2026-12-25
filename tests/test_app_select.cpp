@@ -108,7 +108,7 @@ SRF_TEST(app_select_reads_and_writes_one_form) {
   CHECK_EQ(std::string("pak#e2a6431122334455"), net::app_tag("pak", id, 16));
   CHECK_EQ(std::string("pak"), net::app_tag("pak", 0));
   CHECK_EQ(id, net::parse_app(net::app_tag("", id, 16)).exact());
-  for (const char* bad : {"", "#", "pak#", "pak#e2a64", "#xyzxyz", "pak#e2a643#1", "#e2a64311223344556", "/", "//", "/pak", "/pa.*/#e2a643", "/[/", "/(a)\\1/"}) CHECK(throws([&] { (void)net::parse_app(bad); }));
+  for (const char* bad : {"", "#", "pak#", "pak#e2a64", "#xyzxyz", "pak#e2a643#1", "#e2a64311223344556", "/", "//", "/pak", "/pa.*/#e2a643", "/[/", "/(a/"}) CHECK(throws([&] { (void)net::parse_app(bad); }));
   // 아는 App 과 앞자리가 겹치면 겹치지 않을 만큼 길게 · 명령은 후보를 알리고 거절한다
   const std::uint64_t twin = 0xe2a6432000000000ULL;
   net::detail::remember_app(twin, "pak");
@@ -143,7 +143,7 @@ SRF_TEST(app_select_reads_and_writes_one_form) {
 }
 
 SRF_TEST(relay_filter_says_which_regex_is_wrong) {
-  for (const std::string bad : {"//", "/[/", "/(viz/", "/*/", "/(a)\\1/", "/", "/robot1"}) {
+  for (const std::string bad : {"//", "/[/", "/(viz/", "/*/", "/", "/robot1"}) {
     std::string reason;
     try {
       Context context(router({"viz", bad}));

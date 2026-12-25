@@ -2194,9 +2194,10 @@ SRF_TEST(net_a_failed_send_does_not_lose_what_has_arrived) {
   auto options = relay_options("robot");
   options.executor_threads = 0;
   srf_engine::Context robot(options);
-  std::atomic<bool> reading{false}, last{false};
+  std::atomic<bool> reading{false}, failed{false}, last{false};
   auto s = robot.topics().subscribe<srf_engine::msgs::String>("out", [&](const srf_engine::msgs::String& text) {
-    if (text.data == "first") reading = true, std::this_thread::sleep_for(1500ms);
+    if (text.data == "first")
+      for (reading = true; !failed;) std::this_thread::sleep_for(5ms);  // 아래의 보내기가 다 실패할 때까지 콜백에 있는다
     if (text.data == "last") last = true;
   }, srf_engine::QOS_KEEP_ALL);
   auto viz = std::make_unique<srf_engine::Context>(relay_options("viz", {robot.peer_network()->port()}));
@@ -2210,6 +2211,7 @@ SRF_TEST(net_a_failed_send_does_not_lose_what_has_arrived) {
   viz.reset();  // 로봇은 아직 "first" 의 콜백에 있다
   for (int i = 0; i < 20; ++i) in.publish(srf_engine::msgs::String{"x"}), std::this_thread::sleep_for(10ms);  // 나간 App 에게: 실패한다
   CHECK(!last);
+  failed = true;
   CHECK(eventually([&] { return last.load(); }));
 }
 
