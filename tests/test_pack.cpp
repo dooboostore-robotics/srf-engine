@@ -21,6 +21,7 @@
 #include "srf_engine/net/topic_codec.hpp"
 #include "srf_engine/util/json.hpp"
 #include "test_framework.hpp"
+#include "test_keys.hpp"
 
 using namespace std::chrono_literals;
 using namespace srf_engine::net;
@@ -89,6 +90,7 @@ bool eventually(F done, std::chrono::milliseconds limit = 8000ms) {
 }
 Context::Options app(const std::string& name, int server = 0, int level = 1) {
   Context::Options options;
+  options.network.security = false;
   options.network.name = name;
   options.network.announce = false;
   options.network.host = "127.0.0.1";
@@ -235,7 +237,7 @@ SRF_TEST(packed_topics_pass_a_relay_and_a_broken_one_breaks_nothing) {
   sockaddr_in to{};
   to.sin_family = AF_INET, to.sin_port = htons(static_cast<std::uint16_t>(at)), to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
   CHECK(::connect(fd, reinterpret_cast<sockaddr*>(&to), sizeof(to)) == 0);
-  const std::string hello = "srf\nversion=" + std::to_string(kPeerProtocolVersion) + "\nnonce=00\nauth=0\nname=broken\nid=77\npack=zstd";
+  const std::string hello = "srf\nversion=" + std::to_string(kPeerProtocolVersion) + "\nauth=0\nname=broken\nid=77\npack=zstd";
   CHECK(write_frames(fd, {std::make_shared<const Frame>(Frame{kFramePeerControl, "__hello", Kind::String, {hello.begin(), hello.end()}})}));
   Frame bad = *pack_frame(frame_of(cloud), 1, 1024);
   bad.topic = "points";
@@ -285,21 +287,27 @@ SRF_TEST(pack_body_restores_and_refuses) {
 
 // 부르는 App → 가운데 App → 로봇. 가운데 App 의 상한이 본문보다 작다: 눌린 채로만, 풀지 않아야만 지나간다
 SRF_TEST(packed_services_pass_a_relay_unopened) {
-  const std::string big(1 << 20, 'z'), token = "a-token-long-enough-for-the-check";
+  const std::string big(1 << 20, 'z');
   for (const bool sealed : {false, true})
     for (const int level : {1, 0}) {  // 0: 압축을 끈 App 에게는 가운데 App 이 풀어서 준다 (그때는 상한도 넉넉히)
       auto robot_side = app("robot");
-      if (sealed) robot_side.network.token = token;
+      robot_side.network.secret_key = secret_key("robot");
+      robot_side.network.security = sealed;
+      if (sealed) robot_side.network.clients = {{{"/.*/"}, {public_key("viz"), public_key("hub")}}};
       Context robot(robot_side);
       std::atomic<int> right{0};
       auto echo = robot.services().create_service<String, String>("echo", [&](const String& got) { right += got.data == big; return got; });
       auto middle = app("hub");
       middle.network.relay = true;
       if (level > 0) middle.network.max_message_size = 100'000;
-      middle.network.add_server("127.0.0.1", robot.peer_network()->port(), sealed ? token : "");
+      middle.network.security = sealed;
+      if (sealed) middle.network.add_client("viz", public_key("viz"));
+      middle.network.secret_key = secret_key("hub");
+      middle.network.add_server("127.0.0.1", robot.peer_network()->port(), sealed ? public_key("robot") : "");
       Context hub(middle);
       auto side = app("viz", hub.peer_network()->port(), level);
-      if (sealed) side.network.add_app("robot", token);
+      side.network.security = sealed;
+      if (sealed) side.network.secret_key = secret_key("viz"), side.network.servers.at(0).public_key = public_key("hub"), side.network.add_app("robot", public_key("robot"));
       Context viz(side);
       std::string why;
       CHECK(eventually([&] {
@@ -334,14 +342,16 @@ SRF_TEST(packed_services_pass_a_relay_unopened) {
   CHECK(fails(""));         // 답이 크다
   CHECK(fails(big + big));  // 요청이 크다: 받는 쪽이 풀지 않고 거절한다
   // 작게 눌려 온 답이 부른 쪽의 상한보다 크게 풀린다: 부른 쪽이 풀지 않고 바로 까닭을 말한다
-  for (const std::string key : {std::string(), token}) {
+  for (const bool keyed : {false, true}) {
     auto open = app("robot");
-    open.network.token = key;
+    if (keyed) open.network.security = true, open.network.secret_key = secret_key("robot"), open.network.add_client("/.*/", public_key("viz"));
     Context sender(open);
     auto large = sender.services().create_service<String, String>("get", [&](const String& got) { return got.data.empty() ? String{big} : got; });
     auto narrow = app("viz");
     narrow.network.max_message_size = 100'000;
-    narrow.network.add_server("127.0.0.1", sender.peer_network()->port(), key);
+    narrow.network.security = keyed;
+    narrow.network.secret_key = secret_key("viz");
+    narrow.network.add_server("127.0.0.1", sender.peer_network()->port(), keyed ? public_key("robot") : "");
     Context caller(narrow);
     CHECK(eventually([&] { try { return caller.services().call<String, String>("get", String{"x"}).data == "x"; } catch (const std::exception&) { return false; } }));
     const auto start = std::chrono::steady_clock::now();

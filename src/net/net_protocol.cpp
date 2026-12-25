@@ -16,6 +16,8 @@
 #include <thread>
 #include <utility>
 
+#include "noise.hpp"
+
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
 #endif
@@ -87,17 +89,62 @@ bool FrameReader::fill() {
     end_ -= begin_;
     begin_ = 0;
   }
-  for (;;) {
-    const ssize_t received = ::recv(fd_, buffer_.data() + end_, buffer_.size() - end_, 0);
-    if (received > 0) {
-      end_ += static_cast<std::size_t>(received);
+  const std::size_t received = pull(buffer_.data() + end_, buffer_.size() - end_);
+  end_ += received;
+  return received > 0;
+}
+
+std::size_t FrameReader::receive(std::uint8_t* out, std::size_t size) {
+  ssize_t received = -1;
+  do {
+    received = ::recv(fd_, out, size, 0);
+  } while (received < 0 && errno == EINTR);
+  return received > 0 ? static_cast<std::size_t>(received) : 0;
+}
+
+bool FrameReader::decrypt_with(CipherState& cipher) {
+  if (begin_ != end_) return false;
+  cipher_ = &cipher;
+  sealed_.resize(2 * (2 + kMaxRecord + kTagSize));
+  return true;
+}
+
+std::size_t FrameReader::pull(std::uint8_t* out, std::size_t size) {
+  if (cipher_ == nullptr) return receive(out, size);
+  while (opened_at_ == opened_.size()) {
+    const auto have = [&](std::size_t need) {
+      if (sealed_begin_ + need > sealed_.size()) {
+        std::memmove(sealed_.data(), sealed_.data() + sealed_begin_, sealed_end_ - sealed_begin_);
+        sealed_end_ -= sealed_begin_;
+        sealed_begin_ = 0;
+      }
+      while (sealed_end_ - sealed_begin_ < need) {
+        const std::size_t received = receive(sealed_.data() + sealed_end_, sealed_.size() - sealed_end_);
+        if (received == 0) return false;
+        sealed_end_ += received;
+      }
       return true;
+    };
+    if (sealed_begin_ == sealed_end_) sealed_begin_ = sealed_end_ = 0;
+    if (!have(2)) return 0;
+    const std::size_t record = static_cast<std::size_t>(sealed_[sealed_begin_]) | (static_cast<std::size_t>(sealed_[sealed_begin_ + 1]) << 8);
+    if (!have(2 + record)) return 0;
+    const std::uint8_t* data = sealed_.data() + sealed_begin_ + 2;
+    sealed_begin_ += 2 + record;
+    const std::size_t plain = record < kTagSize ? 0 : record - kTagSize;
+    const bool direct = plain <= size;  // 자리가 넉넉하면 복사 없이 바로
+    if (!direct) opened_.resize(plain), opened_at_ = 0;
+    if (!cipher_->open(data, record, direct ? out : opened_.data())) {
+      broken_ = true;
+      opened_.clear(), opened_at_ = 0;
+      return 0;
     }
-    if (received < 0 && errno == EINTR) {
-      continue;
-    }
-    return false;
+    if (direct && plain > 0) return plain;
   }
+  const std::size_t chunk = std::min(size, opened_.size() - opened_at_);
+  std::memcpy(out, opened_.data() + opened_at_, chunk);
+  opened_at_ += chunk;
+  return chunk;
 }
 
 bool FrameReader::take(std::uint8_t* out, std::size_t size) {
@@ -105,16 +152,11 @@ bool FrameReader::take(std::uint8_t* out, std::size_t size) {
     if (begin_ == end_) {
       if (size >= buffer_.size() / 2) {
         // 큰 덩어리는 버퍼를 거치지 않고 최종 위치로 바로 읽는다 (복사 1번 절약).
-        const ssize_t received = ::recv(fd_, out, size, 0);
-        if (received > 0) {
-          out += received;
-          size -= static_cast<std::size_t>(received);
-          continue;
-        }
-        if (received < 0 && errno == EINTR) {
-          continue;
-        }
-        return false;
+        const std::size_t received = pull(out, size);
+        if (received == 0) return false;
+        out += received;
+        size -= received;
+        continue;
       }
       if (!fill()) {
         return false;
@@ -156,7 +198,53 @@ bool FrameReader::read(Frame& frame, std::uint32_t max_length) {
 
 namespace {
 
-bool send_all(int fd, iovec* vectors, std::size_t count) {
+// 맨글 조각들을 기록으로 옮겨 out 뒤에 붙인다. 기록 하나 = 번호 하나
+//   use: out 이 이만큼 찼을 때마다 (없으면 끝까지 모은다)
+template <class Use>
+bool seal_records(CipherState& cipher, const iovec* vectors, std::size_t count, std::vector<std::uint8_t>& out, const Use& use) {
+  std::size_t left = 0;
+  for (std::size_t i = 0; i < count; ++i) left += vectors[i].iov_len;
+  std::vector<std::uint8_t> plain;  // 조각의 경계를 걸친 기록만 모은다. 프레임은 여러 연결이 같이 쓰니 제자리에서 바꾸지 않는다
+  std::size_t at = 0;               // 지금 조각에서
+  while (left > 0) {
+    const std::size_t size = std::min(left, kMaxRecord), record = size + kTagSize;
+    while (at == vectors->iov_len) ++vectors, at = 0;
+    const std::uint8_t* from = static_cast<const std::uint8_t*>(vectors->iov_base) + at;
+    if (vectors->iov_len - at >= size) {
+      at += size;
+    } else {
+      plain.clear();
+      while (plain.size() < size) {
+        while (at == vectors->iov_len) ++vectors, at = 0;
+        const std::size_t chunk = std::min(size - plain.size(), vectors->iov_len - at);
+        const auto* bytes = static_cast<const std::uint8_t*>(vectors->iov_base) + at;
+        plain.insert(plain.end(), bytes, bytes + chunk);
+        at += chunk;
+      }
+      from = plain.data();
+    }
+    const std::size_t start = out.size();
+    out.resize(start + 2 + record);
+    out[start] = static_cast<std::uint8_t>(record & 0xFF);
+    out[start + 1] = static_cast<std::uint8_t>(record >> 8);
+    cipher.seal(from, size, out.data() + start + 2);
+    left -= size;
+    if (!use(out)) return false;
+  }
+  return true;
+}
+
+bool send_all(int fd, iovec* vectors, std::size_t count, CipherState* cipher = nullptr) {
+  if (cipher != nullptr) {
+    std::vector<std::uint8_t> sealed;
+    const auto flush = [&](std::vector<std::uint8_t>& out) {
+      iovec all{out.data(), out.size()};
+      const bool ok = out.empty() || send_all(fd, &all, 1);
+      out.clear();
+      return ok;
+    };
+    return seal_records(*cipher, vectors, count, sealed, [&](std::vector<std::uint8_t>& out) { return out.size() < 256 * 1024 || flush(out); }) && flush(sealed);
+  }
   msghdr message{};
   message.msg_iov = vectors;
   message.msg_iovlen = static_cast<decltype(message.msg_iovlen)>(count);
@@ -241,7 +329,7 @@ bool build_vectors(const std::vector<std::shared_ptr<const Frame>>& frames, std:
 
 }  // namespace
 
-bool write_frames(int fd, const std::vector<std::shared_ptr<const Frame>>& frames) {
+bool write_frames(int fd, const std::vector<std::shared_ptr<const Frame>>& frames, CipherState* cipher) {
   std::vector<std::uint8_t> headers;
   std::vector<iovec> vectors;
   if (!build_vectors(frames, headers, vectors)) {
@@ -250,14 +338,14 @@ bool write_frames(int fd, const std::vector<std::shared_ptr<const Frame>>& frame
   // IOV_MAX(보통 1024)를 넘지 않게 나눠 보낸다.
   constexpr std::size_t kMaxVectors = 512;
   for (std::size_t offset = 0; offset < vectors.size(); offset += kMaxVectors) {
-    if (!send_all(fd, vectors.data() + offset, std::min(kMaxVectors, vectors.size() - offset))) {
+    if (!send_all(fd, vectors.data() + offset, std::min(kMaxVectors, vectors.size() - offset), cipher)) {
       return false;
     }
   }
   return true;
 }
 
-TryWrite try_write_frame(int fd, const std::shared_ptr<const Frame>& frame, std::vector<std::uint8_t>& rest) {
+TryWrite try_write_frame(int fd, const std::shared_ptr<const Frame>& frame, std::vector<std::uint8_t>& rest, CipherState* cipher) {
   if (!valid(*frame)) {
     return TryWrite::Error;
   }
@@ -275,6 +363,12 @@ TryWrite try_write_frame(int fd, const std::shared_ptr<const Frame>& frame, std:
   if (!frame->payload.empty()) {
     vectors[1] = {const_cast<std::uint8_t*>(frame->payload.data()), frame->payload.size()};
     count = 2;
+  }
+  std::vector<std::uint8_t> sealed;
+  if (cipher != nullptr) {
+    (void)seal_records(*cipher, vectors.data(), count, sealed, [](const auto&) { return true; });
+    vectors[0] = {sealed.data(), sealed.size()};
+    count = 1;
   }
   const std::size_t total = vectors[0].iov_len + (count == 2 ? vectors[1].iov_len : 0);
   msghdr message{};
@@ -308,7 +402,7 @@ TryWrite try_write_frame(int fd, const std::shared_ptr<const Frame>& frame, std:
 }
 
 bool write_fragment(int fd, std::uint8_t fragment_type, const Frame& frame, std::uint32_t id, std::size_t offset,
-                    std::size_t size) {
+                    std::size_t size, CipherState* cipher) {
   if (offset + size > frame.payload.size()) {
     return false;
   }
@@ -335,7 +429,7 @@ bool write_fragment(int fd, std::uint8_t fragment_type, const Frame& frame, std:
   extra[12] = frame.type;
   std::array<iovec, 2> vectors{{{header.data(), base + 13},
                                 {const_cast<std::uint8_t*>(frame.payload.data() + offset), size}}};
-  return send_all(fd, vectors.data(), size > 0 ? 2 : 1);
+  return send_all(fd, vectors.data(), size > 0 ? 2 : 1, cipher);
 }
 
 bool write_bytes(int fd, const std::vector<std::uint8_t>& bytes) {

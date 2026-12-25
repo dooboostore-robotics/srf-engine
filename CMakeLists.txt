@@ -23,10 +23,16 @@ endif()
 # A parent project may preset these (e.g. an app turns tests off before add_subdirectory).
 option(SRF_BUILD_TESTS "Build srf engine tests" ${PROJECT_IS_TOP_LEVEL})
 
+if(SRF_BUILD_TESTS)
+  add_compile_definitions(_GLIBCXX_ASSERTIONS)  # 빈 optional · 범위 밖 [] 을 그 자리에서 잡는다 (ABI 는 같다)
+endif()
+
 find_package(Threads REQUIRED)
 find_package(ZLIB REQUIRED)  # topic_codec: 브라우저 · bag 으로 가는 depth(16UC1)
 find_path(ZSTD_INCLUDE_DIR zstd.h HINTS /opt/homebrew/include /usr/local/include REQUIRED)  # pack: App 사이의 토픽
 find_library(ZSTD_LIBRARY zstd HINTS /opt/homebrew/lib /usr/local/lib REQUIRED)
+find_path(SODIUM_INCLUDE_DIR sodium.h HINTS /opt/homebrew/include /usr/local/include REQUIRED)  # noise: App 사이의 인증 · 암호
+find_library(SODIUM_LIBRARY NAMES libsodium.a sodium HINTS /opt/homebrew/lib /usr/local/lib REQUIRED)  # 정적인 것 먼저: 로봇에 따로 깔지 않게
 
 add_library(srf_engine STATIC
   src/cloud_io.cpp
@@ -42,6 +48,8 @@ add_library(srf_engine STATIC
   src/net/net_protocol.cpp
   src/net/net_peer.cpp
   src/net/pack.cpp
+  src/net/keys.cpp
+  src/net/noise.cpp
   src/net/session.cpp
   src/net/rpc.cpp
   src/net/codecs/builtin.cpp
@@ -69,6 +77,7 @@ add_library(srf_engine STATIC
   src/util/strings.cpp
   src/util/yaml.cpp
   src/sensor/sensor_manager.cpp
+  src/nodes/app_node.cpp
   src/nodes/diagnostic_aggregator_node.cpp
 )
 
@@ -80,8 +89,8 @@ target_include_directories(srf_engine
     $<INSTALL_INTERFACE:include>
 )
 
-target_link_libraries(srf_engine PUBLIC Threads::Threads PRIVATE ZLIB::ZLIB ${ZSTD_LIBRARY})
-target_include_directories(srf_engine PRIVATE ${ZSTD_INCLUDE_DIR})
+target_link_libraries(srf_engine PUBLIC Threads::Threads PRIVATE ZLIB::ZLIB ${ZSTD_LIBRARY} ${SODIUM_LIBRARY})
+target_include_directories(srf_engine PRIVATE ${ZSTD_INCLUDE_DIR} ${SODIUM_INCLUDE_DIR})
 target_compile_features(srf_engine PUBLIC cxx_std_20)
 target_compile_options(srf_engine PRIVATE -Wall -Wextra -Wpedantic)
 
@@ -100,6 +109,7 @@ if(SRF_BUILD_TESTS)
   add_executable(srf_engine_tests
     tests/test_main.cpp
     tests/test_topics.cpp
+    tests/test_teardown.cpp
     tests/test_qos_time.cpp
     tests/test_topic_detail.cpp
     tests/test_origin.cpp
@@ -115,7 +125,11 @@ if(SRF_BUILD_TESTS)
     tests/test_large_messages.cpp
     tests/test_nvblox_msgs.cpp
     tests/test_pack.cpp
+    tests/test_noise.cpp
+    tests/test_encryption.cpp
+    tests/test_app_node.cpp
     tests/test_session.cpp
+    tests/test_two_servers.cpp
     tests/test_managers.cpp
     tests/test_action.cpp
     tests/test_concurrency.cpp

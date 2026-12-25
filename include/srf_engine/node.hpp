@@ -53,7 +53,8 @@ class Node {
   [[nodiscard]] double now() const { return context_.now(); }
   [[nodiscard]] NodeLogger& logger() { return *logger_; }
 
-  // 이 노드가 만든 타이머/구독/서비스를 정리한다 (여러 번 불러도 안전).
+  // 이 노드가 만든 타이머/구독/서비스를 정리한다 (여러 번 불러도 안전). 도는 콜백은 끝날 때까지 기다린다 (CallbackGroup::Reentrant 의 것은 기다리지 않는다).
+  //   두 노드의 콜백이 동시에 서로를 정리하면 둘 다 끝나지 않는다 (2 초마다 로그에 무엇을 기다리는지)
   void shutdown();
 
   // 이 노드가 쓰는 토픽 · 서비스 · 액션 이름의 실제 이름 (Context::Options::remappings). 아래 publish/subscribe/… 는 스스로 푼다 —

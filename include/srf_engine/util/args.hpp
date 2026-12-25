@@ -25,6 +25,8 @@ class Args {
 
   [[nodiscard]] bool flag(std::string_view name) const;
   [[nodiscard]] std::optional<std::string> value(std::string_view name) const;
+  // 되풀이한 옵션의 값 모두 (--app pak --app '/pa2.*/'). 쉼표로 나누지 않는다
+  [[nodiscard]] std::vector<std::string> values(std::string_view name) const;
   [[nodiscard]] std::string get(std::string_view name, const std::string& fallback) const;
   [[nodiscard]] std::string get(std::string_view name, const char* fallback = "") const { return get(name, std::string(fallback)); }
   [[nodiscard]] int get(std::string_view name, int fallback) const;

@@ -79,6 +79,7 @@ struct Delivery {
   double deadline = 0.0;     // 보내는 쪽이 약속한 간격 (0 = 없음)
   bool age_known = true;
   const net::detail::NodeName* node = nullptr;  // 보낸 노드 (nullptr = 모른다)
+  bool gone = false;         // 큐에서 기다리는 사이 보낸 App 이 떠났다
 };
 // node: 이 App 이 낸다면 그 노드. 다른 App 의 것을 다시 내는 중이면 처음 낸 노드를 쓴다
 [[nodiscard]] Delivery make_delivery(const void* message, const QoS& qos, double now, const NodeCell& node);
@@ -113,7 +114,7 @@ class DeadlineWatch {
 
 // 막 뒤에 넣은 (메시지, 보낸 App) 의 App 몫을 마지막 depth 개로 줄인다. 버린 수를 돌려준다.
 //   App (origin) 마다 센다: 한데 세면 같은 토픽을 내는 다른 App (중계로 온 로봇) 의 값이 앞 App 의 값을 밀어낸다.
-//   크기는 살아 있는 App 수 × depth — 끊긴 App 의 몫은 PeerNetwork 가 TopicRegistry::forget_origin 으로 지운다
+//   크기는 (살아 있는 App 수 + 1) × depth — 떠난 App 들의 몫은 모두 합쳐 depth 개 (SubscriptionBase::forget_origin)
 template <class Queue>
 std::size_t keep_last_per_origin(Queue& queue, std::uint64_t origin, std::size_t depth) {
   std::size_t dropped = 0;
@@ -155,7 +156,8 @@ class SubscriptionBase : public std::enable_shared_from_this<SubscriptionBase> {
   virtual void push(const std::shared_ptr<const void>& message, const Delivery& delivery, double now) = 0;
   virtual void drain() = 0;  // Executor가 부르는 큐 비우기 (같은 구독 안에서 순서 보장)
   std::atomic<bool> only_from{false};  // 어느 App 의 것만 받을지 적은 구독 (net::AppFilter)
-  virtual void forget_origin(std::uint64_t origin) = 0;  // 끊긴 App 이 보낸, 아직 안 부른 메시지를 버린다
+  virtual void forget_origin(std::uint64_t origin) = 0;  // App 이 떠났다. 이미 받은 것은 콜백까지 가지만, 떠난 App 들의 것은 모두 합쳐 depth 개까지다
+  virtual void origin_back(std::uint64_t origin) = 0;    // 그 App 이 다시 붙었다: 남은 것은 다시 그 App 의 몫이다
 
   void start();
   void cancel();
@@ -267,8 +269,18 @@ class SubscriptionImpl final : public SubscriptionBase {
 
  public:
   void forget_origin(std::uint64_t origin) override {
+    if (!qos_.depth) return;  // KEEP_ALL 은 버리지 않는다
     std::lock_guard<std::mutex> lock(mutex_);
-    std::erase_if(queue_, [origin](const auto& entry) { return entry.second.origin == origin; });
+    std::size_t extra = 0;
+    for (auto& [message, delivery] : queue_) extra += (delivery.gone = delivery.gone || delivery.origin == origin) ? 1 : 0;
+    extra -= std::min(extra, *qos_.depth);  // 붙었다 떠나기를 되풀이하는 상대가 큐를 키우지 못하게: 오래된 것부터 버린다
+    dropped_.fetch_add(extra, std::memory_order_relaxed);
+    std::erase_if(queue_, [&extra](const auto& entry) { return entry.second.gone && extra > 0 && extra-- > 0; });
+  }
+  void origin_back(std::uint64_t origin) override {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (auto& [message, delivery] : queue_)
+      if (delivery.origin == origin) delivery.gone = false;
   }
 
  private:
@@ -297,7 +309,7 @@ struct ChannelBase {
     publishers.emplace_back(node, qos);
   }
   virtual ~ChannelBase() = default;
-  // 끊긴 App 의 latched 기록과 구독 큐에 남은 그 App 의 메시지를 지운다
+  // 끊긴 App 의 latched 기록을 지운다. 이미 받아 구독 큐에 있는 것은 콜백까지 간다 (DDS 처럼, SubscriptionBase::forget_origin): 나간다는 마지막 말도 거기 있다
   void forget_origin(std::uint64_t origin) {
     std::shared_ptr<const SubscriberList> list;
     {
@@ -306,6 +318,14 @@ struct ChannelBase {
       list = subscribers;
     }
     for (const auto& subscriber : *list) subscriber->forget_origin(origin);
+  }
+  void origin_back(std::uint64_t origin) {
+    std::shared_ptr<const SubscriberList> list;
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      list = subscribers;
+    }
+    for (const auto& subscriber : *list) subscriber->origin_back(origin);
   }
 
  protected:
@@ -344,7 +364,7 @@ using SubscriptionHook = std::function<void()>;
 // 발행을 엿보는 훅 목록 (탭). 발행할 때마다 스냅샷 포인터만 복사한다 (등록/해제 때만 목록을 새로 만든다).
 using PublishHooks = std::vector<std::pair<std::uint64_t, PublishHook>>;
 
-using OriginGone = std::function<void(std::uint64_t)>;  // 끊긴 App 의 id
+using OriginGone = std::function<void(std::uint64_t)>;  // 끊긴 App 의 id. 0 = 이 App 이 닫혔다 (모두 끊긴 것)
 
 struct TopicState {
   // mutex: 채널 표(이름 → 채널), 훅 목록 교체, subscription_hook. 발행 경로에서는 잡지 않는다 (Publisher).
@@ -374,6 +394,7 @@ struct TopicState {
   std::shared_ptr<const std::function<std::size_t(const std::string&)>> remote_subscriptions;  // 다른 App 의 구독 수 (PeerNetwork 가 단다)
   std::vector<std::weak_ptr<const OriginGone>> origin_gone;  // App 이 끊기면 부를 것 (mutex)
   std::atomic<bool> stopping{false};
+  bool closing = false;  // tell_closing (mutex)
   std::shared_ptr<TimeSource> time = std::make_shared<SystemTimeSource>();  // lifespan · deadline · 나이를 재는 시간 (Context 의 것)
   TimerManager* timers = nullptr;                                            // deadline 을 보는 타이머 (Context 의 것, 없으면 보지 않는다)
 };
@@ -411,6 +432,8 @@ void publish_to(TopicState& state, Channel<T>& channel, const std::string& topic
   }
 }
 
+inline bool moves(const msgs::Twist& v) { return v.linear.x != 0.0 || v.linear.y != 0.0 || v.linear.z != 0.0 || v.angular.x != 0.0 || v.angular.y != 0.0 || v.angular.z != 0.0; }
+
 // 스위치를 지나 낸다. 꺼져 있으면 latched 만 기억해 두고 (켤 때 낸다) 돌아간다
 template <class T>
 void publish_gated(const std::shared_ptr<TopicState>& state, const std::shared_ptr<Channel<T>>& channel, const std::string& topic,
@@ -433,8 +456,7 @@ void publish_gated(const std::shared_ptr<TopicState>& state, const std::shared_p
       }
       if constexpr (velocity) {
         if (on) {
-          const auto& v = *message;
-          gate->moving = v.linear.x != 0.0 || v.linear.y != 0.0 || v.linear.z != 0.0 || v.angular.x != 0.0 || v.angular.y != 0.0 || v.angular.z != 0.0;
+          gate->moving = moves(*message);
           gate->to = net::detail::publish_target();
         }
       }
@@ -445,6 +467,19 @@ void publish_gated(const std::shared_ptr<TopicState>& state, const std::shared_p
     if (!on) return;
   }
   publish_to<T>(*state, *channel, topic, message, qos, node);
+  // 문을 지난 뒤 여기까지 오는 사이에 껐으면 이것이 끄는 말 (속도 0 · DIAGNOSTIC_OFF) 보다 늦게 나갔을 수 있다: 끄는 말을 한 번 더
+  //   set_publishing 은 문을 닫고 (on) 큐에 넣고, 여기는 큐에 넣고 문을 본다: 이것이 뒤에 들어갔으면 닫힌 문이 꼭 보인다 (큐의 락 · seq_cst). 그 사이 다시 켰으면 0 이 하나 끼거나 진단이 다음 주기까지 빈다
+  if constexpr (velocity || diagnostics) {
+    if (gate == nullptr || gate->on.load()) return;
+    T last{};
+    if constexpr (velocity) {
+      if (!moves(*message)) return;
+    } else {
+      last.header = message->header;
+      for (const auto& status : message->status) last.status.push_back({0, status.name, DIAGNOSTIC_OFF, "", {}});
+    }
+    publish_to<T>(*state, *channel, topic, std::make_shared<const T>(std::move(last)), qos, node);
+  }
 }
 
 }  // namespace detail
@@ -560,7 +595,7 @@ class TopicRegistry {
                             std::function<bool(const T&)> where, std::shared_ptr<Strand> strand = nullptr) {
     return subscribe<T>(topic, std::move(callback), qos, net::AppFilter{}, std::move(where), std::move(strand));
   }
-  // 보낸 App 으로 (from: net::app_named · net::app_id) + 내용으로 (where, 없어도 된다)
+  // 보낸 App 으로 (from: 고른 App 의 목록, 어느 항목에든 맞으면 한 번) + 내용으로 (where, 없어도 된다)
   //   shortcut: 받는 쪽에서만 거른다 — 다른 App 의 것도 Wi-Fi 는 탄다. 대역폭이 문제면 구독 광고에 실어 보내는 쪽에서 거른다
   template <class T>
   Subscription<T> subscribe(const std::string& topic, std::function<void(const T&)> callback, QoS qos,
@@ -637,8 +672,7 @@ class TopicRegistry {
     detail::publish_gated<T>(state_, channel, topic, message, qos, cell, gate.get());
   }
 
-  // 연결된 App 중 to (net::app_named · net::app_id) 에 맞는 peer 에게만 보낸다. 이 App 안의 구독자는 그대로 받는다.
-  //   shortcut: 직접 연결된 peer 만 맞춘다 (중계로 닿는 App 은 못 고른다) · latched 로 쌓아 두지 않는다 — 나중에 붙는 peer 에게 다시 보내지 않는다
+  // to 의 어느 항목에든 맞는 App 에게만, 저마다 한 번 보낸다 (중계 너머도). latched 면 그 App 이 나중에 구독해도 받는다. 이 App 안의 구독자는 그대로 받는다.
   template <class T>
   void publish(const std::string& topic, T message, QoS qos, const net::AppFilter& to, std::string_view node = {}) {
     const net::detail::PublishTargetScope scope(to);
@@ -691,28 +725,45 @@ class TopicRegistry {
     install_hooks_locked(std::move(hooks));
   }
 
-  // App 이 끊겨 닿지 않게 되면 그 id 로 부른다 (네트워크 스레드에서 — 가볍게). 돌려준 것을 들고 있는 동안만
+  // App 이 끊겨 닿지 않게 되면 그 id 로 부른다 (네트워크 스레드에서 — 가볍게). 이 App 이 닫히기 시작하면 (tell_closing) 0 으로 한 번, 이미 닫히는 중이면 바로. 돌려준 것을 들고 있는 동안만
   [[nodiscard]] std::shared_ptr<const detail::OriginGone> on_origin_gone(detail::OriginGone callback) {
     auto listener = std::make_shared<const detail::OriginGone>(std::move(callback));
-    std::lock_guard<std::mutex> lock(state_->mutex);
-    std::erase_if(state_->origin_gone, [](const auto& old) { return old.expired(); });
-    state_->origin_gone.push_back(listener);
+    bool closing = false;
+    {
+      std::lock_guard<std::mutex> lock(state_->mutex);
+      std::erase_if(state_->origin_gone, [](const auto& old) { return old.expired(); });
+      state_->origin_gone.push_back(listener);
+      closing = state_->closing;
+    }
+    if (closing) (*listener)(0);
     return listener;
   }
+  // 이 App 이 닫히기 시작한다. Context::shutdown 이 콜백을 기다리기 전에 부른다: 결과를 기다리는 콜백이 풀려야 그 기다림이 끝난다
+  void tell_closing();
 
-  // 끊긴 App (net::message_origin().id) 이 남긴 latched 기록 · 구독 큐의 메시지를 모든 토픽에서 지운다 (PeerNetwork 가 부른다)
-  // 이 토픽의 구독이 모두 어느 App 의 것인지 적었나 (구독이 없으면 false) — 토큰 있는 App 이 상대의 토큰으로 온 데이터를 받을지 볼 때
+  // 이 토픽의 구독이 모두 어느 App 의 것인지 적었나 (구독이 없으면 false) — clients 를 둔 App 이 목록에 없는 상대의 데이터를 받을지 볼 때
   [[nodiscard]] bool only_from_chosen_apps(const std::string& topic) const;
+  // 끊긴 App (net::message_origin().id) 이 남긴 latched 기록을 모든 토픽에서 지운다 (PeerNetwork 가 부른다)
+  std::vector<std::shared_ptr<detail::ChannelBase>> channels() {
+    std::vector<std::shared_ptr<detail::ChannelBase>> out;
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    for (const auto& [name, channel] : state_->channels) out.push_back(channel);
+    return out;
+  }
   void forget_origin(std::uint64_t origin) {
-    std::vector<std::shared_ptr<detail::ChannelBase>> channels;
+    for (const auto& channel : channels()) channel->forget_origin(origin);
+  }
+  void origin_back(std::uint64_t origin) {
+    for (const auto& channel : channels()) channel->origin_back(origin);
+  }
+  // on_origin_gone 으로 건 것들을 부른다. forget_origin 과 따로: 그것은 PeerNetwork 의 잠금 안에서 하고, 사용자 코드는 밖에서 부른다
+  void tell_origin_gone(std::uint64_t origin) {
     std::vector<std::shared_ptr<const detail::OriginGone>> listeners;
     {
       std::lock_guard<std::mutex> lock(state_->mutex);
-      for (const auto& [name, channel] : state_->channels) channels.push_back(channel);
       for (const auto& listener : state_->origin_gone)
         if (auto live = listener.lock()) listeners.push_back(std::move(live));
     }
-    for (const auto& channel : channels) channel->forget_origin(origin);
     for (const auto& listener : listeners) (*listener)(origin);
   }
 

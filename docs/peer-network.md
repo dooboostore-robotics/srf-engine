@@ -1,3 +1,5 @@
+English · [한국어](peer-network_KO.md)
+
 # Peer networking (PeerNetwork) — how robots and processes talk to each other
 
 > In one line: **write down one address** and processes, devices and robots exchange topics, services, actions and parameters over TCP.
@@ -10,6 +12,7 @@ network.name = "robot1";
 network.host = "0.0.0.0";              // listen on 9000
 network.port = 9000;
 network.add_server("192.168.0.12", 9000);   // and connect to this robot
+// Security is off by default: anyone on the network may attach and send commands. With keys, only listed Apps attach (section 5)
 srf_engine::App app(create_nodes, network);    // done. topics, services and actions now cross the network
 ```
 
@@ -79,7 +82,9 @@ srf_engine::net::PeerNetworkOptions network;
 network.name = "robot";
 network.host = "0.0.0.0";   // on all interfaces
 network.port = 9000;
-network.token = srf_engine::net::read_token_file("secrets/token");   // optional: only peers that know it may attach
+network.security = true;    // only the Apps below may attach (section 5)
+network.secret_key = srf_engine::net::read_key_file("secrets/robot.key");   // this App's key
+network.add_client("pc", "srf-key:…");                                      // and who may attach: the name and public key of each App
 srf_engine::App app(create_nodes, network);
 ```
 
@@ -88,7 +93,9 @@ srf_engine::App app(create_nodes, network);
 ```cpp
 srf_engine::net::PeerNetworkOptions network;
 network.name = "pc";
-network.add_server("192.168.0.12", 9000, srf_engine::net::read_token_file("secrets/robot.token"));  // that robot's token; reconnects every 1 s when dropped
+network.security = true;    // on both sides, or they do not attach
+network.secret_key = srf_engine::net::read_key_file("secrets/pc.key");
+network.add_server("192.168.0.12", 9000, "srf-key:…");  // that robot's public key; reconnects every 1 s when dropped
 network.receive_remap["cmd_vel"] = "cmd_vel_teleop";   // receive the remote cmd_vel under a different local name
 srf_engine::App app(create_nodes, network);
 ```
@@ -100,7 +107,7 @@ srf app list                                 # SRF apps on the same network (UDP
 srf topic list --robot auto                  # auto-connect to the only robot and list topics
 srf topic echo scan --robot 192.168.0.12:9000
 srf service call prompt/submit "put the can in" --robot 192.168.0.12:9000 --timeout 60
-srf topic hz odom --robot auto --token-file secrets/robot.token  # a robot with a token
+srf topic hz odom --robot auto --key-file secrets/pc.key --server-key srf-key:…  # a robot that lists its clients
 ```
 
 See the [srf command docs](https://github.com/dooboostore-robotics/srf/blob/main/docs/srf-cli.md) for all commands.
@@ -111,11 +118,11 @@ See the [srf command docs](https://github.com/dooboostore-robotics/srf/blob/main
 stateDiagram-v2
   [*] --> Connected: connect() succeeds / accept()
   Connected --> HelloExchange: both sides send __hello immediately
-  HelloExchange --> Rejected: version differs · token set on one side only · data before hello
-  HelloExchange --> Auth: token in use
-  HelloExchange --> ready: no token
-  Auth --> ready: HMAC matches
-  Auth --> Rejected: wrong token
+  HelloExchange --> Rejected: version differs · security on one side only · encryption on one side only · data before hello
+  HelloExchange --> Auth: keys in use
+  HelloExchange --> ready: no keys
+  Auth --> ready: both sides proved their key
+  Auth --> Rejected: name not listed · another key
   ready --> ready: topics · RPC · action events · subscription/service list updates
   ready --> Disconnected: socket error · peer closed · send failed
   Rejected --> Disconnected
@@ -132,14 +139,15 @@ sequenceDiagram
   participant B as Peer B (listening)
   A->>B: TCP connect
   par both sides at once
-    A->>B: __hello  version=12, nonce=Na(128-bit), auth=1, name=pc, id=…
-    B->>A: __hello  version=12, nonce=Nb, auth=1, name=robot, id=…
+    A->>B: __hello  version=17, auth=1, name=pc, id=…, encrypt=1, key=(public)
+    B->>A: __hello  version=17, auth=1, name=robot, id=…, encrypt=1, key=(public)
   end
-  Note over A,B: different version → disconnect immediately<br/>"상대 v3, 이쪽 v4 — 같은 srf 버전으로 빌드하라"<br/>(peer v3, local v4 — build both with the same srf version)
-  A->>B: __auth  proof (role "connect")
-  Note over B: constant-time compare → ready if it matches. Only then:
-  B->>A: __auth  proof (role "accept")
-  Note over A,B: proof = HMAC(HMAC(token, "srf link"), role · version · both ids · both nonces)
+  Note over A,B: different version → disconnect immediately<br/>"상대 v16, 이쪽 v17 — 같은 srf 버전으로 빌드하라"<br/>(peer v16, local v17 — build both with the same srf version)
+  A->>B: __auth 1  (Noise IK, only the holder of B's key can read it)
+  Note over B: is this name listed with this key? If not, disconnect without an answer
+  B->>A: __auth 2  (proves B's key)
+  A->>B: __auth 3  (proves that A is here now, not a recording) — from here on encrypted
+  Note over A,B: without keys the three __auth messages are left out
   A->>B: __discover (my topics: name TAB type)
   A->>B: __subscribe (topics I subscribe to)
   A->>B: __services (services I provide)
@@ -151,6 +159,7 @@ sequenceDiagram
 - **Before ready**, nothing but `__hello` and `__auth` is accepted, frames are capped at 4 KiB, and the handshake must finish within 5 s (at most 16 pending inbound connections, 4 per address). Any other frame drops the connection with "인증 전에 데이터를 보냈다" (sent data before authentication).
 - **The moment it becomes ready** it sends the three lists (topics, subscriptions, services), and afterwards resends them **whenever they change**
   (`__subscribe` on a new subscription, `__services` when a service appears or goes away).
+- **Changing servers while running**: `add_server`, `remove_server` and `move_server` of `PeerNetwork`, or from another App the services of [the `app` node](nodes/app.md). Until the next restart; app.yaml stays as it is.
 - **Reconnect**: peers listed in `servers` are reconnected every 1 s when dropped. Reconnecting starts over from the handshake — latched topics (map, robot model)
   arrive again too. The listening side simply accepts the new connection.
 - **Disconnect handling**: when the read thread sees a failure it `shutdown`s the socket (waking the write thread) and moves the peer to the "retired" list.
@@ -158,7 +167,7 @@ sequenceDiagram
 
 ## 4. Discovery
 
-A listening app (`host` set) sends a beacon to **UDP 9099 every 1 s** — once as broadcast (255.255.255.255), once to loopback for the same machine.
+A listening app (`host` set) sends a beacon to **UDP 9099 every 1 s** — once as broadcast (255.255.255.255), once to loopback for the same machine. An app open only to this machine (`host: 127.0.0.1`) sends it to loopback only.
 
 ```
 srf-beacon
@@ -176,102 +185,156 @@ flowchart LR
   D --> C["connect over TCP"]
 ```
 
-- `srf app list` collects beacons for 2 s, attaches to the Apps it can and adds the Apps behind them. An App it cannot attach to (token, protocol version) still gets a line with the reason.
+- `srf app list` collects beacons for 2 s, attaches to the Apps it can and adds the Apps behind them. An App it cannot attach to (keys, protocol version) still gets a line with the reason.
 - `--robot auto` connects to the app it found **if there is exactly one**.
 - To turn it off use `announce = false`; to change the port use `discovery_port`.
 - **Topic discovery after connecting**: each peer's `__discover` (topic name → type) is kept. `srf topic list` and `srf bag record -a`
-  call `request_remote_topics()` to send `__discover_request` and get the latest list again. A topic created after connecting is announced within 2 s, and Apps in the middle pass on names they had not heard.
+  call `request_remote_topics()` to send `__discover_request` and get the latest list again. A topic created after connecting is announced within 2 s, and relay Apps pass on names they had not heard.
 
 ## 5. Security
 
+Security is one switch, `network.security` in app.yaml (`PeerNetworkOptions::security`), and it is **off by default: anyone on the same network can attach and send commands**. An App that listens beyond this PC says so in one warning when it starts.
+
+| `security` | Who may attach | Connections |
+|---|---|---|
+| `true` | only the Apps in `clients`. **An empty list lets nobody in**; the App starts and says so in the log | both sides prove their keys, encrypted |
+| `false`, or not written | anyone who reaches the port, and anyone may send commands. The log says "보안 꺼짐" (security off), as a warning when the App listens beyond this PC | not confirmed, plain text |
+
+- Off, the keys and lists in the file are not used, but they may stay there, so the switch can be turned back on. An App that has `key_file`, `clients`, `apps` or `encrypt` written, even empty (`clients: []`), or a server's `public_key`, but no `security` line does not start and says why (`add_server` with a key in a running App throws the same error): write `true` or `false`, so that nobody believes a door is locked that is not.
+- **Both sides must agree.** An App that is on and one that is off do not attach to each other, and both logs say which side is off. Nothing is lowered silently. A relay is no exception: a router between Apps that are on needs a key and a `clients` list too.
+- On, every server needs its `public_key`; one without it is an error at start that names the server.
+- There is no exception for 127.0.0.1: a viewer or router on this PC may pass on what comes from outside.
+- **Security is per App, by intent.** An App in `clients` may do everything: there are no permissions per topic, service or action.
+- A program that only attaches (the `srf` commands, a viewer without `--peer-port`) goes by what it is given: on when it gets a key (`--key-file`, `--server-key`, `--app-key`) or `--config` has any of these fields, off when it gets none. A program that opens a door (`srf app run router`, a viewer with `--peer-port`) follows the rule above; `--security on|off` overrides the file.
+
+- With security off there is no remote shell and no `AppNode` (`app/add_server` and the like).
+
+To turn it on, for each robot:
+
+1. On the robot: `srf key new secrets/robot.key`. The secret key stays there; only the public key it prints travels.
+2. On the PC: `srf key new secrets/pc.key`. Write its public key into `clients` in the robot's app.yaml.
+3. Write the robot's public key as `public_key` into `servers` in the PC's app.yaml.
+4. Write `security: true` and `key_file` into both, and start both again. With only one side on they do not attach.
+
+With security on, every App has a **key pair**, as with SSH, and the listening App lists who may attach.
+
+### Keys: one pair per App
+
+```bash
+srf key new secrets/robot.key    # on the machine it is for; prints the public key
+srf key show secrets/robot.key   # prints the public key again
+```
+
+- The **secret key** stays in that one file (one line, mode 600; the App refuses to start when others can read it). It is never sent, never copied to another machine, and never appears in logs, errors, `srf/apps`, parameters or on a command line. Keep `secrets/` out of git.
+- The **public key** (`srf-key:…`) is not a secret. It goes into the yaml of the other side.
+- The Apps of one machine and user can share one key file.
+
+```yaml
+# app.yaml of the robot
+network:
+  key_file: ../secrets/robot.key
+  security: true                             # off when not written. false: anyone may attach, the rest is not used
+  clients:                                   # who may attach. Empty: nobody
+    - {name: pc, public_key: "srf-key:…"}
+    - {name: "/srf_.*/", public_key: "srf-key:…"}                       # srf commands and viewers of that PC
+    - {name: viz, public_key: ["srf-key:…", "srf-key:…"]}               # the same App on two machines
+```
+```yaml
+# app.yaml of the PC
+network:
+  key_file: ../secrets/pc.key
+  security: true                                                        # on both sides, or they do not attach
+  servers:
+    - {host: 192.168.0.12, port: 9100, public_key: "srf-key:…"}         # the robot's
+  apps:                                                                 # Apps reached through others
+    pak: "srf-key:…"
+```
+
+- **The first line whose name fits decides.** `name` is one text or a list: `["viz", "/srf_.*/"]`. A name between slashes is a [regular expression](#choosing-apps--one-list) for the whole name. When the key is not one of that line's keys the App is refused, and lines further down are not tried. Put exact names above wide expressions; an exact name hidden by a line above it is an error at start.
+- `{name: "/.*/", public_key: …}` alone means: every App that has this key, whatever its name. That is one key for one machine, and one line of yaml.
+- **To throw an App out**, delete its line and restart the listening App. The others are not affected and nothing has to be copied around.
+- An unknown name and a wrong key look the same from outside. The reason is in the log of the listening App, with the public key the other side used. Compare that with `srf key show` on that machine before adding it; do not copy it from the log blindly.
+- A server whose key differs from the `public_key` written for it is refused, with both public keys in the log.
+- Command lines take `--key-file FILE` and `--server-key srf-key:…`.
+
+From making the keys to being attached:
+
+```mermaid
+sequenceDiagram
+  participant V as laptop
+  participant R as robot
+  Note over V,R: once: make a key on each side with srf key new<br/>the secret key stays in that machine's key_file
+  V-->>R: the laptop's public key goes into the robot's list (clients)
+  R-->>V: the robot's public key goes into the laptop's settings (servers)
+  Note over V,R: every time they attach
+  V->>R: my name, and proof that the key is mine
+  alt name and key match the list
+    R->>V: proof that I am that robot
+    Note over V,R: attached, encrypted from here on
+  else not in the list, or another key
+    R-xV: closes the connection
+    Note over R: its log says why
+    Note over V: log: closed without being accepted,<br/>check clients
+  end
+```
+
+### What is protected
+
 | Threat | SRF's response |
 |---|---|
-| Anyone connects and sends commands (`cmd_vel`) | **Token (optional)**: an App has one `token`. Whoever connects must know it, and it handles only what is confirmed with it, however many Apps it passed through ([below](#end-to-end-what-an-app-with-a-token-accepts)) |
-| An App in the middle changes, forges, repeats or redirects messages | A tag per receiving App over the sender, the topic or service, a number and the content |
-| Guessing the token from what goes over the network | Tokens have at least 32 characters (`openssl rand -hex 32` gives 64). The listening side shows no proof before the other side has |
-| Filling the log or the memory with false requests | An App keeps nothing for a request that does not prove the token. At most 64 half-open sessions, dropped after 5 s. The same complaint is logged once in 10 s |
-| Replaying an overheard response | A fresh 128-bit nonce per connection (`random_hex(16)`) — an old response doesn't match a new nonce |
-| Overhearing the token itself | Tokens and keys **never go over the network** — only HMAC results do |
-| Recovering the token from comparison timing (timing attack) | Constant-time comparison (`srf_engine::hash::equal`) |
-| Only one side sets a token and silently connects unauthenticated | A connection where only one side has a token is **rejected**, with the reason in the log of both Apps |
-| A different version misinterprets frames | Protocol version in hello; on mismatch, disconnect with a clear message |
+| Anyone connects and sends commands (`cmd_vel`) | `clients`: only listed Apps attach, and only what they sent is handled, however many Apps it passed through ([below](#end-to-end-what-an-app-with-clients-accepts)) |
+| A listed App (a phone) calls itself another one (`pc`) | The name belongs to its line's keys. The id an App uses is tied to the name it proved, so it cannot speak as another App's id either. Half of an id comes from the App's public key, and an App that attaches with an id that does not fit its key is refused |
+| A listed App announces an App that does not exist as `robot` | A call to `robot` goes to the one whose key is confirmed |
+| A listed App asks and never reads the answers | The connection is closed when 4096 control frames (or 16 MiB of them) wait |
+| A fake server at the robot's address | It cannot prove the robot's key: nothing is sent to it, not even this App's name |
+| Reading the network | A confirmed connection is encrypted (`encrypt`, on by default). Still visible: addresses, sizes and timing, the UDP beacon, and the name, id and public key in `__hello` |
+| Changing, dropping, repeating or reordering bytes on the way | The connection breaks, and is made again (with `encrypt`; see below for `encrypt: false`) |
+| Switching the encryption off on the way | Both hellos are part of what is proved. Different `encrypt` settings are refused, never lowered |
+| Recording today, stealing a key file later | The keys of each connection are made fresh and thrown away, so recordings stay closed |
+| A relay App changes, forges, repeats or redirects messages | A tag per receiving App over the sender, the topic or service, a number and the content |
+| Replaying a recorded connection or session | The one who opens must answer a fresh key of the other side before anything counts |
+| Filling the log or the memory with false requests | An App keeps nothing for a request from an App that is not listed. At most 64 half-open sessions per line, dropped after 5 s. The same complaint is logged once in 10 s |
 | Blowing up memory with a huge length | Frame length ≤ 32 MiB (`kMaxFrame`); a message put together from fragments, and an unpacked one, ≤ `max_message_size`. Memory grows with the bytes that have arrived, not with the length written in the header |
 | A slow peer blocks the publisher forever | Send-queue cap (4096 frames · 64 MiB) + frames that can't be dropped wait at most 2 s ([section 8](#8-send-scheduling--two-queues-per-peer)) |
 
-```mermaid
-sequenceDiagram
-  participant A as A (token=T)
-  participant B as B (token=T)
-  B->>A: hello (nonce = Nb)
-  A->>B: hello (nonce = Na)
-  A->>B: __auth proof("connect")   (T is never sent)
-  B->>B: compare in constant time — wrong: disconnect with "토큰이 맞지 않는다" (token mismatch)
-  B->>A: __auth proof("accept")
-```
+**What it does not do.** An App with security on logs the first two when it starts.
 
-**What it does not do yet**. An App with a token logs this when it starts.
-
-- **Camera images and point clouds can be forged** (`Image`, `PointCloud2`). They are sent only to Apps that know the token, but carry no tag, because hashing them costs too much with the hash used now. An App in the middle, or one that knows the sender's id, can put its own in their place. Every other topic, map and scan included, has a tag.
-- **Nothing is encrypted.** An App in the middle and anyone on the same network can read everything. On networks others can see (public Wi-Fi, the internet), use an encrypted path such as WireGuard, Tailscale or an SSH tunnel.
+- **A relay App reads everything it passes on.** Encryption is between neighbours: a router decrypts and encrypts again. Run it on a machine you trust.
+- **A relay App can change the content of camera images and point clouds** (`Image`, `PointCloud2`). Their tag covers who sent them, topic, number and time, but not the pixels or points, because hashing those costs too much. Between neighbours the encryption protects them. Every other topic, map and scan included, is covered whole.
 - **Dropping and delaying cannot be prevented.** A held-back velocity command dies by its `lifespan` ([QoS](README.md)); a number skipped in the sequence is accepted for one second only.
-- **Who knows the token is trusted fully**, and Apps that know the same token can pretend to be each other's App.
+- **Whoever has a key file is that App.** Apps that share a key, or a line, can pretend to be each other, id included. There are no permissions per topic, on purpose: security is per App, and a listed App may do everything.
 - App names, ids and links (`srf/apps`), topic and service names, and clock offsets are not confirmed.
-- An App **without** a token handles what anyone sends.
+- **With `encrypt: false`** the handshake still proves the keys, but the bytes after it are open. Someone on the network path can then do what a relay App can: read everything, change the content of images and point clouds, drop and delay, and announce false App names, links, topics and services. Forging a command, a call or a subscription is still not possible: those carry tags.
+- With `security: false` an App handles what anyone sends.
 
-### Tokens: one per listening App, in a file
+### End to end: what an App with `clients` accepts
 
-- An App has **one token of its own** (`PeerNetworkOptions::token`): what others must know to connect to it.
-- For **each server it connects to** it gives that server's token (`add_server(host, port, token)`). Two servers can have different tokens. Without one it connects unauthenticated; its own token is never used instead. A server that wants a token then refuses, and the log says so.
-- For **an App it reaches through others** it gives that App's token (`add_app("robot", token)`, `network.apps`).
-- A token is at least 32 characters long; a shorter one is an error.
+An App with security on handles only what comes, confirmed, from an App in that list: topics, subscriptions, services, actions and parameters, whether they come over a direct connection or through several other Apps. The relay Apps have keys and lists of their own, for who may attach to them, but cannot forge what they pass on.
 
-```bash
-mkdir -p secrets && (umask 077; openssl rand -hex 32 > secrets/token)     # make one (readable by you only, mode 600)
-```
-
-The App code reads it, either with `net::read_token_file(path)` or from `app.yaml` ([AppConfig](README.md#app-settings-appconfig-usually-configsappyaml)). A missing, empty, short or multi-line file is an error, never "no token". A file other users can read gives a warning. Command lines take `--token-file FILE`; there is no `--token` and no environment variable, because both can be read by others. The token itself never appears in logs, errors, `srf/apps` or parameters, only whether there is one. Keep `secrets/` out of git.
-
-To change a token: write the new file on the App it belongs to and restart it (its peers are cut off), then put the new token on each App that talks to it and restart those. An App reads its token files once, at start.
-
-### End to end: what an App with a token accepts
-
-The token is the door of the App it belongs to. An App **with** a token handles only what is confirmed with **that** token: topics, subscriptions, services, actions and parameters, whether they come over a direct connection or through several other Apps. The Apps in the middle do not need the token and cannot use it.
-
-| Robot (own token `T`) | |
+| Robot (with `clients`) | |
 |---|---|
-| receives a command or a call from an App that knows `T` | handled |
-| … from an App that does not | dropped; a call gets an error that says which setting is missing |
-| publishes a topic | sent only to subscribers that know `T` |
-| connects to a server with the **server's** token | that server can answer the robot's calls, and send topics the robot subscribed to *as that App's* (`subscribe(topic, callback, qos, net::app_named("center"))`). It cannot drive the robot: for that it needs `T`. An App that only shows things (a viewer) sets `receive_from_known_apps` and takes every topic of the Apps whose token it has |
+| receives a command or a call from a listed App | handled |
+| … from any other App | dropped; a call gets an error that says which setting is missing |
+| publishes a topic | sent only to listed subscribers |
+| connects to a server | that server can answer the robot's calls, and send topics the robot subscribed to *as that App's* (`subscribe(topic, callback, qos, net::app_named("center"))`). It cannot drive the robot: for that it must be in the robot's `clients`. An App that attaches in order to see and command (a viewer, a detector) sets `trust_known_apps` and exchanges topics with every App whose public key it has |
 
-So each App that commands a robot is given that robot's token:
+With a router in the middle there are three lists: the router's `clients` say who may attach to it, each robot's `clients` say who may command it, and the viewer's `apps` hold the robots' public keys.
 
-```yaml
-# app.yaml of the control center: its own door, and the keys of the robots
-network:
-  token_file: ../secrets/center.token
-  apps:
-    pak: ../secrets/pak.token            # every App named pak
-    "pak#e2a643": ../secrets/one.token   # only this one
-    "#e2a643": ../secrets/one.token      # only this one, whatever its name
-```
-
-> **Quote keys that start with `#`.** In YAML an unquoted `#e2a643: …` is a comment: the line disappears. When `apps` ends up empty, loading fails with an explanation, but one missing line among others is not noticed.
+> **Quote keys that start with `#`.** In YAML an unquoted `#e2a643: …` under `apps` is a comment: the line disappears. When `apps` ends up empty, loading fails with an explanation, but one missing line among others is not noticed.
 
 - Use names. An id changes each time that App starts.
-- When several entries fit one App: the token used to connect to it (`servers`) comes first, then `apps` with an id, then `apps` with only a name; among equals, the first.
-- When you give a token for an App that has none, or a wrong one, nothing is exchanged with it, and the log says why. It never falls back to unconfirmed messages.
+- When several entries fit one App: the public key used to connect to it (`servers`) comes first, then `apps` with an id, then `apps` with only a name; among equals, the first.
 
-**How it works.** For each App whose token it knows, an App opens a session, passed on by the Apps in the middle. It has the shape of TLS 1.3 with a pre-shared key: two fresh nonces, both ids and the token give both sides the proof that the other knows the token, and one key per direction. Every message then carries, for each receiving App, a session number, a sequence number and the first 16 bytes of HMAC-SHA256 over the kind, the topic or service name, the sequence number and the hash of the content (as the per-receiver MACs of DDS Security). Subscriptions travel inside the session, so an App without the token does not receive topics.
+**How it works.** Connections and sessions use the same handshake, `Noise_IK_25519_ChaChaPoly_SHA256` ([Noise Protocol Framework](https://noiseprotocol.org/noise.html), the pattern WireGuard builds on), put together from [libsodium](https://doc.libsodium.org/) functions and checked against a published test vector. For each App whose public key it knows, an App opens a session, passed on by the relay Apps; it gives one key per direction. Every message then carries, for each receiving App, a session number, a sequence number and the first 16 bytes of HMAC-SHA256 over the kind, the topic or service name, the sequence number and the hash of the content (as the per-receiver MACs of DDS Security). Subscriptions travel inside the session, so an App that is not listed does not receive topics.
 
 ```mermaid
 sequenceDiagram
-  participant V as viz (knows T)
-  participant H as App in the middle
-  participant R as robot (token T)
-  V->>H: open: nonce, proof
+  participant V as viz
+  participant H as relay App
+  participant R as robot (lists viz)
+  V->>H: open (to the robot's key)
   H->>R: (passed on)
-  R->>V: accept: nonce, proof
+  R->>V: accept (to viz's key)
   V->>R: my subscriptions + tag
   R->>V: scan + tag for viz
   V->>R: cmd_vel + tag for robot
@@ -279,8 +342,8 @@ sequenceDiagram
 
 - An App that restarts gets a new id, and the others open a new session by themselves within a second or two of seeing it. Messages of the old session are worthless.
 - Both sides repeat their subscriptions every 2 s. A session that is silent for 10 s is dropped.
-- Cost: hashing on this scale is about 15 ms per MB on a PC. `cmd_vel` takes some 10 µs per receiving App on each side. Apps without tokens pay nothing.
-- Code and tests: [`session.hpp`](../src/net/session.hpp), [`test_session.cpp`](../tests/test_session.cpp) (with a middle App that changes, strips, repeats and stores messages).
+- Cost of the tags: hashing on this scale is about 5 ms per MB on a PC. Encryption is about 1 ms per MB of what is really sent (after compression), once on each side, and twice in an App that relays. Measured with two Apps on one PC, 30 messages a second, share of one core: 60 kB that does not compress 0.7 % → 1.1 % (sender) and 0.2 % → 0.4 % (receiver); a 0.9 MB raw image and a 3.7 MB cloud cost 20–80 % (sender), nearly all of it encoding and compression, and encryption was lost in the noise (these were patterns that compress well: data that does not compress costs the 1 ms per MB above). Not measured on a Raspberry Pi. Apps with security off pay nothing.
+- Code and tests: [`noise.hpp`](../src/net/noise.hpp), [`session.hpp`](../src/net/session.hpp), [`test_noise.cpp`](../tests/test_noise.cpp), [`test_encryption.cpp`](../tests/test_encryption.cpp) (a wire that listens, changes and replays), [`test_session.cpp`](../tests/test_session.cpp) (a middle App that changes, strips, repeats and stores messages).
 
 ## 6. Wire format (byte level)
 
@@ -307,9 +370,9 @@ All integers are **little-endian**. Only **frames** flow over TCP.
 | 7 | `kFrameActionEvent` | action feedback/result | action event ([6.6](#66-action-events)) |
 | 8 | `kFramePeerFragment` | fragment of a large frame | fragment header + part of the original payload ([6.7](#67-fragments)) |
 | 9 | `kFramePeerTopicPacked` | **peer topic, compressed body** | QoS header + options + zstd frame ([6.2b](#62b-compressed-peer-topic-type-9)) |
-| 10 | `kFrameSession` | session with an App that has a token | u64 from · u64 to · u8 hops · u8 scheme (1) · u8 step (1 open · 2 accept · 3 subscriptions · 4 refuse) · content |
+| 10 | `kFrameSession` | session with an App that has `clients` | u64 from · u64 to · u8 hops · u8 scheme (2: Noise IK) · u8 step (1 open · 2 accept · 3 subscriptions · 4 refuse) · content |
 
-A topic or action event sent to **chosen Apps** (publishing to an App, or a topic of an App with a token) has them in the topic field: `topic \0` + one `u64 app id` per receiver + one 28-byte tag per receiver (`u32 session · u64 number · 16 bytes`; number 0 = no tag). An App in the middle passes it only towards the Apps listed.
+A topic or action event sent to **chosen Apps** (publishing to an App, or a topic of an App with `clients`) has them in the topic field: `topic \0` + one `u64 app id` per receiver + one 28-byte tag per receiver (`u32 session · u64 number · 16 bytes`; number 0 = no tag). A relay App passes it only towards the Apps listed.
 
 The browser (WebSocket) uses the same definition minus `length` — the numbers are assigned in one place only ([`net_protocol.hpp`](../include/srf_engine/net/net_protocol.hpp))
 so they never collide.
@@ -331,7 +394,7 @@ so they never collide.
 
 ### 6.2b Compressed peer topic (type 9)
 
-Lossless, and on by default (`compression_level` 1). Used when the body is at least `compression_min_size` and the result is smaller. The QoS header stays in clear, so queues and Apps in the middle read it without unpacking.
+Lossless, and on by default (`compression_level` 1). Used when the body is at least `compression_min_size` and the result is smaller. The QoS header stays in clear, so queues and relay Apps read it without unpacking.
 
 ```
 ┌────────────────────┬──────────────┬──────────────────────┬──────────────────────────────────┐
@@ -344,8 +407,8 @@ Lossless, and on by default (`compression_level` 1). Used when the body is at le
 Point clouds and raw images are **rearranged** before zstd, so that it finds what repeats. The array inside the message is a row of records (a point: `point_step` bytes; a pixel: `step / width` bytes). Each word of a record is replaced by its difference from the same word of the record before (integers, so NaN and every other bit pattern survive), zigzag-folded, and then all first bytes are stored together, all second bytes, and so on. The bytes before the array and after its last whole record stay as they are. Word size: 4 for points, 2 for `16UC1` · `mono16`, 4 for `32FC1` · `64FC1`, 1 for `rgb8` and the like, and 1 when the record width is not a multiple of it.
 
 - Images whose `step` is 0 (`jpeg`: the bytes of a file, not pixels) are never compressed again. Depth images travel as plain `16UC1` inside this frame; the `16UC1;zlib` encoding is only for the browser and bags.
-- **An App in the middle does not unpack**: it passes the frame on as it came, and unpacks only what it keeps itself (topics it subscribes to, latched values) or what goes to a peer that has compression off.
-- One compression is shared by all peers a frame goes to. It runs on the publishing thread, outside the network's locks. (A frame that arrived uncompressed is compressed by the App in the middle when it passes it on.)
+- **A relay App does not unpack**: it passes the frame on as it came, and unpacks only what it keeps itself (topics it subscribes to, latched values) or what goes to a peer that has compression off.
+- One compression is shared by all peers a frame goes to. It runs on the publishing thread, outside the network's locks. (A frame that arrived uncompressed is compressed by the relay App when it passes it on.)
 - The receiver refuses a frame whose raw size is over `max_message_size` (256 MiB), whose options do not fit the message, or whose zstd checksum is wrong. Only that frame is dropped, with a warning; the link stays, because the sender may be an App far behind the peer.
 - Peers that say `pack=none` in their hello (`compression_level` 0) are sent type 3 instead.
 
@@ -381,12 +444,17 @@ The body shrinks to 52 % (cloud), 41 % (depth) and 54 % (colour). For a 3.7 MB c
 Kinds 20 (`DiagnosticStatus`), 21 (`PointCloud2`), 22 (`NavSatFix`), 23 (`CameraInfo`) and 24 (`nvblox_msgs/Mesh`) are SRF types too. Kinds 1~63 are reserved for SRF. **Register** your message **once** under a number in 64~255 and the network, bag and web all understand it (peers must use the same number):
 
 ```cpp
+#include "srf_engine/net/topic_codec.hpp"
+
 struct BatteryState { double voltage = 0; double percent = 0; };
 SRF_MESSAGE_NAME(BatteryState, "my_robot/BatteryState")
-srf_engine::net::register_topic_type<BatteryState>(
-    64,
-    [](srf_engine::net::RpcWriter& w, const BatteryState& m) { w.f64(m.voltage); w.f64(m.percent); },
-    [](srf_engine::net::RpcReader& r, BatteryState& m) { m.voltage = r.f64(); m.percent = r.f64(); return true; });
+
+void register_messages() {  // call it once, before the App is created
+  srf_engine::net::register_topic_type<BatteryState>(
+      64,
+      [](srf_engine::net::RpcWriter& w, const BatteryState& m) { w.f64(m.voltage); w.f64(m.percent); },
+      [](srf_engine::net::RpcReader& r, BatteryState& m) { m.voltage = r.f64(); m.percent = r.f64(); return true; });
+}
 ```
 
 Pass a fourth function, `to_json(std::string& out, const T&)`, to show the content in the viewers and `srf topic echo` and to export it from a bag. Use the field names of the message. A byte array is shown by size only, with `net::json_bytes(size)`: `"data": "<921600 bytes>"`, as the built-in `Image` and `PointCloud2` do.
@@ -399,8 +467,8 @@ A type without a codec **still works locally**; if a remote peer subscribes to t
 
 | topic | Content | When |
 |---|---|---|
-| `__hello` | `srf` / `version=` / `nonce=` / `auth=0\|1` / `name=` / `id=` (App id) / `pack=zstd\|none` (compression) | both sides, right after connecting |
-| `__auth` | proof of the token ([handshake](#handshake-sequence)) | after hello, when a token is used: first the connecting side, then the listening side |
+| `__hello` | `srf` / `version=` / `auth=0\|1` / `name=` / `id=` (App id) / `pack=zstd\|none` (compression) / `encrypt=0\|1` / `key=` (public key it claims, for the log; `__auth` proves it) | both sides, right after connecting |
+| `__auth` | the three handshake messages ([handshake](#handshake-sequence)) | after hello, when keys are used: connecting side, listening side, connecting side |
 | `__apps` | one `app id TAB name` per line | right after ready (before the lists below), and when a new App is heard of |
 | `__nodes` | one `app id TAB number TAB node TAB class` per line | right before ready (all that are known), and before the first frame with a new number. Passed on when new; a number once known is not changed. At most 16384 are kept, those of an App no longer reachable are dropped |
 | `__discover` | one `topic TAB type name` per line | right after ready, on request, and every 2 s if there are new topics |
@@ -408,7 +476,7 @@ A type without a codec **still works locally**; if a remote peer subscribes to t
 | `__pong` | the ping's text, then the receiver's system time when it arrived and when it answers (`sim` instead when the App runs on simulated time) | answer to `__ping`; gives the round trip and the clock offset |
 | `__clocks` | one `app id, offset, uncertainty, hops` per line | every 2 s: clock offsets of the Apps behind this one ([clock-sync.md](clock-sync.md)) |
 | `__discover_request` | (none) | when the latest topic list is needed |
-| `__subscribe` | one `topic TAB hops TAB app id` per line: the App that subscribes (including the original names from receive_remap). `srf/session` is in every list and gives the way to that App. An App with a token lists nothing else here | right after ready, and whenever subscriptions change |
+| `__subscribe` | one `topic TAB hops TAB app id` per line: the App that subscribes (including the original names from receive_remap). `srf/session` is in every list and gives the way to that App. An App with `clients` lists nothing else here | right after ready, and whenever subscriptions change |
 | `__services` | one `service TAB hops TAB app id` per line: the App that serves it | right after ready, and whenever services change |
 
 ### 6.5 RPC envelope
@@ -419,7 +487,7 @@ u32 payload_len · payload (request/response message) · str error ·           
 u8 hops · u64 target App (0 = any owner) · u64 calling App · u8 tag length (0 or 28) · tag
 ```
 
-`packed` = 1: the payload is a zstd frame, under the same two settings as topics ([6.2b](#62b-compressed-peer-topic-type-9)) but without the rearranging. A payload of 1 MiB or more is first tried on 64 KiB from its middle and sent as it is when that saves less than 3 % (PNG, archives). `max_message_size` limits the unpacked size on both sides, the tag covers the unpacked payload, and an App in the middle passes the payload on without unpacking it (it unpacks only for a peer that has compression off).
+`packed` = 1: the payload is a zstd frame, under the same two settings as topics ([6.2b](#62b-compressed-peer-topic-type-9)) but without the rearranging. A payload of 1 MiB or more is first tried on 64 KiB from its middle and sent as it is when that saves less than 3 % (PNG, archives). `max_message_size` limits the unpacked size on both sides, the tag covers the unpacked payload, and a relay App passes the payload on without unpacking it (it unpacks only for a peer that has compression off).
 
 Measured on one PC (`compression_level` 0 → 1): a 111 MB `surface.ply` shrinks to 62 % and takes 0.72 → 1.34 s, so it saves time on links slower than about 500 Mbit/s; a 110 KB `map.pgm` shrinks to 7 %; 42 MB of PNG takes 0.27 → 0.25 s (noise). Round trip of a small call: 20 B and 900 B unchanged (0.03 ms), 2 KB 0.03 → 0.07 ms, 20 KB 0.05 → 0.25 ms.
 
@@ -439,6 +507,23 @@ Only for frames larger than `fragment_threshold`. The receiver appends them in o
 
 ## 7. What gets sent — only subscribed topics
 
+The subscription goes first, then the messages, here through a relay App:
+
+```mermaid
+sequenceDiagram
+  participant R as robot
+  participant H as relay App
+  participant V as laptop
+  Note over R: no App subscribes:<br/>nothing is sent
+  V->>H: subscribe to scan
+  H->>R: subscribe to scan (for the laptop)
+  Note over R,V: from now on, each time the robot publishes scan
+  R->>H: scan, once
+  H->>V: passed on as it came
+```
+
+Inside the sending App:
+
 ```mermaid
 flowchart TD
   P["node calls publish(topic, msg, qos)"] --> L["deliver to subscribers in the same process<br/>(no copy)"]
@@ -452,13 +537,22 @@ flowchart TD
   E --> S["queue the same frame for each subscribed peer<br/>(shared, no copy)"]
 ```
 
+- **One copy per link.** An App that is reached over two links gets the message over one of them, the shortest. Of equally short ones the link that also carries other subscribers is taken, so that they share one frame ([two servers](#two-servers--one-copy-and-the-other-takes-over)).
 - **Free when nobody is watching**: with no subscribed peer, it doesn't even encode. Leave the camera on, and if no viewer is watching, network traffic is 0.
 - **Encode once, many peers**: the frame is shared via `shared_ptr` — ten peers still means one serialization.
 - **Peers whose list hasn't arrived yet** (before `__discover`) get it anyway — so values sent right after connecting aren't missed.
 - **Latched (TransientLocal)**: values that must reach late joiners, like the map, robot model and `tf_static`. The last frames, up to the publisher's depth,
   are remembered and resent **the moment a peer newly subscribes** to that topic. Topics where each publisher sends a different message, like `tf_static`, all stay within the depth.
-  A latched frame **relayed** from another peer is kept per sending peer and discarded when that peer disconnects, so a later subscriber never receives stale values of a robot that is gone. It is not replayed back to the peer that sent it.
+  Only the App that published a latched value keeps it, and sends it to each new subscriber, also through relay Apps. A late subscriber never receives values of a robot that is gone. What had already arrived is still delivered to the callback, also a command of an App that has just left (as in DDS); what gone Apps left waiting is limited to one queue depth for all of them together. With `KEEP_ALL` nothing is dropped.
+  When a link on the way to a subscriber breaks, the publisher sends its latched values again: over another link at once, otherwise when the subscriber is back (with security on within 2 s). It notices when the subscriber can no longer be reached over a neighbour, or only over more hops. An App that has them already drops them.
+  A latched message published `to` chosen Apps waits for those Apps; the depth counts for each choice by itself. An App that fits several choices may get only the newest of them.
 - **receive_remap**: the remote `cmd_vel` is received locally as `cmd_vel_teleop` (when subscribing, it asks for the original name).
+- **Latched, with security on**: also sent again when the publisher's own session with the subscriber opens. Until then the subscriber may have dropped them, not knowing yet that the publisher is on its list.
+- **The newest latched value stays**: while a large map is on its way to a new subscriber again, a newer one may overtake it. A value that comes after `depth` newer ones of the same node is dropped.
+- **What is not latched does not wait**: with security on, a message published before the two Apps have confirmed each other is lost, also with `KEEP_ALL` and also when `get_subscription_count()` is already 1.
+- **A service call right after connecting** waits until each directly connected App has sent its list of services, then goes out once or ends with `no peer serves`. An action goal sends its App's subscriptions first, so its feedback and result are not lost.
+- **With `executor_threads = 0`** callbacks run on the thread that reads the connection: a remote service called inside one never gets its answer and ends with a timeout. Give the `Context` threads, or call from another thread.
+- **With `security: false`**, an attached App can publish under another App's name with a high sequence number and so block that App's latched values. With security on it cannot.
 
 ## 8. Send scheduling — two queues per peer
 
@@ -489,9 +583,10 @@ The rules, one by one:
 | Rule | Why |
 |---|---|
 | **KEEP_LAST topics wait only up to the publisher's depth** — beyond that the oldest is dropped | Velocity commands (`QOS_COMMAND`, depth 1) send **only the latest**. Stale commands don't pile up on a slow link |
-| **Counted per topic** | `tf`, written by several publishers, doesn't overwrite itself across publishers |
+| **Counted per topic and sending App** | On a relay, `tf` of one robot doesn't push out that of another |
 | **Whole-queue cap of 4096 frames · 64 MiB** — when full, droppable frames (KEEP_LAST) go first, large queue first | Memory doesn't grow without bound when the peer is slow |
-| **Frames that can't be dropped (KEEP_ALL topics, RPC, control) make the publisher wait up to 2 s** — if there's still no room, drop and warn | Tries not to lose data, like ROS reliable KEEP_ALL, but a dead peer never blocks the publisher forever |
+| **Control frames (names, subscriptions, services) always get a place** | They go out once, when something changes. One that is lost would hide a service or a subscription for good. When 4096 of them (or 16 MiB) wait, the other side does not read: the connection is closed, and a new one starts with the full lists |
+| **Frames that can't be dropped (KEEP_ALL topics, RPC) make the publisher wait up to 2 s** — if there's still no room, drop and warn | Tries not to lose data, like ROS reliable KEEP_ALL, but a dead peer never blocks the publisher forever |
 | **Small frames are batched into one `sendmsg`** (only headers are gathered; payloads aren't copied) | Fewer system calls |
 | **Fast path**: if the queue is empty, the publishing thread writes directly, non-blocking. But within 20 µs of the last direct write, it goes to the queue (a burst is in progress) | Minimal latency for a single message, batching during bursts |
 | **Latched messages waiting to go out are never dropped for lack of room**, only replaced by a newer one of the same topic and App (also half sent); their bytes are not counted in the cap, since at most `depth` of each wait | A map, mesh or `robot_description` missed once does not come again |
@@ -500,7 +595,7 @@ The rules, one by one:
 | `TCP_NODELAY` · 1 s send timeout · `socket_send_buffer` (optional) | Nagle doesn't hold back small commands. A smaller kernel buffer means less waiting behind large data |
 
 Slow-link measurement (100 Mbps, camera at 10 fps): with fragmenting + a small socket buffer, command round-trip **p99 drops from 87 ms to 30 ms** (but the median goes from 0.15 to 19 ms).
-So it's off by default — turn it on for Wi-Fi robots.
+Measured in a container before the kernel limit above (`TCP_NOTSENT_LOWAT`) was there. Fragmenting is on by default now; only the small buffer (`socket_send_buffer`) is off.
 
 ## 9. Spreading across the fleet — relaying and loop prevention
 
@@ -534,12 +629,35 @@ flowchart LR
 ```
 
 This is how to keep a slow link (the robot's Wi-Fi) from carrying the same data once per viewer: **connect only one App to the robot, and
-connect the rest to that App.** If C is connected to both A and B, A sends to C directly too — the duplicate is dropped on arrival, but the
-Wi-Fi bandwidth is already spent.
+connect the rest to that App.** If C is connected to both A and B, A sends to C directly, not through B: each subscriber costs A's link one copy.
+
+### Two servers — one copy, and the other takes over
+
+```mermaid
+sequenceDiagram
+  participant R as robot
+  participant S1 as server 1
+  participant S2 as server 2
+  participant V as laptop
+  Note over R,V: robot and laptop are connected to both
+  R->>S1: scan, once
+  S1->>V: passed on
+  Note over S1: server 1 goes away
+  Note over R: the connection closes: change at once<br/>only silence: change after 1 to 3 s
+  R->>S2: scan, once
+  S2->>V: passed on
+```
+
+Apps may be connected to two servers S1 and S2 at once. What B publishes leaves B once and reaches Q once:
+
+- Viewer W is only on S2: Q and W are both served through S2, with one frame from B.
+- S1 goes away: B uses S2 as soon as it sees the connection close. A server that loses power closes nothing; a link that has been silent for 3 s (every link is asked every 2 s) is used only when there is no other. Messages sent into the dead link in between are lost, latched ones are sent again when the link breaks.
+- Measured on one PC, a topic at about 100 Hz: a server that closes, 110–180 ms of silence and nothing lost; a server that freezes (as without power), about 2 s of silence and 186–198 of about 890 messages lost. The same with `security` on and off. The 2 s can be anything from 1 to 3 s: it depends on when the server was last heard.
+- Test: [`tests/test_two_servers.cpp`](../tests/test_two_servers.cpp) counts the bytes on every link and the messages lost.
 
 ### What about loops? — exactly once
 
-When the links form a loop (A–B–C–A), the same message arrives by two paths. Relayed naively, it would **circle forever**. So every frame carries
+When the links form a loop (A–B–C–A), a message could arrive by two paths or **circle forever**. When a subscriber can be reached over two links the frame names its receivers and takes one path to each. While links and subscriptions are still changing a second copy can appear, so every frame also carries
 **the first publisher's ID (`origin`, a random 64-bit value per process) and a sequence number (`seq`)**:
 
 ```mermaid
@@ -558,9 +676,9 @@ sequenceDiagram
 ```
 
 - Each peer remembers **the latest 4096 sequence numbers** per origin (`kSeenPerOrigin`). Duplicates arriving later than that are assumed not to exist.
-- `PeerNetwork::duplicates_dropped()` reports how many were dropped. Without a loop it's 0; with one it grows, but **not without bound**.
+- `PeerNetwork::duplicates_dropped()` reports how many were dropped. It stays at 0 while the links stay as they are, in a loop too.
 - Test: [`net_peer_relay_chain_and_ring_deliver_once`](../tests/test_net.cpp) — in chain and ring, 3 messages arrive exactly
-  3 times in each process, the ring drops 6 copies, and the count stops growing afterwards.
+  3 times in each process, and nothing had to be dropped.
 - Only the same topic isn't sent back to the peer it came from — **replies and state** produced by that message do go to the sending peer
   (e.g. a `status` topic published after receiving a remote command).
 
@@ -568,7 +686,7 @@ sequenceDiagram
 
 ### Who may talk to whom — `relay`, `relay_filter`
 
-An App can join the Apps connected to it. That is off by default, because with several robots it is dangerous: one robot's `cmd_vel` drives the others. Two options of the App in the middle decide what it passes on:
+An App can join the Apps connected to it. That is off by default, because with several robots it is dangerous: one robot's `cmd_vel` drives the others. Two options of the relay App decide what it passes on:
 
 | `relay` | `relay_filter` | Passed on |
 |---|---|---|
@@ -579,34 +697,52 @@ An App can join the Apps connected to it. That is off by default, because with s
 - It covers topics, latched values, subscriptions, services, parameters and actions alike.
 - **What tells Apps apart always passes**, whatever the two options say: names and ids, the `srf/apps` topic and `srf/apps/<id>` service (topic lists, endpoints, links) and clock offsets. The options keep commands from mixing; they do not hide who is there.
 - The decision looks at the App that first published or called and the App that finally receives, not at the direct neighbours. So a chain of such Apps (viz – router – router – robot) works the same; every App in the chain needs the option that lets the pair through.
-- Entries are written like every App selection (below). An entry with an id stops matching when that App restarts; the log says so when no reachable App matches it.
-- An entry between slashes is a regular expression for the **whole** App name (`std::regex_match`, ECMAScript): `"/robot.*/"` lets `robot1` through but not `my-robot1`; for a part of a name write `"/.*viz.*/"`. An empty or wrong one, or one with a back-reference, stops the App at start with an error that quotes it. Names over 256 bytes never match one. An App whose name itself begins and ends with `/` is written as `"/\/name\//"`.
-- Only `relay_filter` takes a regular expression. Where a token or a receiver is chosen (`network.apps`, `to`, `from`) such text is just a name: Apps name themselves, so a wide match there would use a token with the wrong App.
+- The list is written like every [choice of Apps](#choosing-apps--one-list). An entry with an id stops matching when that App restarts; the log says so when no reachable App matches it.
 - It chooses routes, it is not security: names are what each App says about itself.
-- To run only such a middle App, without nodes or a screen: `srf app run router --relay-filter viz` ([srf command](https://github.com/dooboostore-robotics/srf/blob/main/docs/srf-cli.md)).
+- To run only such a relay App, without nodes or a screen: `srf app run router --relay-filter viz` ([srf command](https://github.com/dooboostore-robotics/srf/blob/main/docs/srf-cli.md)).
 - Tests: [`tests/test_app_select.cpp`](../tests/test_app_select.cpp).
 
-### Choosing an App — `name`, `name#id`, `#id`
+### Choosing Apps — one list
 
-| Text | Means |
+Wherever Apps are chosen, the choice is a **list**, and an App is chosen when **any** entry fits it. An empty list means all Apps.
+
+| Entry | Means |
 |---|---|
 | `pak` | every App named `pak` |
 | `pak#e2a643` | the App named `pak` whose id starts with `e2a643` |
 | `#e2a643` | the App whose id starts with `e2a643` |
+| `/pa.*/` | every App whose **whole** name fits the regular expression (`std::regex_match`, ECMAScript): `robot1` fits `/robot.*/`, `my-robot1` does not; for a part of a name write `/.*viz.*/` |
 
-- `net::parse_app(text)` reads it into an `AppFilter`, `net::app_tag(name, id)` writes it. They are the only reader and writer; `relay_filter`, the `srf` command and the viewers use them.
+```cpp
+node.publish("cmd_vel_teleop", twist, srf_engine::QOS_KEEP_ALL, srf_engine::net::AppFilter{"pa23", "/pa.*/"});   // pa23 fits twice and still gets it once
+node.subscribe<srf_engine::msgs::LaserScan>("scan", on_scan, srf_engine::QOS_SENSOR_DATA, srf_engine::net::AppFilter{"pak", "cam"});
+```
+
+| Where | More than one App fits |
+|---|---|
+| `publish(…, to)`, `subscribe(…, from)` | all of them, once each |
+| `relay_filter`, `network.clients` (`name`, without `#id`), `network.apps` | each is judged by itself |
+| `services().call(…, to)`, `send_goal(…, to)` | an error that names the candidates, because there can be only one answer. Also when two Apps have the same name: choose by id. An empty list takes the nearest App |
+| `cancel_all_goals(to)` | **all of them**: stopping is never held back. True when any App canceled something; Apps that could not be told are in the log. An empty list takes the nearest App |
+| `ClientGoalHandle::cancel()` | goes to the App that took the goal |
+
+- An entry is one text, never cut at commas: `"/a{1,3}/"` is one regular expression. A yaml list, a repeated option of the `srf` command and a repeated query parameter of the web viewer are lists too.
+- `net::AppFilter{"pak", "/pa.*/"}` reads the list, `net::parse_app(text)` one entry, and `net::app_tag(name, id)` writes one. An empty, unfinished (`"/pak"`) or wrong expression, or one with a back-reference, is an error that quotes it. Names over 256 bytes fit no expression.
+- **With security off a name is only what the App says about itself**, so a wide expression in `to` can pick an App you did not mean. With security on the names are proved.
+- `from` is judged where the message arrives: messages of other Apps still travel to this App and are dropped there.
+- When an App loses power and starts again, its old connection would make two Apps of one name. The listening App asks the old connection when a new one with the same name and key (security off: same address) arrives, and closes it after 1–2 s of silence. An App that answers stays.
 - The id is at least 6 hexadecimal digits. Shown ids have 6, more when two known Apps would look the same. A command whose id fits two Apps is refused with the candidates.
 - The id is new every time an App starts, so a written `name#id` stops matching after a restart. Use the name in files.
-- An App name cannot contain `#`: creating such a Context throws.
+- An App name cannot contain `#` or begin with `/`: creating such a Context throws.
 - In a shell and in YAML a `#` at the start of a word begins a comment: quote it (`'#e2a643'`).
-- `node.publish(topic, message, qos, to)` and `services().call<Req, Res>(name, request, to)` reach Apps behind a relay too: the frame carries the id of the receiver, and Apps in the middle pass it only towards that App.
+- `node.publish(topic, message, qos, to)` and `services().call<Req, Res>(name, request, to)` reach Apps behind a relay too: the frame carries the id of the receiver, and relay Apps pass it only towards that App.
 
 ### Which App and node sent it
 
 Every App has a name and an id:
 
 - `Context::name()`: `Options::name`, which is the same as `network.name`. Set either one and the other takes its value; if you set both, each keeps its own.
-- `Context::id()`: a random non-zero 64-bit value, made when the Context is created. It is the `origin` written into every topic frame, and relays keep it, so it always names the App that first published.
+- `Context::id()`: a non-zero 64-bit value, made when the Context is created: random, but with security on the last 8 of its 16 digits come from the App's public key and are the same at every start. It is the `origin` written into every topic frame, and relays keep it, so it always names the App that first published.
 
 Every hello carries `name=` and `id=`; a hello without a non-zero `id=` is rejected.
 
@@ -620,14 +756,14 @@ Every hello carries `name=` and `id=`; a hello without a non-zero `id=` is rejec
 - **Connected Apps**: `peer_network()->peers()` returns `{name, id, endpoint}` for each.
 
 ```cpp
-node.subscribe<msgs::Twist>("cmd_vel", [&](const msgs::Twist& cmd) {
+node.subscribe<srf_engine::msgs::Twist>("cmd_vel", [&](const srf_engine::msgs::Twist& cmd) {
   const auto from = srf_engine::net::message_origin();
   if (from.remote() && from.name != "teleop_viz") return;  // only this App, or local nodes
   drive(cmd);
 });
 ```
 
-The name, id, node and class are what the sender says about itself; every App on the network can read them, as it can the topic names. They are good for display, logs and guarding against mistakes. They are not authentication: a token proves only "someone who knows the token".
+The name, id, node and class are what the sender says about itself; every App on the network can read them, as it can the topic names. They are good for display, logs and guarding against mistakes. They are not authentication, except in an App with `clients`: there the name of a message's App is the one it proved with its key. Node and class are always just what the App says.
 
 ## 10. Services · actions · parameters (RPC)
 
@@ -653,13 +789,14 @@ sequenceDiagram
 - **Type safety**: request and response type names are sent along; if they don't match the receiver's service types, it returns a `service request type mismatch` error.
   If the response type isn't registered: `service response type is not registered`.
 - **Timeout**: `rpc_timeout_sec` (default 5 s) without a sign of life. While a large request or answer (over `fragment_threshold`) is on its way or queued, also between Apps behind a relay, the sending App tells the waiting one every 0.2 s and the count starts again; when the link stalls or breaks the call fails `rpc_timeout_sec` later. A request or answer over `max_message_size` is refused with that reason. Raise it for slow services like an LLM (`srf service call … --timeout 60`).
-  Late responses are silently dropped.
+  Late responses are silently dropped, and so are responses from another connection than the one the request went to.
+- **With security on only Apps whose public key is known are called** (`servers` or `network.apps`). When only others offer the service the call fails, naming the App and what to add; nothing is sent to it. The same goes for actions. A topic published `to` such an App is not sent either, and the log says so.
 - **Actions**: the same `ActionServer` / `ActionClient` API. On the network they travel as the `<action>/send_goal` and `<action>/cancel_goal` **services** +
   `<action>/_action/event` **event frames** (feedback, result). Each action name needs a registered codec (goal · feedback · result) to go remote.
 - **Parameters**: the standard parameter services such as `<node>/get_parameters` and `set_parameters` take the same path (the web viewer's parameter panel).
 - **Who called**: the request carries the calling App's id, so `message_origin()` in the handler names it also through relays.
 - **Routed through middle peers**: `__services` lists the App's own services (hop 0) **plus every service its other neighbours advertise**
-  (hop + 1), each with the owning App's id. A call goes to the neighbour with the fewest hops. A peer that receives a request for a service it
+  (hop + 1), each with the owning App's id. A call goes to the neighbour with the fewest hops. Only an App's own services and subscriptions may say hop 0, and a line with a hop outside 0–8 is ignored, so a connected App is always the nearest way to itself. A peer that receives a request for a service it
   doesn't host relays it toward the owner with a fresh request id, and maps the response back to the caller. So in `A ← B ← C`, C can call A's
   services, send goals to A's actions and set A's parameters.
 - **Action events** (feedback, result) carry `origin · seq` like topics, go only to subscribers and are relayed and deduplicated the same way.
@@ -674,7 +811,7 @@ sequenceDiagram
 |---|---|---|---|---|---|
 | Topic KEEP_LAST (sensors, commands) | subscribed peers | depth per topic, oldest dropped on overflow | yes (latest wins) | yes (once each via origin·seq) | don't get it |
 | Topic KEEP_ALL | subscribed peers | never dropped; when full, publisher waits up to 2 s | if the peer is blocked for over 2 s | yes | don't get it |
-| Latched topic (map, model, tf_static) | subscribed peers | same as KEEP_LAST | yes | yes | **resent** (depth frames) |
+| Latched topic (map, model, tf_static) | subscribed peers | newest `depth` of each App | only by a newer one | yes | **resent** (depth frames) |
 | Service request/response | the nearest peer advertising the service | never dropped (2 s wait) | timeout (5 s) | routed (up to 8 hops) | — |
 | Action goal/cancel | like services | | | routed | — |
 | Action feedback/result | subscribed peers | never dropped | | yes (once each via origin·seq) | — |
@@ -687,7 +824,8 @@ sequenceDiagram
 |---|---|
 | Protocol version (hello) | disconnect + "상대 vX, 이쪽 vY — 같은 srf 버전으로 빌드하라" (peer vX, local vY — build both with the same srf version) |
 | Any other frame before hello/auth | disconnect ("인증 전에 데이터를 보냈다" — sent data before authentication / "프로토콜 버전을 알리지 않았다" — did not announce a protocol version) |
-| Token settings match on both sides, HMAC is correct | disconnect |
+| Security on both sides or on neither, the same `encrypt`, name and key listed, each side proves its key | disconnect, with the reason in the log |
+| Every record of an encrypted connection opens with the next number | disconnect |
 | Frame length ≤ 32 MiB (`kMaxFrame`), or ≤ 4 KiB before ready; topic length fits inside the frame | drop that connection (read failure) |
 | Packed frame (type 9): size over `max_message_size`, options that do not fit the message, or zstd checksum mismatch | drop the frame, with a warning (a broken body is never delivered) |
 | Peer topic header at least 43 bytes | drop the frame |
@@ -705,7 +843,7 @@ flowchart TB
     ACC["accept thread<br/>(when host is set, poll 200 ms)"]
     CON["connect thread<br/>(one per server, reconnect 1 s after a drop)"]
     ANN["announce thread<br/>(UDP beacon, 1 s)"]
-    RPC["RPC worker<br/>(runs received service requests in order)"]
+    RPC["RPC worker<br/>(runs received service requests in order;<br/>app/* has one of its own)"]
     REAP["reaper<br/>(joins threads of dropped peers)"]
     subgraph per peer
       RD["read thread<br/>read frame → on_frame"]
@@ -723,17 +861,20 @@ flowchart TB
 
 | Name | Default | Meaning |
 |---|---|---|
-| `name` | `"srf"` | name carried in the beacon and hello (shown by `srf app list`). No `#` |
+| `name` | `"srf"` | name carried in the beacon and hello (shown by `srf app list`). No `#`, no `/` at the start |
 | `host` | `""` | address to listen on. Empty means incoming connections are not accepted (`"0.0.0.0"` = all interfaces) |
 | `port` | `0` | port to listen on. 0 means an ephemeral port (check with `port()`) |
-| `servers` | `[]` | servers to connect to, each with its own token: `add_server(host, port, token)`, or just `"host:port"` |
+| `servers` | `[]` | servers to connect to, each with its public key: `add_server(host, port, public_key)`, or just `"host:port"` |
 | `receive_remap` | `{}` | remote topic name → local name |
 | `relay` | `false` | join the Apps connected to this one: pass on topics, subscriptions, services and actions between them. Off, this App talks only to its direct peers. `srf app run router` and a viewer with `--peer-port` turn it on ([section 9](#who-may-talk-to-whom--relay-relay_filter)) |
-| `relay_filter` | `[]` | with `relay`: pass on only when the sending or the receiving App is in this list (`"viz"`, `"viz#e2a643"`, `"#e2a643"`, or a regular expression for the whole name: `"/robot.*/"`). Empty = all |
+| `relay_filter` | `[]` | with `relay`: pass on only when the sending or the receiving App is in this list ([how to write it](#choosing-apps--one-list)). Empty = all |
 | `rpc_timeout_sec` | `5.0` | how long to wait for a remote service without a sign of life; time in which a large request or answer is moving does not count |
-| `token` | `""` | this App's own token (32 characters or more): only what is confirmed with it is handled ([section 5](#end-to-end-what-an-app-with-a-token-accepts)) |
-| `apps` | `[]` | tokens of Apps reached through others: `add_app("pak", token)` |
-| `receive_from_known_apps` | `false` | for an App with a token that only shows things (the viewers set it): also receive topics confirmed only with the *sender's* token. Off, such topics reach only subscriptions that name the App |
+| `security` | not set (off) | `true`: every connection is confirmed by keys and only `clients` attach. `false`: anyone, unconfirmed, and the keys and lists below are not used. Not set: off, and an error when any of the security fields is written ([section 5](#5-security)) |
+| `secret_key` | `""` | this App's secret key, from `read_key_file(path)`. Needed with `security` as soon as there are `clients`, `servers` or `apps` ([section 5](#keys-one-pair-per-app)) |
+| `clients` | `[]` | who may attach and be heard, first fitting line wins: `add_client("pc", public_key)`. With `security: true`, empty = nobody ([section 5](#end-to-end-what-an-app-with-clients-accepts)) |
+| `encrypt` | `true` | with `security`: encrypt the connections. Both sides must agree |
+| `apps` | `[]` | public keys of Apps reached through others: `add_app("pak", public_key)` |
+| `trust_known_apps` | `false` | for an App that attaches in order to see and command (viewers, detectors): exchange topics with the Apps whose public key it has (`servers`, `apps`), also when they are not in its `clients`. Off, their topics reach only subscriptions that name the App, and this App's topics go only to its `clients`. Calling this App always needs `clients` |
 | `compression_level` | `1` (0 = off) | lossless compression of each topic body and each service request or answer on the link, as a zstd level ([6.2b](#62b-compressed-peer-topic-type-9)). A link where either side has 0 is not compressed in either direction |
 | `compression_min_size` | `1024` | topic, request and answer bodies smaller than this (bytes) are not compressed |
 | `fragment_threshold` | `128 * 1024` | frames larger than this are split into 64 KiB fragments. `0` = only what does not fit in one frame |
@@ -749,11 +890,17 @@ flowchart TB
 |---|---|
 | Robot doesn't show up | `srf app list` — are beacons arriving? Broadcasts don't cross subnets → give the address directly with `--robot host:port` |
 | "프로토콜 버전이 다르다" (protocol version differs) | build both sides from the same srf commit |
-| "서버가 토큰을 요구하는데 …" (the server wants a token) / "토큰이 맞지 않는다" (token mismatch) | give that server's token: `--token-file`, or `token_file` of that entry in `network.servers` |
-| "… 은 토큰이 있는 App 이다" (that App has a token), or its topics never arrive | give its token: `--token-file` when connecting to it directly, `network.apps` when it is behind another App |
+| "… 은 network.clients 에 없는 이름이다" (that name is not in network.clients) | on this App: add a line for it, after checking the public key in the message on that machine |
+| "… 의 키가 network.clients 의 N 째 줄과 다르다" (its key differs from line N) | the first line that fits the name has another key: correct it, or move an exact name above a wide expression |
+| "이 App 을 받지 않고 끊었다" (dropped us without accepting) | the other App does not list this one: its log has the reason |
+| "서버의 공개키가 적어 둔 것과 다르다" (the server's public key differs) | another App at that address, a new key file, or a fake. Compare with `srf key show` there |
+| "상대는 보안이 켜져 있는데 이쪽은 꺼져 있다" (the other side has security on, this side off), or the reverse | the same `network.security` on both sides; for the `srf` command and viewers give `--key-file` and `--server-key` |
+| "보안이 켜져 있고 clients 가 비어 아무도 붙을 수 없다" (security is on and clients is empty: nobody can attach) | write the Apps into `network.clients`, or `network.security: false` |
+| "암호화 설정이 다르다" (encryption settings differ) | the same `network.encrypt` on both sides |
+| "이쪽은 그 App 의 공개키를 모른다" / "… 의 공개키를 모른다: … 를 부르지 않았다" (this side does not know that App's public key; the call was not made), or its topics never arrive | `--server-key` / `servers` when connecting to it directly, `network.apps` when it is behind another App |
 | Topic doesn't arrive | `srf topic info -v <topic>`: who publishes, who subscribes, with which QoS, and what the subscriber dropped. Is it in `srf topic list --robot …`? Does my process **subscribe** to it? For a user type, is `register_topic_type` called on both sides (same kind)? Look for the "토픽 코덱이 없어" (no topic codec) warning in the log |
 | Stamps look old or from the future, TF between two PCs fails | the clocks differ: see `시계` on the viewer's Apps screen and [clock-sync.md](clock-sync.md) |
-| Works directly but not through an App in the middle | that App's `relay` / `relay_filter` (`srf app info <app>`) |
+| Works directly but not through a relay App | that App's `relay` / `relay_filter` (`srf app info <app>`) |
 | Service timeout | Does a chain of connected Apps reach the process hosting the server (`srf app graph` shows the links)? For slow services, `rpc_timeout_sec` / `--timeout` |
 | Robot Wi-Fi saturates with several viewers | Each directly connected subscriber gets its own copy. Connect one wired App to the robot and the viewers to it ([section 9](#subscriptions-propagate--the-robot-sends-once)) |
 | Commands are slow (together with a camera) | Is `fragment_threshold` switched off (`0`)? Off Linux, also set `socket_send_buffer` |
@@ -773,21 +920,24 @@ flowchart TB
 | QoS propagation | depth · latch · lifespan · deadline in every frame | endpoint matching (silently no data on mismatch) |
 | Spreading across devices | relay + once-only via (origin, seq) | every participant connects directly to every other (N² connections) |
 | Version mismatch | clear error right after connecting | silently incompatible |
-| Access control | one token per App, confirmed end to end | SROS2 (certificates, permissions XML) |
-| Encryption | none (run over a VPN) | possible with SROS2 |
+| Access control | off by default. On: a key pair per App and a list of who may attach, confirmed end to end | SROS2 (certificates, permissions XML) |
+| Encryption | between neighbours, with security on | possible with SROS2 |
 
-Inter-process round-trip (64 B) measured on the same machine in the same container is **SRF 54 µs vs ROS 2 245 µs**; lossless throughput (1 KiB) is
-**0.97 M msg/s vs 0.002 M msg/s**.
+Inter-process round-trip (64 B) measured on the same machine in the same container (Docker on a Mac, ROS 2 Lyrical, 2026-11-28) is **SRF 55 µs vs ROS 2 226 µs**; lossless throughput (1 KiB) is
+**0.90 M msg/s vs 0.002 M msg/s**.
 
 ## 17. Limitations
 
-- **No encryption**, and images and point clouds can be forged ([section 5](#5-security)). On public networks, run over a VPN or SSH tunnel.
+- **No encryption with `security: false`**, and a relay App can read what it passes on and change images and point clouds ([section 5](#5-security)).
 - **One message ≤ `max_message_size`** (256 MiB before packing). Publish it whole; the network splits it and puts it together. Each App on the way holds a latched message packed (a map of 4.8 M triangles: 34 MB). What could not be sent is counted: `lost` of each link in the graph, and `network/lost` on `diagnostics` (WARN when it grew).
 - **Strings inside messages** are `u16 length + bytes`; from 65535 bytes on, `u16 0xFFFF + u32 length + bytes` (`rpc_codec.hpp`). Peers built before this format cannot read such long strings.
 - **Listens on IPv4** (listen socket is AF_INET). The connecting side can reach IPv6 addresses via `getaddrinfo`.
 - **Beacons are broadcast** — visible only on the same subnet. For other networks, give the address directly.
 - **At most 8 hops** (`kMaxHops`) for subscriptions, services and relayed requests.
 - **No automatic topology** — each App connects where it is told (`servers`, `--robot auto` picks the robot itself). Keeping a slow link to one copy per topic is up to how Apps are connected ([section 9](#subscriptions-propagate--the-robot-sends-once)).
+- **An App on the list of a relay can offer itself as a way to others.** It cannot forge or change what passes (except images and point clouds), but it can read it or let it disappear. A directly connected App is always reached directly, unless its link has been silent for 3 s and another way is offered.
+- **A connection that breaks unnoticed behind a relay**: when a subscriber comes back to the relay before the relay has seen the old connection die (1–2 s), a latched value published in that time may not reach it until the next one. The same goes for a break between two relays when another way of the same length takes over: the publisher sees no difference.
+- **Names are kept**: an App remembers the names of the last 4096 Apps it heard of (each start counts) until it is restarted; later ones show their id only.
 - **Duplicate-detection window of 4096** — an extremely late copy that hasn't returned while one origin advances 4096 sequence numbers may be received again (this doesn't happen with real-world loop latencies).
 
 ---

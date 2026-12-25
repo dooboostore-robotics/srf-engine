@@ -18,7 +18,7 @@ bool read_cloud(const msgs::PointCloud2& cloud, std::vector<std::array<float, 3>
 msgs::PointCloud2 make_cloud(const std::vector<std::array<float, 3>>& points, const std::vector<std::array<std::uint8_t, 3>>& colors,
                                          const std::string& frame_id, double stamp);
 
-// 점마다 그 점을 본 센서 자리 (vp_x · vp_y · vp_z FLOAT32, 클라우드 좌표 — PCL PointWithViewpoint): 카메라 여럿을 합친 구름 (concatenate) 이 싣는다.
+// 점마다 그 점을 본 센서 자리 (vp_x · vp_y · vp_z FLOAT32, 클라우드 좌표 — PCL PointWithViewpoint): 카메라 여럿을 합친 구름 (point_cloud_merge) 이 싣는다.
 //   그 필드가 없으면 false (쓰는 쪽은 클라우드 원점을 센서 자리로 본다)
 bool read_viewpoints(const msgs::PointCloud2& cloud, std::vector<std::array<float, 3>>& viewpoints);
 // 점마다 vp_x · vp_y · vp_z 를 뒤에 붙인다 (point_step +12). viewpoints 는 점 수와 같아야 한다 (아니면 std::invalid_argument)

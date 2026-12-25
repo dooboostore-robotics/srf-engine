@@ -273,14 +273,15 @@ class ActionClient {
 
   ActionClient(Context& context, std::string name) : context_(context), name_(std::move(name)) {
     event_subscription_ = context_.topics().template subscribe<ActionEvent>(
-        name_ + "/_action/event", [this](const ActionEvent& event) { on_event(event); }, QOS_KEEP_ALL);
-    gone_ = context_.topics().on_origin_gone([open = open_](std::uint64_t app) {  // goal 을 받은 App 과 끊겼다: 결과가 오지 않으니 기다림을 끝낸다
+        name_ + "/_action/event", [this](const ActionEvent& event) { on_event(event); }, QOS_KEEP_ALL, events_);
+    gone_ = context_.topics().on_origin_gone([open = open_](std::uint64_t app) {  // goal 을 받은 App 과 끊겼거나 이 App 이 닫힌다 (0): 결과가 오지 않으니 기다림을 끝낸다
       std::vector<std::shared_ptr<Handle>> lost;
       {
         std::lock_guard<std::mutex> lock(open->mutex);
+        open->closing = open->closing || app == 0;
         for (auto it = open->goals.begin(); it != open->goals.end();) {
           if (it->second.server == 0) it->second.gone.push_back(app);  // 아직 받겠다는 답을 기다린다 — send_goal 이 견준다
-          if (it->second.server == app) lost.push_back(it->second.handle), it = open->goals.erase(it);
+          if (app == 0 || it->second.server == app) lost.push_back(it->second.handle), it = open->goals.erase(it);
           else ++it;
         }
       }
@@ -301,16 +302,19 @@ class ActionClient {
 
   [[nodiscard]] const std::string& name() const { return name_; }
 
-  // to: 이 App 의 서버로만 (로봇 여럿이 같은 액션을 낼 때). 비면 아무 서버나. 취소도 같은 서버로 간다
+  // to: 고른 App 의 서버로만 (로봇 여럿이 같은 액션을 낼 때 — 둘 이상 맞으면 std::invalid_argument). 비면 아무 서버나. 이 goal 의 취소는 goal 을 받은 App 에게 간다
   std::shared_ptr<ClientGoalHandle<Goal, Feedback, Result>> send_goal(const Goal& goal,
                                                                       FeedbackCallback feedback = {},
                                                                       const net::AppFilter& to = {}) {
     auto handle = std::make_shared<ClientGoalHandle<Goal, Feedback, Result>>(make_goal_id(), *this,
                                                                             std::move(feedback), to);
+    bool closing = false;
     {
       std::lock_guard<std::mutex> lock(open_->mutex);
-      open_->goals[handle->goal_id()].handle = handle;
+      closing = open_->closing;
+      if (!closing) open_->goals[handle->goal_id()].handle = handle;
     }
+    if (closing) throw ServiceNotFoundError("no server for action '" + name_ + "': this App is closing");  // 결과가 올 길이 없다
     try {
       const SendGoalResponse response =
           context_.services().template call<SendGoalRequest, SendGoalResponse>(
@@ -320,6 +324,7 @@ class ActionClient {
         handle->finish(ActionResult{GoalStatus::Rejected, std::any{}});
         return handle;
       }
+      handle->taken_by(response.server);
       bool lost = false;
       {
         std::lock_guard<std::mutex> lock(open_->mutex);
@@ -348,13 +353,33 @@ class ActionClient {
   }
 
   // 그 서버의 goal 을 모두 취소한다 — 다른 App 이 보낸 것까지 (rclcpp async_cancel_all_goals). 취소한 것이 있으면 true
-  bool cancel_all_goals(const net::AppFilter& to = {}) { return cancel({}, to); }
+  //   멈추는 쪽은 막지 않는다: 맞는 App 이 여럿이면 모두에게 한꺼번에 보내고 다 기다린다. 못 받은 App 은 로그에. to 가 비면 (이 스레드에 걸린 대상도 없으면) 가장 가까운 서버 하나
+  bool cancel_all_goals(const net::AppFilter& to = {}) {
+    const net::AppFilter chosen = to.any() ? net::detail::publish_target() : to;
+    const auto apps = chosen.any() ? std::set<std::uint64_t>{} : context_.services().owners(name_ + "/cancel_goal", chosen);
+    if (apps.size() < 2) return cancel({}, chosen);
+    std::vector<std::future<bool>> answers;
+    for (const auto app : apps) {
+      answers.push_back(std::async(std::launch::async, [this, app] {
+        try {
+          return cancel({}, net::app_id(app));
+        } catch (const std::exception& error) {
+          system_log(LogLevel::Warn, "srf.action", "'%s' 의 취소를 '%s' 이 받지 못했다: %s", name_.c_str(), net::app_tag(net::app_name(app), app).c_str(), error.what());
+          return false;
+        }
+      }));
+    }
+    bool canceled = false;
+    for (auto& answer : answers) canceled = answer.get() || canceled;
+    return canceled;
+  }
 
   void shutdown() {
     if (stopping_.exchange(true)) {
       return;
     }
     event_subscription_.cancel();
+    while (!events_->wait_running(2.0)) system_log(LogLevel::Warn, "srf.action", "'%s' 를 끝내려고 도는 콜백이 끝나기를 기다린다", name_.c_str());  // 콜백이 이 client 와 부른 쪽의 것을 만진다
     gone_.reset();
     std::deque<std::shared_ptr<ClientGoalHandle<Goal, Feedback, Result>>> pending;
     {
@@ -381,6 +406,7 @@ class ActionClient {
     };
     std::mutex mutex;
     std::unordered_map<std::string, Item> goals;
+    bool closing = false;  // 이 App 이 닫힌다
   };
 
   void forget(const std::string& goal_id) {
@@ -424,6 +450,7 @@ class ActionClient {
   std::string name_;
   std::shared_ptr<Open> open_ = std::make_shared<Open>();
   std::shared_ptr<const detail::OriginGone> gone_;
+  std::shared_ptr<Strand> events_ = std::make_shared<Strand>(context_.executor());
   Subscription<ActionEvent> event_subscription_;
   std::atomic<bool> stopping_{false};
 };
@@ -451,7 +478,8 @@ class ClientGoalHandle : public std::enable_shared_from_this<ClientGoalHandle<Go
     return future_.get();
   }
 
-  bool cancel() { return client_.cancel(goal_id_, to_); }
+  bool cancel() { return client_.cancel(goal_id_, server_ != 0 ? net::app_id(server_) : to_); }
+  void taken_by(std::uint64_t server) { server_ = server; }  // goal 을 받은 App
 
   void finish(ActionResult result) {
     status_.store(result.status);
@@ -465,6 +493,7 @@ class ClientGoalHandle : public std::enable_shared_from_this<ClientGoalHandle<Go
   ActionClient<Goal, Feedback, Result>& client_;
   FeedbackCallback feedback_;
   net::AppFilter to_;
+  std::atomic<std::uint64_t> server_{0};
   std::atomic<GoalStatus> status_{GoalStatus::Accepted};
   std::promise<ActionResult> promise_;
   std::shared_future<ActionResult> future_ = promise_.get_future();

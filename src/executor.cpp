@@ -132,13 +132,13 @@ void Executor::worker_loop() {
   }
 }
 
-void Strand::post(std::function<void()> task) {
+void Strand::post(std::function<void()> task, const std::string* what) {
   if (!task) {
     return;
   }
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    queue_.push_back(std::move(task));
+    queue_.emplace_back(std::move(task), what);
     if (running_) {
       return;  // 지금 실행 중인 drain이 이어서 처리한다
     }
@@ -159,17 +159,16 @@ bool Strand::waiting() const {
   return !queue_.empty();
 }
 
-thread_local const Strand* Strand::running_strand_ = nullptr;
-
-bool Strand::try_run(const std::function<void()>& task) {
+bool Strand::try_run(const std::function<void()>& task, const std::string* what) {
   {
     std::lock_guard<std::mutex> lock(mutex_);
     if (running_) {
       return false;
     }
     running_ = true;
+    runner_ = std::this_thread::get_id();
+    running_what_ = what;
   }
-  running_strand_ = this;
   try {
     task();
   } catch (const std::exception& error) {
@@ -177,12 +176,11 @@ bool Strand::try_run(const std::function<void()>& task) {
   } catch (...) {
     system_log(LogLevel::Error, "srf.executor", "strand task failed: unknown exception");
   }
-  running_strand_ = nullptr;
   {
     std::lock_guard<std::mutex> lock(mutex_);
+    ended_locked();
     if (queue_.empty()) {
       running_ = false;
-      idle_cv_.notify_all();
       return true;
     }
   }
@@ -202,16 +200,16 @@ void Strand::drain() {
       std::lock_guard<std::mutex> lock(mutex_);
       if (queue_.empty()) {
         running_ = false;
-        idle_cv_.notify_all();
         return;
       }
       if (!first && executor_.waiting() && executor_.yield([self = shared_from_this()] { self->drain(); })) {
         return;  // running_ 은 그대로: 이 줄은 아직 실행 중이다
       }
-      task = std::move(queue_.front());
+      task = std::move(queue_.front().first);
+      runner_ = std::this_thread::get_id();
+      running_what_ = queue_.front().second;
       queue_.pop_front();
     }
-    running_strand_ = this;
     try {
       task();
     } catch (const std::exception& error) {
@@ -219,21 +217,25 @@ void Strand::drain() {
     } catch (...) {
       system_log(LogLevel::Error, "srf.executor", "strand task failed: unknown exception");
     }
-    running_strand_ = nullptr;
+    std::lock_guard<std::mutex> lock(mutex_);
+    ended_locked();  // task 가 쥔 이름이 사라지기 전에
   }
 }
 
-bool Strand::wait_idle(std::optional<double> timeout_seconds) {
-  if (running_strand_ == this) {
-    return true;  // 콜백 안에서 자기 줄을 기다리면 교착
-  }
+std::string Strand::running_what() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return running_what_ ? *running_what_ : std::string();
+}
+
+void Strand::ended_locked() {
+  runner_ = {};
+  running_what_ = nullptr;
+  ended_cv_.notify_all();
+}
+
+bool Strand::wait_running(double timeout_seconds) {
   std::unique_lock<std::mutex> lock(mutex_);
-  const auto idle = [this] { return queue_.empty() && !running_; };
-  if (!timeout_seconds) {
-    idle_cv_.wait(lock, idle);
-    return true;
-  }
-  return idle_cv_.wait_for(lock, std::chrono::duration<double>(*timeout_seconds), idle);
+  return ended_cv_.wait_for(lock, std::chrono::duration<double>(timeout_seconds), [this] { return runner_ == std::thread::id{} || runner_ == std::this_thread::get_id(); });
 }
 
 }  // namespace srf_engine

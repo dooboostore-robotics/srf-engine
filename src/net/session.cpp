@@ -3,13 +3,16 @@
 #include <algorithm>
 #include <cstring>
 #include <iterator>
+#include <stdexcept>
 #include <utility>
+
+#include "srf_engine/net/origin.hpp"
 
 namespace srf_engine::net {
 
 namespace {
-constexpr std::uint8_t kScheme = 1;       // 확인 방식 번호. 다른 번호는 받지 않는다 (낮추라는 요청도)
-constexpr std::size_t kNonce = 32;        // random_hex(16)
+constexpr std::uint8_t kScheme = 2;  // 확인 방식 번호 (1: 토큰, 2: Noise_IK). 다른 번호는 받지 않는다 (낮추라는 요청도)
+constexpr std::size_t kEcho = 32;  // Open 의 앞머리 (일회용 공개키): 거절이 되돌린다
 constexpr const char* kListChannel = "list";
 enum class Step : std::uint8_t { Open = 1, Accept = 2, List = 3, Refuse = 4 };
 
@@ -20,12 +23,83 @@ std::string u64_text(std::uint64_t value) {
   return out;
 }
 std::string mac(const std::string& key, const std::string& label, const std::string& text) { return bytes(hash::hmac_sha256(key, label + '\0' + text)); }
+std::string about_session(std::uint64_t opener, std::uint64_t accepter) {
+  const auto digest = digest_of({"srf session", {reinterpret_cast<const char*>(&kScheme), 1}, u64_text(opener), u64_text(accepter)});
+  return bytes(digest);
+}
+std::string text_of(const Handshake::Bytes& data) { return {data.begin(), data.end()}; }
+std::string view_of(const Key& key) { return {key.begin(), key.end()}; }
 Sessions::Bytes message(Step step, const std::string& text = {}) {
   Sessions::Bytes out{kScheme, static_cast<std::uint8_t>(step)};
   out.insert(out.end(), text.begin(), text.end());
   return out;
 }
 }  // namespace
+
+std::optional<std::regex> parse_name_regex(const std::string& text, const std::string& where) {
+  if (text.empty() || text.front() != '/') return std::nullopt;
+  if (text.size() < 2 || text.back() != '/') throw std::invalid_argument(where + " '" + text + "' — '/' 로 시작하면 regex 다: '/' 로 닫는다");
+  if (text.size() == 2) throw std::invalid_argument(where + " '" + text + "' — regex 가 비었다 (모든 App 은 \"/.*/\")");
+  auto flags = std::regex::ECMAScript | std::regex::optimize;
+#ifdef __GLIBCXX__
+  flags |= std::regex_constants::__polynomial;  // 이름은 상대가 보내는 글이다: "(a+)+b" 같은 regex 에도 지수 시간이 걸리지 않게 (역참조는 오류). libc++ 는 스스로 멈춘다 (error_complexity)
+#endif
+  try {
+    return std::regex(text.substr(1, text.size() - 2), flags);
+  } catch (const std::regex_error& error) {
+    throw std::invalid_argument(where + " '" + text + "' — regex 가 잘못됐다: " + error.what());
+  }
+}
+
+bool fits(const std::string& name, const std::regex& regex) {
+  if (name.empty() || name.size() > kMaxMatchedName) return false;
+  try {
+    return std::regex_match(name, regex);
+  } catch (const std::regex_error&) {
+    return false;
+  }
+}
+
+std::string shown(const std::string& name) {
+  std::string out = name.substr(0, kMaxMatchedName);
+  std::replace_if(out.begin(), out.end(), [](unsigned char c) { return c < 0x20 || c == 0x7f; }, '?');
+  return out;
+}
+
+Door::Door(const std::vector<PeerClient>& clients) {
+  for (const auto& client : clients) {
+    const std::string where = "clients[" + std::to_string(lines_.size()) + "]";
+    if (client.names.empty() || std::count(client.names.begin(), client.names.end(), "") != 0) throw std::invalid_argument(where + " 의 이름이 비었다");
+    if (client.public_keys.empty()) throw std::invalid_argument(where + " '" + client.names.front() + "' 의 공개키가 없다");
+    Line line;
+    for (const auto& key : client.public_keys) line.keys.push_back(parse_public_key(key, where + " '" + client.names.front() + "'"));
+    for (const auto& name : client.names) {
+      line.names.push_back({name, parse_name_regex(name, where)});
+      if (line.names.back().regex) continue;
+      check_app_name(name);
+      if (const std::size_t above = line_of(name); above < lines_.size())
+        throw std::invalid_argument(where + " '" + name + "' 은 쓰일 일이 없다: 위의 '" + lines_[above].names.front().text + "' 이 먼저 맞는다 — 정확한 이름을 위로 옮긴다 (키가 여럿이면 한 줄에)");
+    }
+    lines_.push_back(std::move(line));
+  }
+}
+
+std::size_t Door::line_of(const std::string& name) const {
+  return static_cast<std::size_t>(std::find_if(lines_.begin(), lines_.end(), [&](const Line& line) {
+    return std::any_of(line.names.begin(), line.names.end(), [&](const Name& one) { return one.regex ? fits(name, *one.regex) : one.text == name; });
+  }) - lines_.begin());
+}
+
+std::optional<std::size_t> Door::admits(const std::string& name, const Key& key) const {
+  const std::size_t line = line_of(name);
+  if (line == lines_.size() || std::find(lines_[line].keys.begin(), lines_[line].keys.end(), key) == lines_[line].keys.end()) return std::nullopt;
+  return line;
+}
+
+std::string Door::refusal(const std::string& name, const Key& key) const {
+  const std::size_t line = line_of(name);
+  return "'" + shown(name) + (line == lines_.size() ? "' 은 network.clients 에 없는 이름이다" : "' 의 키가 network.clients 의 " + std::to_string(line + 1) + " 째 줄과 다르다") + " (그 App 이 댄 키: " + public_key_text(key) + " — 받아들이려면 그 기계에서 srf key show 로 나온 것과 같은지 먼저 본다)";
+}
 
 void write_seal(RpcWriter& writer, const Seal& seal) {
   writer.u32(seal.session);
@@ -47,32 +121,38 @@ hash::Sha256 digest_of(std::initializer_list<std::string_view> parts) {
   return hash::sha256(all);
 }
 
-Sessions::Sessions(std::uint64_t self, std::string token, std::function<double()> clock)
-    : self_(self), psk_(token.empty() ? std::string() : bytes(hash::hmac_sha256(token, "srf app"))), clock_(std::move(clock)) {}
-
-std::string Sessions::transcript(std::uint64_t opener, std::uint64_t accepter, const std::string& nonces) const {
-  return std::string(1, static_cast<char>(kScheme)) + u64_text(opener) + u64_text(accepter) + nonces;
+std::uint32_t key_mark(const Key& open) {
+  const auto digest = digest_of({"srf app id", view_of(open)});
+  return RpcReader(digest.data(), sizeof(std::uint32_t)).u32();
 }
 
-Sessions::Session Sessions::derive(const std::string& psk, bool mine, const std::string& transcript) const {
+Sessions::Sessions(std::uint64_t self, std::string name, const KeyPair& keys, const Door& door, std::function<double()> clock) : self_(self), name_(std::move(name)), keys_(keys), door_(door), clock_(std::move(clock)) {}
+
+bool Sessions::clashes(const std::deque<Session>& list, const std::string& peer) {
+  return std::any_of(list.begin(), list.end(), [&](const Session& s) { return s.confirmed && s.peer != peer; });
+}
+
+Sessions::Session Sessions::derive(const Handshake& noise, bool mine, std::string peer) const {
   Session session;
+  session.peer = std::move(peer);
   session.mine = mine;
   session.heard = clock_();
-  const std::string id = mac(psk, "session", transcript);
-  std::memcpy(&session.id, id.data(), sizeof(session.id));
-  const std::string opener = mac(psk, "key opener", transcript), accepter = mac(psk, "key accepter", transcript);
-  session.out = mine ? accepter : opener;
-  session.in = mine ? opener : accepter;
+  std::memcpy(&session.id, noise.hash().data(), sizeof(session.id));
+  const auto [out, in] = noise.split();
+  session.out = mac(view_of(out), "seal", {}), session.in = mac(view_of(in), "seal", {});  // Noise 의 키를 다른 셈 (HMAC) 에 바로 쓰지 않는다
   return session;
 }
 
-Sessions::Bytes Sessions::open(std::uint64_t app, const std::string& token) {
-  const std::string psk = bytes(hash::hmac_sha256(token, "srf app"));
+Sessions::Bytes Sessions::open(std::uint64_t app, const Key& remote, const std::string& expected) {
   std::lock_guard<std::mutex> lock(mutex_);
   auto& opening = opening_[app];
   // 답을 기다리는 동안은 같은 요청을 다시 낸다 — 매번 새로 만들면 왕복이 다시 여는 간격보다 긴 길에서는 답이 늘 늦는다
-  if (opening.psk != psk || clock_() - opening.at > kOpening) opening = {hash::random_hex(kNonce / 2), psk, clock_()};
-  return message(Step::Open, opening.nonce + mac(psk, "open", transcript(self_, app, opening.nonce)));
+  if (!opening.noise || opening.remote != remote || clock_() - opening.at > kOpening) {
+    opening = {remote, std::optional<Handshake>(std::in_place, true, keys_, remote, about_session(self_, app)), {}, {}, clock_()};
+    if (auto request = opening.noise->write(name_)) opening.request = std::move(*request);  // 나쁜 공개키면 빈 것: 상대가 거절한다
+  }
+  opening.expected = expected;
+  return message(Step::Open, text_of(opening.request));
 }
 
 Sessions::Received Sessions::receive(std::uint64_t from, const Bytes& body) {
@@ -82,37 +162,47 @@ Sessions::Received Sessions::receive(std::uint64_t from, const Bytes& body) {
   const std::string text(body.begin() + 2, body.end());
   const auto refuse = [&](Refusal why, const std::string& about) { out.reply = message(Step::Refuse, std::string(1, static_cast<char>(why)) + about); };
   if (step == Step::Open) {
-    if (text.size() != kNonce + 32 && body[0] == kScheme) return out;
-    const std::string nonce = text.substr(0, kNonce);
-    if (body[0] != kScheme) return refuse(Refusal::Scheme, nonce), out;
-    if (psk_.empty()) return refuse(Refusal::NoToken, nonce), out;
-    if (!hash::equal(text.substr(kNonce), mac(psk_, "open", transcript(from, self_, nonce)))) return refuse(Refusal::WrongToken, nonce), out;
-    const std::string mine = hash::random_hex(kNonce / 2), both = transcript(from, self_, nonce + mine);
-    Session session = derive(psk_, true, both);
+    const std::string echo = text.substr(0, kEcho);
+    if (body[0] != kScheme) return refuse(Refusal::Scheme, echo), out;
+    if (text.size() > kEcho + sizeof(Key) + 2 * kTagSize + kMaxMatchedName) return out;
+    Handshake noise(false, keys_, {}, about_session(from, self_));
+    const auto name = noise.read(body.data() + 2, body.size() - 2);
+    if (!name) return out.denied = "풀리지 않는 글이다: 상대가 이 App 의 공개키를 잘못 알고 있다 (이 App 의 것: " + public_key_text(keys_.open) + ")", refuse(Refusal::Denied, echo), out;
+    const auto line = door_.admits(*name, noise.remote());
+    if (!line) return out.denied = door_.refusal(*name, noise.remote()), refuse(Refusal::Denied, echo), out;
+    const auto accept = noise.write(name_);
+    if (!accept) return out;
+    Session session = derive(noise, true, *name);
+    session.line = *line;
+    const auto waits = [&](const Session& s) { return !s.confirmed && s.line == *line; };
     std::lock_guard<std::mutex> lock(mutex_);
     std::size_t waiting = 0;
-    for (const auto& [app, list] : sessions_) waiting += static_cast<std::size_t>(std::count_if(list.begin(), list.end(), [](const Session& s) { return !s.confirmed; }));
+    for (const auto& [app, list] : sessions_) waiting += static_cast<std::size_t>(std::count_if(list.begin(), list.end(), waits));
     if (waiting >= kMaxOpening) return out;
     auto& list = sessions_[from];
-    if (std::count_if(list.begin(), list.end(), [](const Session& s) { return !s.confirmed; }) >= static_cast<std::ptrdiff_t>(kMaxPerApp)) {
-      list.erase(std::next(std::find_if(list.rbegin(), list.rend(), [](const Session& s) { return !s.confirmed; })).base());  // 가장 오래 기다린 것
+    if (clashes(list, *name)) return out.denied = "'" + shown(*name) + "' 이 다른 이름의 App 이 쓰는 id 로 붙으려 한다", out;
+    if (std::count_if(list.begin(), list.end(), waits) >= static_cast<std::ptrdiff_t>(kMaxPerApp)) {
+      list.erase(std::next(std::find_if(list.rbegin(), list.rend(), waits)).base());  // 가장 오래 기다린 것
     }
     list.push_front(std::move(session));
-    out.reply = message(Step::Accept, nonce + mine + mac(psk_, "accept", both));
+    out.reply = message(Step::Accept, text_of(*accept));
     return out;
   }
   if (body[0] != kScheme) return out;
   if (step == Step::Accept) {
-    if (text.size() != 2 * kNonce + 32) return out;
     std::lock_guard<std::mutex> lock(mutex_);
     const auto found = opening_.find(from);
-    if (found == opening_.end() || !hash::equal(text.substr(0, kNonce), found->second.nonce)) return out;
-    const std::string both = transcript(self_, from, text.substr(0, 2 * kNonce));
-    if (!hash::equal(text.substr(2 * kNonce), mac(found->second.psk, "accept", both))) return out;
-    Session session = derive(found->second.psk, false, both);
-    session.confirmed = true;
-    opening_.erase(found);
+    if (found == opening_.end() || !found->second.noise) return out;
+    Handshake noise = *found->second.noise;  // 복사: 지어낸 답이 기다리는 것을 망치지 못하게
+    const auto read = noise.read(body.data() + 2, body.size() - 2);
+    if (!read || read->size() > kMaxMatchedName) return out;
+    const std::string& name = *read;
     auto& list = sessions_[from];
+    if ((!found->second.expected.empty() && name != found->second.expected) || clashes(list, name)) return out.denied = "'" + shown(found->second.expected) + "' 의 공개키로 연 App 이 다른 이름 '" + shown(name) + "' 을 댄다", out;
+    Session session = derive(noise, false, name);
+    session.confirmed = true;
+    detail::remember_app(from, name, true);
+    opening_.erase(found);
     list.push_front(std::move(session));
     int kept = 0;  // 앞의 것 몇은 남긴다: 상대가 그 키로 이미 보낸 것이 오는 중이다
     list.erase(std::remove_if(list.begin(), list.end(), [&](const Session& s) { return !s.mine && ++kept > 4; }), list.end());
@@ -143,8 +233,8 @@ Sessions::Received Sessions::receive(std::uint64_t from, const Bytes& body) {
       if (const auto* session = find(from, id); session != nullptr && !session->mine) out.refused = why;
       return out;
     }
-    const auto found = opening_.find(from);  // 내가 보낸 요청의 nonce 를 되돌려야 한다 (길 밖의 App 이 거짓 거절을 지어내지 못하게)
-    if (found == opening_.end() || text.substr(1) != found->second.nonce) return out;
+    const auto found = opening_.find(from);  // 내가 보낸 요청의 앞머리를 되돌려야 한다 (길 밖의 App 이 거짓 거절을 지어내지 못하게)
+    if (found == opening_.end() || text.substr(1) != text_of(found->second.request).substr(0, kEcho)) return out;
     opening_.erase(found);
     out.refused = why;
   }
@@ -212,6 +302,7 @@ Trust Sessions::verify(std::uint64_t app, const std::string& channel, const hash
   if (session == nullptr) return Trust::None;
   const std::string tag = mac(session->in, channel, u64_text(seal.number) + bytes(digest));
   if (!hash::equal({tag.data(), seal.tag.size()}, {reinterpret_cast<const char*>(seal.tag.data()), seal.tag.size()})) return Trust::None;
+  if (!session->confirmed && clashes(sessions_[app], session->peer)) return Trust::None;
   const double now = clock_();
   if (session->received.size() >= kMaxChannels && session->received.count(channel) == 0) return Trust::None;
   auto& lane = session->received[channel];
@@ -227,6 +318,7 @@ Trust Sessions::verify(std::uint64_t app, const std::string& channel, const hash
   session->heard = now;
   const bool mine = session->mine;
   if (!session->confirmed) {
+    detail::remember_app(app, session->peer, true);  // 이 메시지를 처리하기 전에: 이름은 소문이 아니라 키가 정한다
     session->confirmed = true;  // 여는 쪽이 정말 키를 안다. 이보다 앞서 연 것 중 바로 앞의 하나만 남긴다 (그 키로 보낸 것이 오는 중이다)
     auto& list = sessions_[app];
     int kept = 0;

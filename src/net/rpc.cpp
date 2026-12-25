@@ -288,12 +288,7 @@ std::vector<std::uint8_t> encode_action_event(const std::string& topic,
       return {};
     }
   }
-  if (event.has_result) {
-    result = codec->encode_result(event.result);
-    if (result.empty()) {
-      return {};
-    }
-  }
+  if (event.has_result && event.result.has_value()) result = codec->encode_result(event.result);  // 빈 것 = 결과 없이 끝났다 (중단 · 시작 전 취소): 끝났다는 것은 보낸다
   RpcWriter writer;
   writer.str(event.goal_id);
   writer.u8(event.has_feedback ? 1U : 0U);
@@ -336,12 +331,10 @@ std::optional<ActionEvent> decode_action_event(const std::string& topic,
     }
   }
   if (event.has_result) {
-    event.result = codec->decode_result(result, result_length);
-    if (!event.result.has_value()) {
-      return std::nullopt;
-    }
+    if (result_length > 0) event.result = codec->decode_result(result, result_length);
   }
   event.status = static_cast<GoalStatus>(reader.u8());
+  if (result_length > 0 && !event.result.has_value()) event.status = GoalStatus::Unknown;  // 못 읽은 결과 (버전이 다르다): 버리면 보낸 쪽이 끝없이 기다린다
   if (!reader.ok()) {
     return std::nullopt;
   }

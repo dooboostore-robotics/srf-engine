@@ -1,6 +1,7 @@
 #include <atomic>
 #include <chrono>
 #include <thread>
+#include <vector>
 
 #include "srf_engine/action.hpp"
 #include "srf_engine/context.hpp"
@@ -63,6 +64,55 @@ SRF_TEST(action_cancel_all_goals_stops_goals_of_other_clients_and_queued_ones) {
   CHECK(running->result(5.0).status == srf_engine::GoalStatus::Canceled);
   CHECK(queued->result(5.0).status == srf_engine::GoalStatus::Canceled);
   CHECK(ran.load() <= 1);  // 기다리던 것은 시작하지 않는다
+}
+
+// App 이 끝날 때 Context 가 먼저 닫힌다: 결과도 취소도 더는 안 간다 — 기다리는 쪽이 풀려야 노드가 없어진다
+SRF_TEST(action_waiting_ends_when_the_context_shuts_down) {
+  srf_engine::Context context;
+  StringServer server(context, "shutdown_test", [](srf_engine::ServerGoalHandle<srf_engine::msgs::String, srf_engine::msgs::String>& handle) {
+    while (!handle.is_cancel_requested()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    return srf_engine::msgs::String{"stopped"};
+  });
+  StringClient client(context, "shutdown_test");
+  const auto running = client.send_goal(srf_engine::msgs::String{"a"});
+  CHECK(running->result(0.05).status == srf_engine::GoalStatus::Accepted);
+  context.shutdown();
+  CHECK(running->result(1.0).status == srf_engine::GoalStatus::Unknown);
+}
+
+// 닫는 것과 겹쳐 보낸 goal: 답을 기다리던 것 · 받아들여진 것은 풀리고, 닫힌 뒤에 보낸 것은 보낼 때 예외다. 매달리는 것은 없다
+SRF_TEST(action_goals_sent_while_the_context_shuts_down_do_not_hang) {
+  for (int round = 0; round < 50; ++round) {
+    srf_engine::Context context;
+    StringServer server(context, "shutdown_race", [](srf_engine::ServerGoalHandle<srf_engine::msgs::String, srf_engine::msgs::String>& handle) {
+      while (!handle.is_cancel_requested()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      return srf_engine::msgs::String{"stopped"};
+    }, [&](const srf_engine::msgs::String&) {
+      std::this_thread::sleep_for(std::chrono::microseconds(200));  // 답을 기다리는 사이에 닫히는 때도
+      return true;
+    });
+    StringClient client(context, "shutdown_race");
+    std::atomic<int> sent{0}, stuck{0}, refused{0};
+    std::vector<std::thread> senders;
+    for (int i = 0; i < 4; ++i) {
+      senders.emplace_back([&] {
+        try {
+          for (;;) {
+            const auto goal = client.send_goal(srf_engine::msgs::String{"a"});
+            ++sent;
+            if (goal->result(5.0).status == srf_engine::GoalStatus::Accepted) ++stuck;
+          }
+        } catch (const srf_engine::ServiceNotFoundError&) {
+          ++refused;
+        }
+      });
+    }
+    std::this_thread::sleep_for(std::chrono::microseconds(100 * (round % 10)));
+    context.shutdown();
+    for (auto& sender : senders) sender.join();
+    CHECK_EQ(0, stuck.load());
+    CHECK_EQ(4, refused.load());
+  }
 }
 
 SRF_TEST(action_client_sends_goal_only_to_the_chosen_app) {

@@ -182,7 +182,7 @@ void SubscriptionBase::schedule() {
 void SubscriptionBase::post_drain() {
   auto task = [self = shared_from_this()] { self->drain(); };
   if (strand_) {
-    strand_->post(std::move(task));
+    strand_->post(std::move(task), &topic_);
   } else {
     executor_.post(std::move(task));
   }
@@ -196,7 +196,7 @@ bool SubscriptionBase::yield() {
   if (!strand_) {
     return executor_.yield(std::move(task));
   }
-  strand_->post(std::move(task));
+  strand_->post(std::move(task), &topic_);
   return true;
 }
 
@@ -251,7 +251,19 @@ TopicRegistry::TopicRegistry(Executor& executor) : executor_(executor), state_(s
 
 TopicRegistry::~TopicRegistry() { shutdown(); }
 
+void TopicRegistry::tell_closing() {
+  std::vector<std::shared_ptr<const detail::OriginGone>> listeners;
+  {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    if (std::exchange(state_->closing, true)) return;
+    for (const auto& listener : state_->origin_gone)
+      if (auto live = listener.lock()) listeners.push_back(std::move(live));
+  }
+  for (const auto& listener : listeners) (*listener)(0);  // 이 App 이 닫힌다: 누구에게서도 더 오지 않는다
+}
+
 void TopicRegistry::shutdown() {
+  tell_closing();
   std::vector<std::shared_ptr<detail::SubscriptionBase>> subscribers;
   {
     std::lock_guard<std::mutex> lock(state_->mutex);

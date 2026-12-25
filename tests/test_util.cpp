@@ -18,6 +18,9 @@
 #include "srf_engine/util/yaml.hpp"
 #include "srf_engine/math.hpp"
 #include "test_framework.hpp"
+#include "test_keys.hpp"
+#include "srf_engine/net/keys.hpp"
+#include <functional>
 
 SRF_TEST(util_base64_round_trip) {
   CHECK_EQ(std::string("TWFu"), srf_engine::base64::encode(std::vector<std::uint8_t>{'M', 'a', 'n'}));
@@ -73,6 +76,8 @@ SRF_TEST(util_args) {
   CHECK_EQ(std::string("robot"), args.get("--name", "x"));
   CHECK_EQ(std::string("fallback"), args.get("--missing", "fallback"));
   CHECK((args.unknown() == std::vector<std::string>{"--extra"}));
+  const srf_engine::Args many(std::vector<std::string>{"--app", "pak", "word", "--app=/a{1,3}/", "--app"});
+  CHECK((many.values("--app") == std::vector<std::string>{"pak", "/a{1,3}/"} && many.values("--none").empty() && many.unknown() == std::vector<std::string>{"--app"}));
   const srf_engine::Args sub(std::vector<std::string>{"/scan", "-o", "out", "--loop", "/odom"}, {"--loop"});
   CHECK((sub.positional() == std::vector<std::string>{"/scan", "/odom"}));
   CHECK(sub.flag("--loop"));
@@ -276,52 +281,126 @@ SRF_TEST(util_app_config_lists_config_files) {
   CHECK_THROWS_AS(srf_engine::AppConfig::load((root / "nothing.yaml").string()), std::runtime_error);
 }
 
-// network 절: 토큰은 파일로만 (app.yaml 기준 경로)
-SRF_TEST(util_app_config_reads_tokens_from_files) {
-  const auto root = yaml_dir("tokens");
+// network 절: 비밀키는 파일로만 (app.yaml 기준 경로), 공개키는 글로
+SRF_TEST(util_app_config_reads_the_network_keys) {
+  const auto root = yaml_dir("keys");
   const auto load = [&](const std::string& text) {
     put(root / "configs" / "app.yaml", text);
     return srf_engine::AppConfig::load((root / "configs" / "app.yaml").string());
   };
-  put(root / "secrets" / "own", "s3cret-own-0123456789-0123456789-0123\n");
-  put(root / "secrets" / "viz", "s3cret-viz-0123456789-0123456789-0123  \r\n");
-  put(root / "secrets" / "empty", " \n");
-  put(root / "secrets" / "two", "a\nb\n");
-  put(root / "secrets" / "short", "s3cret\n");
-  const auto app = load("network:\n  token_file: ../secrets/own\n  servers:\n    - {host: 10.0.0.2, port: 9100, token_file: ../secrets/viz}\n    - host: 10.0.0.3\n");
-  CHECK_EQ(std::string("s3cret-own-0123456789-0123456789-0123"), app.token());
-  const auto servers = app.servers();
-  CHECK_EQ(std::size_t{2}, servers.size());
-  CHECK(servers.at(0).address == "10.0.0.2:9100" && servers.at(0).token == "s3cret-viz-0123456789-0123456789-0123");
-  CHECK(servers.at(1).address == "10.0.0.3:9000" && servers.at(1).token.empty());
-  CHECK(load("configs: {}\n").token().empty() && load("configs: {}\n").servers().empty() && srf_engine::AppConfig().token().empty());
+  const std::string pc = public_key("pc"), viz = public_key("viz");
+  std::filesystem::create_directories(root / "secrets");
+  const auto own = root / "secrets" / "own.key";
+  const std::string mine = srf_engine::net::create_key_file(own.string());
+  const auto app = load("network:\n  key_file: ../secrets/own.key\n  encrypt: false\n  clients:\n    - {name: pc, public_key: \"" + pc + "\"}\n    - name: \"/robot.*/\"\n      public_key:\n        - " + viz + "\n        - \"" + pc + "\"\n  servers:\n    - {host: 10.0.0.2, port: 9100, public_key: \"" + viz + "\"}\n    - host: 10.0.0.3\n  apps:\n    pak: " + viz + "\n    \"#e2a643\": " + pc + "\n");
   srf_engine::net::PeerNetworkOptions options;
-  load("network:\n  token_file: ../secrets/own\n  apps:\n    pak: ../secrets/viz\n    \"#e2a643\": ../secrets/own\n").add_network(options);
-  CHECK(options.token.rfind("s3cret-own", 0) == 0 && options.apps.size() == 2);
-  CHECK(options.apps.at(0).app == "pak" && options.apps.at(0).token.rfind("s3cret-viz", 0) == 0 && options.apps.at(1).app == "#e2a643");
-  // 따옴표 없는 '#id' 는 주석으로 사라진다: 조용히 넘어가지 않는다
-  CHECK_THROWS_AS(load("network:\n  apps:\n    #e2a643: ../secrets/own\n"), std::runtime_error);
-  // 못 읽거나 비었으면 인증 없음으로 넘어가지 않고 알린다. 오류에 토큰 값은 없다
-  for (const char* file : {"empty", "two", "short", "missing"}) {
-    std::string reason;
-    try {
-      (void)load(std::string("network: {token_file: ../secrets/") + file + "}\n").token();
-    } catch (const std::runtime_error& error) {
-      reason = error.what();
-    }
-    CHECK(reason.find(file) != std::string::npos && reason.find("s3cret") == std::string::npos);
+  app.add_network(options);
+  CHECK(srf_engine::net::public_key_of(options.secret_key) == mine && !options.encrypt);
+  CHECK(options.clients.size() == 2 && options.clients.at(0).names == std::vector<std::string>{"pc"} && options.clients.at(0).public_keys == std::vector<std::string>{pc});  // 적은 순서대로
+  CHECK(options.clients.at(1).names == std::vector<std::string>{"/robot.*/"} && options.clients.at(1).public_keys == (std::vector<std::string>{viz, pc}));
+  CHECK(options.servers.size() == 2 && options.servers.at(0).address == "10.0.0.2:9100" && options.servers.at(0).public_key == viz);
+  CHECK(options.servers.at(1).address == "10.0.0.3:9000" && options.servers.at(1).public_key.empty());
+  CHECK(options.apps.size() == 2 && options.apps.at(0).app == "pak" && options.apps.at(0).public_key == viz && options.apps.at(1).app == "#e2a643");
+  srf_engine::net::PeerNetworkOptions given;  // 명령줄이 준 것이 먼저다
+  given.secret_key = secret_key("given");
+  app.add_network(given);
+  CHECK(given.secret_key == secret_key("given"));
+  srf_engine::net::PeerNetworkOptions typed;  // 명령줄에 주소만 준 서버: 그 파일에 적힌 공개키를 쓰고 두 번 붙지 않는다
+  typed.add_server("10.0.0.2", 9100);
+  typed.add_server("10.0.0.3", 9000, pc);
+  app.add_network(typed);
+  CHECK(typed.servers.size() == 2 && typed.servers.at(0).public_key == viz && typed.servers.at(1).public_key == pc);
+  // 보안을 끄고 켜도 적어 둔 것은 남는다. 끄면 열쇠 파일은 읽지 않고, 명령줄이 파일보다 먼저다
+  const std::string listed = "\n  key_file: ../secrets/own.key\n  clients: [{name: pc, public_key: \"" + pc + "\"}]\n";
+  const auto with = [&](const std::string& security, std::optional<bool> typed_security = {}) {
+    srf_engine::net::PeerNetworkOptions out;
+    load("network:" + security + listed).add_network(out, typed_security);
+    return out;
+  };
+  for (const auto& [text, said, on] : std::vector<std::tuple<std::string, std::optional<bool>, bool>>{{"\n  security: true", {}, true}, {"\n  security: false", {}, false}, {"\n  security: false", true, true}, {"\n  security: true", false, false}, {"", false, false}}) {
+    const auto got = with(text, said);
+    CHECK(got.security == on && got.clients.size() == 1 && got.secret_key.empty() != on);
   }
-  for (const char* text : {"network: {token: s3cret-inline}\n", "network:\n  servers:\n    - {host: a, token: s3cret-inline}\n"}) {
-    std::string reason;
-    try {
-      (void)load(text);
-    } catch (const std::runtime_error& error) {
-      reason = error.what();
+  for (const std::string& line : std::vector<std::string>{"clients: []", "encrypt: true", "key_file: ../secrets/own.key", "apps: {pak: \"" + viz + "\"}"}) {  // 적혀 있으면 값이 비었어도 뜨지 않는다. false 를 적으면 뜬다
+    for (const bool said : {false, true}) {
+      srf_engine::Context::Options out;
+      out.network.host = "127.0.0.1", out.network.announce = false;
+      load("network:\n  " + line + (said ? "\n  security: false\n" : "\n")).add_network(out.network);
+      if (said) srf_engine::Context off(out);
+      else CHECK_THROWS_AS(srf_engine::Context(out), std::invalid_argument);
     }
-    CHECK(reason.find("token_file") != std::string::npos && reason.find("s3cret") == std::string::npos);
   }
-  CHECK_THROWS_AS(load("network:\n  servers:\n    - {port: 9100}\n").servers(), std::runtime_error);
+  CHECK(!with("").security && !with("").secret_key.empty());  // 켤지 끌지 안 적었다: 뜰 때 오류 (session: security_is_off_unless_said)
+  // 붙기만 하는 도구: 준 것으로 정한다. 문을 열면 말이 없을 때 끔
+  const auto tool = [&](const std::string& text, bool opens, bool key, std::optional<bool> said = {}) {
+    srf_engine::net::PeerNetworkOptions out;
+    out.add_server("10.0.0.2", 9000, key ? viz : "");
+    load(text).add_tool_network(out, opens, said);
+    return out.security_on();
+  };
+  const std::string none = "configs: {}\n", closed = "network:\n  security: false\n", keyed = "network:" + listed;
+  CHECK(!tool(none, false, false) && tool(none, false, true) && tool(keyed, false, false) && !tool(none, true, false));
+  CHECK(!tool(closed, false, false) && !tool(closed, true, true) && tool(closed, false, true) && tool("network:\n  security: true\n", false, false));  // 명령줄로 준 열쇠는 조용히 버리지 않는다
+  CHECK(tool("network:\n  clients: []\n", false, false) && tool("network:\n  encrypt: true\n", false, false));
+  CHECK(tool(closed, true, false, true) && !tool(keyed, false, true, false));
+  CHECK(!load("configs: {}\n").security() && load("network:\n  security: false\n").security() == false && load("network:\n  clients: []\n").clients().empty());
+  CHECK(!srf_engine::net::security_argument(srf_engine::Args({"--x", "1"})) && srf_engine::net::security_argument(srf_engine::Args({"--security", "off"})) == false && srf_engine::net::security_argument(srf_engine::Args({"--security", "on"})) == true);
+  CHECK_THROWS_AS(srf_engine::net::security_argument(srf_engine::Args({"--security", "no"})), std::invalid_argument);
+  CHECK(load("configs: {}\n").clients().empty() && load("configs: {}\n").servers().empty() && srf_engine::AppConfig().clients().empty());
+  // 조용히 넘어가면 누구나 붙거나 확인 없이 붙는 App 이 되는 것들. 오류에 적힌 값은 나오지 않는다
+  const auto reason = [&](const std::string& text) -> std::string {
+    try {
+      srf_engine::net::PeerNetworkOptions out;
+      load(text).add_network(out);
+      return {};
+    } catch (const std::runtime_error& error) {
+      return error.what();
+    }
+  };
+  const std::string secret = secret_key("pc"), part = secret.substr(15, 12);
+  for (const std::string& text : std::vector<std::string>{std::string("token: ") + part, std::string("token_file: ") + part, std::string("client:\n    - {name: pc}"), std::string("clients:"), std::string("security: maybe"), std::string("clients: {pc: ") + part + "}",
+                                  std::string("clients:\n    - {name: pc}"), "clients:\n    - {public_key: \"" + pc + "\"}", "clients:\n    - {name: pc, token_file: " + part + "}", "clients:\n    - {name: pc, public_key: " + part + "}",
+                                  "clients:\n    - {name: pc, public_key: \"" + secret + "\"}", std::string("clients:\n    - {name: pc, public_key: []}"), std::string("servers:\n    - {host: a, public_keys: x}"), std::string("servers:\n    - {host: a, public_key: }"),
+                                  "servers:\n    - {host: a, token: " + part + "}", std::string("servers:\n    - {port: 9100}"), std::string("apps:\n    #e2a643: x"), "apps:\n    pak: " + part, "key_file: ../secrets/missing", std::string("encrypt: maybe")}) {
+    const auto why = reason("network:\n  " + text + "\n");
+    if (why.empty()) std::printf("받아들였다: %s\n", text.substr(0, 40).c_str());
+    CHECK(!why.empty() && why.find(part) == std::string::npos);
+  }
   CHECK_THROWS_AS(load("network: [a]\n"), std::runtime_error);
+}
+
+SRF_TEST(util_key_files_are_private_and_never_overwritten) {
+  namespace fs = std::filesystem;
+  const auto root = yaml_dir("key_files");
+  fs::create_directories(root);
+  const std::string path = (root / "pc.key").string();
+  const std::string open = srf_engine::net::create_key_file(path);
+  CHECK(open.rfind("srf-key:", 0) == 0 && open.size() == 52);
+  CHECK((fs::status(path).permissions() & fs::perms::mask) == (fs::perms::owner_read | fs::perms::owner_write));
+  const std::string secret = srf_engine::net::read_key_file(path);
+  CHECK(srf_engine::net::public_key_of(secret) == open);
+  const auto reason = [](const std::function<void()>& run) -> std::string {
+    try {
+      run();
+      return {};
+    } catch (const std::exception& error) {
+      return error.what();
+    }
+  };
+  CHECK(reason([&] { (void)srf_engine::net::create_key_file(path); }).find("이미 있다") != std::string::npos);
+  CHECK(srf_engine::net::read_key_file(path) == secret);
+  fs::permissions(path, fs::perms::group_read, fs::perm_options::add);
+  CHECK(reason([&] { (void)srf_engine::net::read_key_file(path); }).find("chmod 600") != std::string::npos);
+  const std::string other = (root / "other").string();
+  for (const std::string& text : {std::string(), std::string("hunter2hunter2"), open, secret + "\n" + secret}) {
+    put(other, text);
+    fs::permissions(other, fs::perms::owner_read | fs::perms::owner_write);
+    const auto why = reason([&] { (void)srf_engine::net::read_key_file(other); });
+    CHECK(!why.empty() && why.find("hunter2") == std::string::npos && why.find(secret.substr(15, 12)) == std::string::npos);
+  }
+  fs::permissions(path, fs::perms::owner_read | fs::perms::owner_write);
+  CHECK(srf_engine::net::key_argument(srf_engine::Args({"--key-file", path})) == secret && srf_engine::net::key_argument(srf_engine::Args(std::vector<std::string>{})).empty());
+  for (const char* gone : {"--token", "--token-file", "--peer-token-file"}) CHECK(reason([&] { (void)srf_engine::net::key_argument(srf_engine::Args({gone, "x"})); }).find("없앴다") != std::string::npos);
 }
 
 // 설정 파일 → 노드 파라미터: 점 이름 · 타입 · extends · 노드가 받는다 (정수는 double 파라미터에 넓혀 받는다)

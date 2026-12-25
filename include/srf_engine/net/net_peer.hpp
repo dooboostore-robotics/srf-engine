@@ -1,44 +1,44 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "srf_engine/net/keys.hpp"
+
 namespace srf_engine {
-class Args;
 class Context;
 }
 
 namespace srf_engine::net {
 
 // 피어 규격 번호. 프레임의 꼴이 바뀌면 올린다 — 다른 번호끼리는 붙지 않는다 (까닭과 역사: net_peer.cpp)
-inline constexpr int kPeerProtocolVersion = 16;
-// 토큰은 이보다 짧을 수 없다: 네트워크에서 엿본 확인 값으로 짧은 토큰은 하나씩 대입해 맞힐 수 있다 (만드는 법: openssl rand -hex 32)
-inline constexpr std::size_t kMinTokenLength = 32;
+inline constexpr int kPeerProtocolVersion = 17;
+// 이 App 에 붙을 수 있는 App: 그 이름 (PeerNetworkOptions::name) 이나 "/regex/" (이름 전체에 맞는 App 들) 하나 이상과, 그 App 의 공개키 ("srf-key:…", keys.hpp). 기계가 여럿이면 키도 여럿 — 그중 하나면 된다
+struct PeerClient {
+  std::vector<std::string> names;  // id ("이름#id") 는 안 된다: App 을 켤 때마다 바뀐다
+  std::vector<std::string> public_keys;
+};
 
-// 붙을 서버 하나: 주소 "host:port" 와 그 서버가 요구하는 토큰 (서버마다 다르다. 비면 인증 없이 붙는다 — 이 App 의 token 으로 대신하지 않는다)
+// 붙을 서버 하나: 주소 "host:port" 와 그 서버의 공개키. 다른 App 이 거기 있으면 붙지 않는다. security 를 켰으면 꼭 있어야 한다
 struct PeerServer {
   std::string address;
-  std::string token;
-  PeerServer(std::string address_value, std::string token_value = {}) : address(std::move(address_value)), token(std::move(token_value)) {}  // NOLINT(google-explicit-constructor)
-  PeerServer(const char* address_value) : address(address_value) {}                                                                          // NOLINT(google-explicit-constructor)
+  std::string public_key;
+  PeerServer(std::string address_value, std::string public_key_value = {}) : address(std::move(address_value)), public_key(std::move(public_key_value)) {}  // NOLINT(google-explicit-constructor)
+  PeerServer(const char* address_value) : address(address_value) {}                                                                                          // NOLINT(google-explicit-constructor)
 };
 
-// 토큰이 있는 App 하나 (바로 붙지 않아도 — 중계를 거쳐): 고르는 글 (parse_app: "이름" · "이름#id" · "#id". regex 는 안 된다 — 이름은 상대가 스스로 붙여, 넓게 맞추면 엉뚱한 App 에 토큰을 쓴다) 과 그 App 의 토큰
+// 바로 붙지 않아도 (중계를 거쳐) 말을 걸 App 하나: 고르는 글 (parse_app) 과 그 App 의 공개키. regex 면 그 이름들을 대는 App 이 모두 이 열쇠의 주인이어야 한다
 struct PeerApp {
   std::string app;
-  std::string token;
+  std::string public_key;
 };
-
-// 토큰 파일 한 줄 (끝의 줄바꿈 · 공백은 뗀다). 못 읽거나 비었거나 kMinTokenLength 보다 짧거나 여러 줄이면 std::runtime_error — 인증 없음으로 넘어가지 않게.
-//   다른 사용자가 읽을 수 있는 권한이면 경고한다 (chmod 600). 오류 · 로그에는 경로만 나온다
-[[nodiscard]] std::string read_token_file(const std::string& path);
-// 명령줄의 토큰 파일 (--token-file FILE) → 토큰. 안 줬으면 "". --token 은 값이 ps · 셸 기록에 보여서 받지 않는다 (std::invalid_argument)
-[[nodiscard]] std::string token_argument(const Args& args, std::string_view option = "--token-file");
 
 // App/Context가 다른 SRF 프로세스와 토픽을 주고받기 위한 peer 설정.
 //   - host 지정 + port=0: 임시 포트로 서버를 열고 port()로 실제 포트를 확인
@@ -49,7 +49,7 @@ struct PeerNetworkOptions {
   // 예: "0.0.0.0", "10.2.150.138"
   std::string host;
   std::uint16_t port = 0;  // host가 있을 때 listen 포트. 0이면 임시 포트.
-  // 연결할 원격 SRF 서버 목록. "host:port" 또는 add_server(host, port, 그 서버의 토큰) 사용.
+  // 연결할 원격 SRF 서버 목록. "host:port" 또는 add_server(host, port, 그 서버의 공개키) 사용.
   std::vector<PeerServer> servers;
 
   // 원격에서 받은 토픽 이름을 로컬 이름으로 바꾼다.
@@ -63,8 +63,7 @@ struct PeerNetworkOptions {
   //   끄면 이 App 은 연결된 peer 와만 직접 주고받는다 — 로봇 여러 대가 한 viz 에 붙을 때 viz 가 로봇끼리 명령 (cmd_vel 등) 을 넘기지 않게.
   //   꺼도 App 을 알아보는 정보 (srf/apps: 이름 · id · 토픽 목록 · 연결, 시계 차이) 는 늘 넘긴다 — 명령이 섞이는 것을 막는 것이지 목록을 숨기는 것이 아니다.
   bool relay = false;
-  // relay 를 켰을 때 이을 App 들 (parse_app 의 글: "viz" · "viz#e2a643" · "#e2a643", 또는 "/regex/": "/robot.*/"). 비면 모두.
-  //   regex 는 App 이름 전체에 맞아야 한다 (std::regex_match, ECMAScript, 역참조 없이): "/viz/" 는 "viz" 뿐, 일부만 맞추려면 "/.*viz.*/". 잘못된 regex 는 뜰 때 std::invalid_argument
+  // relay 를 켰을 때 이을 App 들 (origin.hpp 의 AppFilter 와 같은 글: "viz" · "viz#e2a643" · "#e2a643" · "/robot.*/"). 비면 모두. 잘못된 글은 뜰 때 std::invalid_argument
   //   보낸 App 이나 받는 App 이 이 목록에 있을 때만 넘긴다: {"viz"} 면 로봇 ↔ viz 는 되고 로봇 ↔ 로봇은 막힌다 (새로 붙은 로봇도).
   //   바로 붙은 이웃이 아니라 처음 보낸 App · 마지막 받는 App 으로 본다 — 중계 App 이 여럿 이어져 있어도 같다. id 는 App 을 다시 켜면 바뀐다.
   std::vector<std::string> relay_filter;
@@ -74,14 +73,25 @@ struct PeerNetworkOptions {
   int compression_level = 1;
   std::size_t compression_min_size = 1024;  // 이보다 작은 본문 (토픽 · 서비스의 요청과 답) 은 압축하지 않는다 (바이트)
 
-  // 이 App 의 토큰 (선택). 비우면 누구나 붙고 누구의 것이나 처리한다. 두면
-  //   - 이 토큰을 아는 App 만 붙는다.
-  //   - 몇 번 중계를 거쳐 와도 이 토큰으로 확인된 것만 처리한다 (토픽 · 구독 · 서비스 · 액션 · 파라미터). 구독자도 이 토큰을 알아야 받는다.
-  //   토큰 자체는 네트워크로 나가지 않는다. 내용을 암호화하지는 않고, 영상 · 점 구름 (Image · PointCloud2) 은 아직 확인하지 않는다 (docs/peer-network.md)
-  std::string token;
-  // 내가 말을 걸 App 들의 토큰 (중계 너머의 App 도). 바로 붙는 서버의 것은 servers 에 적으면 되고, 둘 다 걸리면 servers 가 먼저다.
+  // 보안. 켜면 모든 연결이 서로 열쇠로 확인하고, clients 에 적은 App 만 붙는다. 끄면 (기본) 같은 네트워크의 누구나 붙어 명령할 수 있다: 확인도 암호화도 하지 않고, 적혀 있는 열쇠 · clients 는 쓰지 않는다 (남겨 두었다가 다시 켤 수 있다).
+  //   안 정하면 끔이다. 그런데 아래의 보안 칸을 하나라도 적었으면 (security_written) 뜰 때 · add_server 때 std::invalid_argument: 막은 줄 알고 여는 일이 없게, 켤지 끌지 적는다
+  //   켠 App 과 끈 App 은 서로 붙지 않는다 — 저절로 낮추지 않는다
+  std::optional<bool> security;
+  bool in_file = false;  // 설정 파일에 보안 칸이 적혀 있다 — 값이 비었어도 (clients: []). AppConfig::add_network 가 켠다
+  // 아래는 모두 security 를 켰을 때의 것이다.
+  // 이 App 의 비밀키 (글 "srf-secret-key:…" — read_key_file · key_argument). clients · servers · apps 가 하나라도 있으면 있어야 한다. 밖으로 나가지 않는다
+  std::string secret_key;
+  // 이 App 에 붙을 수 있는 App 들. 보안을 켜고 비우면 아무도 못 붙는다.
+  //   - 목록에 있고 그 키를 가진 App 만 붙는다. 위에서부터 이름이 처음 맞는 줄 하나만 쓴다: 그 줄의 키가 아니면 거절이다.
+  //   - 몇 번 중계를 거쳐 와도 그렇게 확인된 App 의 것만 처리한다 (토픽 · 구독 · 서비스 · 액션 · 파라미터). 구독자도 목록에 있어야 받는다.
+  //   "/regex/" 줄의 키를 가진 App 은 그 줄에 맞는 어느 이름으로도 붙을 수 있다. 위의 줄에 가려 안 쓰이는 이름은 뜰 때 std::invalid_argument
+  //   영상 · 점 구름 (Image · PointCloud2) 의 내용은 중계하는 App 이 바꿀 수 있다 (머리만 도장으로 지킨다, docs/peer-network.md)
+  std::vector<PeerClient> clients;
+  // 내가 말을 걸 App 들의 공개키 (중계 너머의 App 도). 바로 붙는 서버의 것은 servers 에 적으면 되고, 둘 다 걸리면 servers 가 먼저다.
   //   apps 끼리는 id 를 적은 것이 이름만 적은 것보다, 그다음은 먼저 적은 것이 이긴다. id 는 App 을 다시 켜면 바뀌니 이름을 적는 것이 보통이다
   std::vector<PeerApp> apps;
+  // 확인한 연결을 암호화한다 (ChaCha20-Poly1305). 양쪽이 다르면 붙지 않는다 (조용히 낮추지 않는다). 중계하는 App 은 내용을 본다
+  bool encrypt = true;
 
   // 메시지 하나의 상한 (압축을 푼 크기, 바이트). 넘는 것은 보내지 않고 오류 로그 · diagnostics "network/lost" 로 알린다. 받는 쪽도 이 상한으로 막는다 — 양쪽에서 같이 올린다.
   //   앱은 나누지 않는다: 지도의 면 · 스플랫 같은 수십 MB 도 메시지 하나로 내면 통신층이 나누고, 받는 쪽이 다 모아 콜백을 한 번 부른다. 받는 중인 것은 incoming()
@@ -102,16 +112,22 @@ struct PeerNetworkOptions {
   bool announce = true;
   std::uint16_t discovery_port = 9099;
 
-  // 토큰이 있는 App 이, 상대의 토큰으로만 확인된 토픽도 받을까 (servers · apps 에 토큰을 적은 App 들의 것). 기본 끔.
-  //   끄면 "어느 App 의 것" 이라고 적은 구독 (net::app_named) 만 받는다: 로봇이 붙어 간 서버가 cmd_vel 을 보내 로봇을 몰지 못하게.
-  //   명령을 받지 않고 보기만 하는 App (viz) 이 켠다. 부르는 쪽이 되는 것 (서비스 · 액션 · 파라미터 호출) 은 어느 쪽이든 이 App 의 토큰이 있어야 한다.
-  bool receive_from_known_apps = false;
+  // 이쪽이 말을 건 App 들 (servers · apps: 공개키로 확인했다) 과 토픽을 주고받을까. 기본 끔.
+  //   끄면 "어느 App 의 것" 이라고 적은 구독 (net::app_named) 만 받고, 내 토픽은 clients 의 App 에게만 간다: 로봇이 붙어 간 서버가 cmd_vel 을 보내 로봇을 몰거나 카메라를 보지 못하게.
+  //   스스로 붙어 가서 보고 시키는 App (viz · srf 명령 · 검출기) 이 켠다. 이 App 을 부르는 것 (서비스 · 액션 · 파라미터) 은 어느 쪽이든 clients 에 있어야 한다.
+  bool trust_known_apps = false;
 
-  void add_app(std::string app, std::string app_token) { apps.push_back({std::move(app), std::move(app_token)}); }
-  void add_server(std::string server_host, std::uint16_t server_port, std::string server_token = {}) {
-    servers.emplace_back(std::move(server_host) + ":" + std::to_string(server_port), std::move(server_token));
+  void add_client(std::string client, std::string public_key) { clients.push_back({{std::move(client)}, {std::move(public_key)}}); }
+  void add_app(std::string app, std::string public_key) { apps.push_back({std::move(app), std::move(public_key)}); }
+  void add_server(std::string server_host, std::uint16_t server_port, std::string public_key = {}) {
+    servers.emplace_back(std::move(server_host) + ":" + std::to_string(server_port), std::move(public_key));
   }
 
+  // 보안 칸을 하나라도 적었나. 문을 열지 않고 붙기만 하는 도구 (srf 명령 · --peer-port 없는 viz) 는 이것으로 security 를 정한다: 적은 것이 없으면 끔
+  [[nodiscard]] bool security_written() const {
+    return in_file || !secret_key.empty() || !clients.empty() || !apps.empty() || std::any_of(servers.begin(), servers.end(), [](const PeerServer& server) { return !server.public_key.empty(); });
+  }
+  [[nodiscard]] bool security_on() const { return security.value_or(false); }
   [[nodiscard]] bool listen_enabled() const { return !host.empty(); }
   [[nodiscard]] bool enabled() const { return listen_enabled() || !servers.empty(); }
 };
@@ -122,8 +138,8 @@ struct DiscoveredPeer {
   std::string host;
   std::uint16_t port = 0;
   int version = 0;
-  bool auth = false;  // 토큰이 필요하다
-  std::uint64_t id = 0;  // App id — 붙지 못하는 App (토큰 · 규격이 다름) 도 "이름#id" 로 보이고, 붙어서 안 App 과 하나로 묶는다
+  bool auth = false;  // 보안을 켰다: 목록 (clients) 의 App 만 받는다
+  std::uint64_t id = 0;  // App id — 붙지 못하는 App (목록에 없음 · 규격이 다름) 도 "이름#id" 로 보이고, 붙어서 안 App 과 하나로 묶는다
 };
 
 // 지금 연결된 App (hello 로 알린 이름 · id, 연결 주소).
@@ -189,6 +205,14 @@ class PeerNetwork {
 
   // 지금 조각으로 받고 있는 큰 메시지 (화면의 "받는 중 40 %"). 연결마다 하나까지
   [[nodiscard]] std::vector<IncomingMessage> incoming() const;
+
+  // 켜진 채로 서버를 더하고 · 빼고 · 옮긴다. 실행 중에만이다: 설정 파일은 그대로라 App 을 다시 켜면 돌아간다. 다른 App 이 시키는 문은 nodes::AppNode.
+  //   add · move 는 서로 확인하고 붙을 때까지 (3 초까지) 기다린다. 못 붙으면 넣지 않고 까닭을 던진다 (std::exception: 닿지 않음 · 열쇠가 다름 · 받아 주지 않음 · 시간 초과 · 이미 있음 …)
+  //   move 는 서버가 하나일 때만: 새 서버에 붙은 뒤에 옛 서버를 끊고, 못 붙으면 옛 서버를 그대로 둔다. 옮긴 뒤 새 서버가 끊겨도 옛 서버로 돌아가지 않는다
+  void add_server(const PeerServer& server);
+  void remove_server(const std::string& address);  // "host:port". 끊고 다시 붙지 않는다
+  void move_server(const PeerServer& server);
+  [[nodiscard]] bool security() const;  // PeerNetworkOptions::security
 
   // 네트워크에서 받은 토픽을 로컬로 발행하는 중인지 (재브로드캐스트 방지).
   [[nodiscard]] static bool receiving();

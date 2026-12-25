@@ -13,6 +13,7 @@
 #include "srf_engine/net/topic_detail.hpp"
 #include "srf_engine/node.hpp"
 #include "test_framework.hpp"
+#include "test_keys.hpp"
 
 using namespace std::chrono_literals;
 using srf_engine::App;
@@ -43,6 +44,7 @@ struct Mux final : Middle<String> {
 namespace {
 Context::Options peer(const std::string& name, std::vector<std::uint16_t> servers = {}) {
   Context::Options options;
+  options.network.security = false;
   options.network.name = name;
   options.network.announce = false;
   options.network.host = "127.0.0.1";
@@ -258,14 +260,21 @@ SRF_TEST(origin_of_a_republishing_hook_is_the_app_without_a_node) {
   hub.topics().remove_publish_hook(hook);
 }
 
-SRF_TEST(origin_reaches_an_app_with_a_token_through_a_relay) {
-  const std::string token = "origin-test-token-0123456789abcdef";
-  Context hub(peer("token_hub"));
-  auto options = peer("token_robot", {port(hub)});
-  options.network.token = token;
+SRF_TEST(origin_reaches_an_app_with_a_list_through_a_relay) {
+  const auto keyed = [](Context::Options options, const std::string& who) {
+    options.network.security = true, options.network.secret_key = secret_key(who);
+    for (auto& server : options.network.servers) server.public_key = public_key("hub");
+    return options;
+  };
+  auto options = keyed(peer("key_hub"), "hub");
+  options.network.add_client("key_robot", public_key("robot")), options.network.add_client("key_viz", public_key("viz"));
+  Context hub(options);
+  options = keyed(peer("key_robot", {port(hub)}), "robot");
+  options.network.add_client("key_viz", public_key("viz"));
   Context robot(options);
-  options = peer("token_viz", {port(hub)});
-  options.network.add_app("token_robot", token);
+  options = keyed(peer("key_viz", {port(hub)}), "viz");
+  options.network.trust_known_apps = true;
+  options.network.add_app("key_robot", public_key("robot"));
   Context viz(options);
   Node teleop(viz, "teleop");
   origin_test::Lidar lidar(robot, "lidar");
@@ -275,8 +284,8 @@ SRF_TEST(origin_reaches_an_app_with_a_token_through_a_relay) {
     lidar.publish("scan", String{"s"}, srf_engine::QOS_KEEP_ALL);
     return on_robot.has("go") && on_viz.has("s");
   }));
-  CHECK_EQ("token_viz|teleop|" + kNode, on_robot.from("go"));
-  CHECK_EQ("token_robot|lidar|" + kLidar, on_viz.from("s"));
+  CHECK_EQ("key_viz|teleop|" + kNode, on_robot.from("go"));
+  CHECK_EQ("key_robot|lidar|" + kLidar, on_viz.from("s"));
 }
 
 SRF_TEST(origin_is_known_from_the_first_message_when_many_threads_start_and_apps_join) {

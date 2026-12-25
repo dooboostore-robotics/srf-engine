@@ -4,15 +4,23 @@
 #include <cstdio>
 #include <map>
 #include <mutex>
+#include <regex>
 #include <set>
 #include <stdexcept>
+#include <unordered_map>
 #include <utility>
+
+#include "session.hpp"
 
 namespace srf_engine::net {
 
 namespace {
 std::mutex g_names_mutex;
-std::map<std::uint64_t, std::string> g_names;  // shortcut: 연결이 끊긴 App 이름도 남는다 (App 수만큼만 — 수천 개를 돌리면 정리 필요)
+struct Known {
+  std::string name;
+  bool confirmed = false;
+};
+std::map<std::uint64_t, Known> g_names;  // shortcut: 연결이 끊긴 App 이름도 남는다 (App 수만큼만 — 수천 개를 돌리면 정리 필요)
 }  // namespace
 
 namespace detail {
@@ -48,35 +56,99 @@ AppFilter& publish_target() {
   thread_local AppFilter to;
   return to;
 }
-void remember_app(std::uint64_t id, std::string name) {
-  if (id == 0) return;
+bool remember_app(std::uint64_t id, std::string name, bool confirmed) {
+  if (id == 0) return false;
   std::lock_guard<std::mutex> lock(g_names_mutex);
-  g_names[id] = std::move(name);
+  auto& known = g_names[id];
+  if (known.confirmed && !confirmed) return false;
+  known.confirmed = confirmed;
+  if (known.name == name) return false;
+  known.name = std::move(name);
+  return true;
 }
 std::vector<std::pair<std::uint64_t, std::string>> known_apps() {
   std::lock_guard<std::mutex> lock(g_names_mutex);
-  return {g_names.begin(), g_names.end()};
+  std::vector<std::pair<std::uint64_t, std::string>> out;
+  for (const auto& [id, known] : g_names) out.emplace_back(id, known.name);
+  return out;
 }
 }  // namespace detail
 
 std::string app_name(std::uint64_t id) {
   std::lock_guard<std::mutex> lock(g_names_mutex);
   const auto found = g_names.find(id);
-  return found == g_names.end() ? std::string() : found->second;
+  return found == g_names.end() ? std::string() : found->second.name;
 }
 
-AppFilter parse_app(std::string_view text) {
+// regex 하나와, App 마다 맞춰 본 이름과 결과: 발행 · 중계하는 프레임마다 불린다
+struct NameRegex {
+  static constexpr std::size_t kMaxResults = 4096;
+  std::regex regex;
+  mutable std::mutex mutex;
+  mutable std::unordered_map<std::uint64_t, std::pair<std::string, bool>> results;
+  bool matches(std::uint64_t app, const std::string& name) const {
+    if (name.empty() || name.size() > kMaxMatchedName) return false;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (results.size() >= kMaxResults && results.count(app) == 0) results.clear();
+    auto& [known, result] = results[app];
+    if (known != name) known = name, result = fits(name, regex);
+    return result;
+  }
+};
+
+bool AppEntry::matches(std::uint64_t app, const std::string& app_name) const {
+  if (app == 0) return false;
+  if (regex) return regex->matches(app, app_name);
+  if (id_digits > 0 && ((app ^ id) >> (4 * (16 - id_digits))) != 0) return false;
+  return name.empty() || app_name == name;
+}
+
+namespace {
+AppEntry read_entry(std::string_view text) {
   if (text.empty()) throw std::invalid_argument("App 을 고르는 글이 비었다 — \"#id\" 는 셸 · YAML 에서 주석으로 읽히니 따옴표로 감싼다 ('#e2a643')");
+  if (auto regex = parse_name_regex(std::string(text), "App 을 고르는 글")) {
+    auto shared = std::make_shared<NameRegex>();
+    shared->regex = std::move(*regex);
+    return {0, std::string(text), 0, std::move(shared)};
+  }
   const auto mark = text.find('#');
-  if (mark == std::string_view::npos) return app_named(std::string(text));
+  if (mark == std::string_view::npos) return {0, std::string(text), 0, nullptr};
   const std::string_view digits = text.substr(mark + 1);
   if (digits.size() < 6 || digits.size() > 16 || digits.find_first_not_of("0123456789abcdef") != std::string_view::npos) {
     throw std::invalid_argument("App 을 고르는 글 '" + std::string(text) + "' — '#' 뒤는 id 의 앞자리 (소문자 16 진 6~16 자리) 여야 한다");
   }
   std::string padded(digits);
   padded.resize(16, '0');
-  return AppFilter{std::stoull(padded, nullptr, 16), std::string(text.substr(0, mark)), static_cast<int>(digits.size())};
+  return {std::stoull(padded, nullptr, 16), std::string(text.substr(0, mark)), static_cast<int>(digits.size()), nullptr};
 }
+template <class Texts>
+std::shared_ptr<const std::vector<AppEntry>> read_entries(const Texts& texts) {
+  if (texts.size() == 0) return nullptr;
+  auto out = std::make_shared<std::vector<AppEntry>>();
+  for (const auto& text : texts) out->push_back(read_entry(text));
+  return out;
+}
+}  // namespace
+
+AppFilter::AppFilter(std::initializer_list<std::string_view> texts) : entries_(read_entries(texts)) {}
+AppFilter::AppFilter(const std::vector<std::string>& texts) : entries_(read_entries(texts)) {}
+AppFilter::AppFilter(std::vector<AppEntry> entries) : entries_(entries.empty() ? nullptr : std::make_shared<const std::vector<AppEntry>>(std::move(entries))) {}
+AppFilter apps_named(const std::vector<std::string>& names) {
+  std::vector<AppEntry> entries;
+  for (const auto& name : names) entries.push_back({0, name, 0, nullptr});
+  return AppFilter(std::move(entries));
+}
+const std::vector<AppEntry>& AppFilter::entries() const {
+  static const std::vector<AppEntry> none;
+  return entries_ ? *entries_ : none;
+}
+bool AppFilter::matches(std::uint64_t app, const std::string& app_name) const {
+  return any() || std::any_of(entries_->begin(), entries_->end(), [&](const AppEntry& entry) { return entry.matches(app, app_name); });
+}
+bool AppFilter::matches(std::uint64_t app) const { return any() || (app != 0 && matches(app, exact() != 0 ? std::string() : app_name(app))); }
+std::uint64_t AppFilter::exact() const { return entries_ && entries_->size() == 1 && entries_->front().id_digits == 16 && entries_->front().name.empty() ? entries_->front().id : 0; }
+
+AppFilter parse_app(std::string_view text) { return AppFilter(std::vector<AppEntry>{read_entry(text)}); }
 
 namespace {
 std::string hex16(std::uint64_t id) {
@@ -86,9 +158,15 @@ std::string hex16(std::uint64_t id) {
 }
 }  // namespace
 
+namespace {
+std::string entry_text(const AppEntry& entry) { return entry.name + (entry.id_digits > 0 ? "#" + hex16(entry.id).substr(0, static_cast<std::size_t>(entry.id_digits)) : ""); }
+}  // namespace
+
 std::string to_string(const AppFilter& app) {
   if (app.any()) return "모두";
-  return app.name + (app.id_digits > 0 ? "#" + hex16(app.id).substr(0, static_cast<std::size_t>(app.id_digits)) : "");
+  std::string out;
+  for (const auto& entry : app.entries()) out += (out.empty() ? "" : " · ") + entry_text(entry);
+  return out;
 }
 
 std::string app_tag(std::string_view name, std::uint64_t id, int digits) {
@@ -105,12 +183,24 @@ std::string app_tag(std::string_view name, std::uint64_t id, int digits) {
 }
 
 namespace detail {
+namespace {
+std::string candidates(const std::set<std::uint64_t>& apps) {
+  std::string out;
+  for (const auto id : apps) out += (out.empty() ? "" : ", ") + app_tag(app_name(id), id);
+  return out;
+}
+}  // namespace
 void refuse_ambiguous(const AppFilter& to, const std::set<std::uint64_t>& reachable) {
-  std::string candidates;
-  int count = 0;
-  for (const auto id : reachable)
-    if (to.matches(id)) candidates += (count++ ? ", " : "") + app_tag(app_name(id), id);
-  if (to.id_digits > 0 && count > 1) throw std::invalid_argument("'" + to_string(to) + "' 에 App 이 둘 이상 걸린다: " + candidates + " — id 를 더 길게 적는다");
+  for (const auto& entry : to.entries()) {
+    if (entry.id_digits == 0) continue;
+    std::set<std::uint64_t> found;
+    for (const auto id : reachable)
+      if (entry.matches(id, app_name(id))) found.insert(id);
+    if (found.size() > 1) throw std::invalid_argument("'" + entry_text(entry) + "' 에 App 이 둘 이상 걸린다: " + candidates(found) + " — id 를 더 길게 적는다");
+  }
+}
+void refuse_many(const std::string& service, const AppFilter& to, const std::set<std::uint64_t>& owners) {
+  if (!to.any() && owners.size() > 1) throw std::invalid_argument("'" + to_string(to) + "' 에 맞고 '" + service + "' 를 받는 App 이 둘 이상이다: " + candidates(owners) + " — 하나만 맞게 고른다");
 }
 }  // namespace detail
 
@@ -118,6 +208,7 @@ void check_app_name(std::string_view name) {
   if (name.find('#') != std::string_view::npos) {
     throw std::invalid_argument("App 이름 '" + std::string(name) + "' 에 '#' 을 쓸 수 없다 — \"이름#id\" 로 App 을 고르기 때문이다");
   }
+  if (name.substr(0, 1) == "/") throw std::invalid_argument("App 이름 '" + std::string(name) + "' 이 '/' 로 시작할 수 없다 — \"/regex/\" 로 App 을 고르기 때문이다");
 }
 
 MessageOrigin message_origin() {

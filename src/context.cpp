@@ -2,6 +2,7 @@
 
 #include <filesystem>
 
+#include "net/session.hpp"
 #include "srf_engine/sensor/sensor_manager.hpp"
 
 #include <memory>
@@ -13,11 +14,12 @@ namespace srf_engine {
 
 namespace {
 
-std::uint64_t random_app_id() {
+std::uint64_t new_app_id(const net::PeerNetworkOptions& network) {
   std::random_device device;
   std::uint64_t id = 0;
   while (id == 0) id = (static_cast<std::uint64_t>(device()) << 32) ^ device();
-  return id;
+  if (!network.enabled() || !network.security_on() || network.secret_key.empty()) return id;
+  return (id & ~std::uint64_t{0xffffffff}) | net::key_mark(net::key_pair(net::parse_secret_key(network.secret_key, "이 App 의 비밀키")).open);
 }
 
 // 이름은 하나: 기본값("srf")이 아닌 쪽을 다른 쪽에도 쓴다.
@@ -36,7 +38,7 @@ Context::Options unify_names(Context::Options options) {
 Context::Context() : Context(Options{}) {}
 
 Context::Context(Options options_in)
-    : Context(unify_names(std::move(options_in)), random_app_id()) {}
+    : Context(unify_names(options_in), new_app_id(options_in.network)) {}
 
 Context::Context(Options options, std::uint64_t id)
     : name_(std::move(options.name)),
@@ -114,6 +116,9 @@ void Context::shutdown() {
   shutdown_ = true;
   // 하드웨어 루프부터 멈춘다 (Sensor 의 발행이 아래 토픽 · 실행기 정리와 겹치지 않게)
   sensors_->stop();
+  // 남은 노드의 진단을 끈다 (DIAGNOSTIC_OFF): 정상으로 나간 App 이 다른 App 의 진단에 STALE 로 남지 않게. 네트워크가 닫히기 전에
+  for (const auto& node : node_names()) topics_->set_publishing(resolve_name(node, DIAGNOSTICS_TOPIC_NAME), node, false);
+  topics_->tell_closing();
   if (peer_network_) {
     peer_network_->shutdown();
   }

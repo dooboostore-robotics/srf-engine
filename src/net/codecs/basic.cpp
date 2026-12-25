@@ -78,6 +78,19 @@ void register_basic_rpc_codecs() {
         value.message = r.str();
         return true;
       });
+  net::register_rpc_codec<msgs::ServerRequest>(
+      "srf_msgs/Server_Request",
+      [](net::RpcWriter& w, const msgs::ServerRequest& value) {
+        w.str(value.host);
+        w.u16(value.port);
+        w.str(value.public_key);
+      },
+      [](net::RpcReader& r, msgs::ServerRequest& value) {
+        value.host = r.str();
+        value.port = r.u16();
+        value.public_key = r.str();
+        return true;
+      });
 }
 
 }  // namespace srf_engine::msgs::codec

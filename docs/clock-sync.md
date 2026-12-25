@@ -1,3 +1,5 @@
+English · [한국어](clock-sync_KO.md)
+
 # Clocks of several PCs
 
 Each PC has its own clock. When a robot's clock is off, message stamps from it look old or from the future, TF lookups across PCs fail, and recordings from two robots don't line up. Like ROS 2, SRF does not set clocks — chrony (NTP) does. SRF measures how far they are apart and tells you.

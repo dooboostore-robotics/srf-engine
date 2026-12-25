@@ -356,9 +356,15 @@ void Node::shutdown() {
   for (auto& subscription : subscriptions) {  // 먼저 끊는다: 기다린 뒤에 끊으면 그 사이에 온 메시지의 콜백이 또 줄을 선다
     subscription->cancel();
   }
+  {
+    std::lock_guard<std::mutex> lock(interfaces_mutex_);
+    for (const auto& entry : watches_)
+      if (const auto live = entry.second.lock()) live->stop();  // 발행자의 on_deadline_missed 도 이 줄에서 돈다
+  }
   context_.topics().forget_publisher(name_);
-  // 아직 도는 콜백이 노드 멤버를 만지고 있을 수 있다 (소멸자에서 멤버를 지우기 전에 기다린다).
-  strand_->wait_idle(2.0);
+  // 도는 콜백이 노드 멤버를 만지고 있을 수 있다: 끝날 때까지 기다린다. 한도를 두고 지우면 그 콜백이 없어진 노드를 만진다. 자기 콜백 안에서 부르면 기다리지 않는다
+  while (!strand_->wait_running(2.0)) system_log(LogLevel::Warn, name_.c_str(), "노드를 끝내려고 콜백 '%s' 이 끝나기를 기다린다", strand_->running_what().c_str());
+  context_.topics().set_publishing(context_.resolve_name(name_, DIAGNOSTICS_TOPIC_NAME), name_, false);  // 정상으로 끝났다 (DIAGNOSTIC_OFF): STALE 로 남지 않게
   for (auto& service : services_) {
     service.destroy();
   }

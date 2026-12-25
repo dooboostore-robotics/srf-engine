@@ -140,12 +140,12 @@ void fire_due(const std::shared_ptr<TimerManagerState>& state) {
         task();
         continue;
       }
-      if (timer->strand->try_run(task)) {
+      if (timer->strand->try_run(task, &timer->name)) {
         continue;  // 노드 줄이 비어 있었다: 스케줄러 스레드에서 바로 돌렸다
       }
     }
     if (timer->strand) {
-      timer->strand->post(task);
+      timer->strand->post(task, &timer->name);
     } else if (state->executor->inline_mode()) {
       run_timer(state, timer);
     } else {

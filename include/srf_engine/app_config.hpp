@@ -16,10 +16,16 @@ namespace srf_engine {
 //   extends: ../base/app.yaml               (yaml::load 의 상속)
 //   configs: {realsense: realsense.yaml}    이름 → 파일 (app.yaml 기준 상대 경로)
 //   packages: {<이름>: <경로>}               package:// 풀기용 (상대 경로는 app.yaml 기준)
-//   network:                                 토큰은 파일로만 (값을 직접 적으면 load 가 오류로 알린다). 상대 경로는 app.yaml 기준
-//     token_file: ../secrets/token           이 App 에 붙어 오려면 알아야 하는 토큰
-//     servers:                               이 App 이 붙을 서버들과 그 서버의 토큰
-//       - {host: 192.168.0.10, port: 9100, token_file: ../secrets/viz.token}
+//   network:
+//     security: true                         켬: 모든 연결을 열쇠로 확인하고 clients 의 App 만 붙는다 (비면 아무도). 기본은 끔: 같은 네트워크의 누구나 붙어 명령할 수 있다. false 면 아래의 것들은 적혀 있어도 쓰지 않는다. 아래의 것을 적고 이 줄을 안 적으면 App 이 뜨지 않는다
+//     key_file: ../secrets/robot.key         이 App 의 비밀키 파일 (srf key new 로 만든다, app.yaml 기준 상대 경로). 비밀은 여기 하나뿐이고 나머지는 모두 공개키다
+//     encrypt: true                          키로 확인한 연결을 암호화한다 (기본). 붙는 양쪽이 같아야 한다
+//     clients:                               이 App 에 붙을 수 있는 App 과 그 공개키. 위에서부터 이름이 처음 맞는 줄 하나
+//       - {name: pc, public_key: "srf-key:…"}
+//       - {name: "/srf_.*/", public_key: ["srf-key:…", "srf-key:…"]}   키가 여럿이면 그중 하나 (기계마다 하나)
+//     servers:                               이 App 이 붙을 서버들과 그 공개키
+//       - {host: 192.168.0.10, port: 9100, public_key: "srf-key:…"}
+//     apps: {pak: "srf-key:…"}               다른 App 을 거쳐 닿는 App 과 그 공개키
 // 노드에 자동으로 넣지 않는다 — App 코드가 config() 에서 값을 꺼내 자기 노드에 넘긴다.
 //   auto app = srf_engine::AppConfig::load(path);
 //   if (const auto realsense = app.config("realsense")) serial = (*realsense)["serial"].as_string(serial);
@@ -32,12 +38,17 @@ class AppConfig {
   // configs.<name> 파일을 yaml::load 로 읽은 값 (부를 때마다 읽는다, extends 상속). 목록에 없으면 nullopt, 있는데 못 읽으면 예외
   [[nodiscard]] std::optional<Json> config(const std::string& name) const;
   [[nodiscard]] std::map<std::string, std::string> packages() const;  // 이름 → 경로 (값이 문자열이 아니면 예외)
-  // network.token_file 의 토큰 → PeerNetworkOptions::token. 안 적었으면 "" (인증 없음), 적었는데 못 읽거나 비었으면 예외
-  [[nodiscard]] std::string token() const;
-  // network.servers → PeerNetworkOptions::servers (port 를 안 적으면 9000, token_file 을 안 적으면 인증 없이 붙는다)
+  // network.clients → PeerNetworkOptions::clients. 공개키가 잘못됐으면 예외
+  [[nodiscard]] std::vector<net::PeerClient> clients() const;
+  // network.servers → PeerNetworkOptions::servers (port 를 안 적으면 9000, public_key 는 security 를 켰으면 있어야 한다)
   [[nodiscard]] std::vector<net::PeerServer> servers() const;
-  // 위 둘을 options 에: token 은 비어 있을 때만 (명령줄이 이긴다), servers 는 뒤에 더한다
-  void add_network(net::PeerNetworkOptions& options) const;
+  // network 절을 options 에: clients · servers · apps 는 뒤에 더하고 (options 에 이미 있는 주소의 서버는 빈 공개키만 채운다), key_file 은 options.secret_key 가 비었을 때만 (명령줄의 --key-file 이 먼저다)
+  //   security: 명령줄의 --security (security_argument). 주면 파일보다 먼저다. 끄면 key_file 을 읽지 않는다. 어디에도 말이 없으면 options.security 그대로 (비었으면 끔, 열쇠 · clients 가 있으면 App 이 뜰 때 오류)
+  void add_network(net::PeerNetworkOptions& options, std::optional<bool> security = {}) const;
+  // 문을 열지 않으면 (opens = false) 준 것으로 정하는 도구 (srf 명령 · viz) 의 것: 명령줄의 --security > 명령줄로 준 열쇠 (options 에 이미 있다) 가 있으면 켬 > 파일의 security > 파일에 열쇠가 있나.
+  //   문을 열면 (--peer-port …) add_network 와 같다: 말이 없으면 끔, 열쇠 · clients 를 줬으면 오류. 어느 쪽이든 켠 채 꺼진 App 에 붙거나 그 반대면 붙지 않고 까닭을 로그에 적는다
+  void add_tool_network(net::PeerNetworkOptions& options, bool opens, std::optional<bool> security = {}) const;
+  [[nodiscard]] std::optional<bool> security() const;  // network.security. 안 적었으면 nullopt
 
  private:
   std::filesystem::path path_;

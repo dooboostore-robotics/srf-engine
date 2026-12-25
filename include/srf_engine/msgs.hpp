@@ -337,6 +337,13 @@ struct TriggerResponse {
   std::string message;
 };
 
+// srf_msgs: App 이 붙어 가는 서버 하나 (app/add_server · remove_server · move_server 의 요청, 답은 TriggerResponse). 빼기는 public_key 를 보지 않는다
+struct ServerRequest {
+  std::string host;
+  std::uint16_t port = 0;
+  std::string public_key;  // 그 서버의 공개키 (srf-key:…)
+};
+
 // tf2_msgs / nav_msgs / sensor_msgs 와 같은 이름을 패널과 로그에 보여 주기 위한 타입 이름.
 template <class T>
 constexpr std::string_view message_type_name() {
@@ -401,6 +408,7 @@ SRF_MSG_NAME(SetBoolRequest, "std_srvs/SetBool_Request")
 SRF_MSG_NAME(SetBoolResponse, "std_srvs/SetBool_Response")
 SRF_MSG_NAME(TriggerRequest, "std_srvs/Trigger_Request")
 SRF_MSG_NAME(TriggerResponse, "std_srvs/Trigger_Response")
+SRF_MSG_NAME(ServerRequest, "srf_msgs/Server_Request")
 
 #undef SRF_MSG_NAME
 

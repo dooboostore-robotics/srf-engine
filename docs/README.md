@@ -1,6 +1,8 @@
+English · [한국어](README_KO.md)
+
 # SRF Engine Guide — Core Concepts
 
-The SRF engine (this repo, library `srf_engine`, CMake target `srf_engine::srf_engine`) is a robot framework core that uses **only the C++ standard library + pthread**. This document walks through the concepts you need to write nodes, in order. If you have used ROS 2, the names and semantics are nearly identical, so it will read quickly; if you are new, just read from the top.
+The SRF engine (this repo, library `srf_engine`, CMake target `srf_engine::srf_engine`) is a robot framework core that uses **only the C++ standard library, zlib, zstd and libsodium**. This document walks through the concepts you need to write nodes, in order. If you have used ROS 2, the names and semantics are nearly identical, so it will read quickly; if you are new, just read from the top.
 
 > Everything described here is based on the [`include/srf_engine/**`](../include/srf_engine/) headers and the [`src/**`](../src/) implementation. Ready-made nodes (SLAM, maps, navigation …) are in the [built-in node list](nodes/README.md).
 
@@ -18,7 +20,7 @@ The SRF engine (this repo, library `srf_engine`, CMake target `srf_engine::srf_e
 - [Actions](#actions)
 - [TF (coordinate transforms)](#tf-coordinate-transforms)
 - [URDF](#urdf)
-- [Messages (srf_engine::msgs)](#messages-srfmsgs)
+- [Messages (srf_engine::msgs)](#messages-srf_enginemsgs)
 - [Logging and rosout](#logging-and-rosout)
 - [Extensions](#extensions)
 - [srf/util helpers](#srfutil-helpers)
@@ -116,6 +118,7 @@ int main() {
 | `name` | `"srf"` | Name of this Context (same value as `network.name`) |
 | `artifacts_directory` | `""` | Root folder for files the App keeps (maps, recordings, …). The App uses `<root>/<App name>/`, created on construction, so several Apps on one PC don't collide. Empty = no folder (`artifacts_directory()` returns `""`) |
 | `remappings` | `{}` | [Name remapping](#remapping-names) rules `{from, to, node}` |
+| `packages` | `{}` | Package name → folder, for `package://` paths in a URDF ([App settings](#app-settings-appconfig-usually-configsappyaml)) |
 | `network` | off | [PeerNetwork](peer-network.md) settings |
 
 `context.now()` is the current time (seconds, `double`); `context.node_names()` returns the registered node names. **Node names must be unique within a Context** (a duplicate throws: "if you create several instances of the same class, give each its own name").
@@ -150,9 +153,9 @@ sequenceDiagram
     A->>E: ready() — after all nodes exist
     Note over M,N: running (the executor runs the callbacks)
     M->>A: ~App() or shutdown()
-    A->>E: shutdown() — before the nodes
-    A->>N: destroy nodes in reverse creation order (clean up timers, subscriptions, services)
-    A->>C: shut down Context (network → timers → services → topics → executor join)
+    A->>E: shutdown() — the last one first
+    A->>C: shut down Context (sensors → network → timers → services → topics → executor join)
+    A->>N: destroy nodes in reverse creation order
 ```
 
 ### Node
@@ -163,22 +166,26 @@ Node(Context& context, std::string name = {}, std::map<std::string, ParamValue> 
 
 - If `name` is empty, `node_1`, `node_2` … is assigned.
 - `parameters` are this node's initial parameters ([Parameters](#parameters)).
-- On construction the node gets a `log_level` parameter and the 5 [parameter services](#parameter-services).
-- Subscriptions, timers and services the node creates are cleaned up when the node is destroyed (or on `shutdown()`).
+- On construction the node gets the parameters `log_level`, `node_diagnostics_period`, `enable_rosout`, `enable_diagnostics` and `enable_parameter_events`, and the 5 [parameter services](#parameter-services).
+- Subscriptions, timers and services the node creates are cleaned up when the node is destroyed (or on `shutdown()`). That waits until a running callback has ended, and logs every 2 s which one it waits for. So do not destroy a node or a service while holding a lock that its callback needs. An `ActionClient` waits the same way. Callbacks of `CallbackGroup::Reentrant` are not waited for. If callbacks of two nodes destroy each other's node at the same time, both wait forever.
 - A node class whose callbacks use its own members calls `shutdown()` in its own destructor: `~Node()` runs after those members are gone.
 
 | Method | What it does |
 |---|---|
 | `subscribe<T>(topic, callback, qos = QOS_DEFAULT, group = MutuallyExclusive)` | Subscribe |
-| `create_publisher<T>(topic, qos = QOS_DEFAULT)` | Publisher handle (for frequently published topics) |
+| `subscribe<T>(topic, callback, qos, from, where = {})` | Only messages of the Apps `from` ([how to name them](peer-network.md)) and those `where(message)` accepts. They are dropped before the queue |
+| `create_publisher<T>(topic, qos = QOS_DEFAULT)` | Publisher handle (for frequently published topics). `get_subscription_count()` = 0: nobody receives it, here or in other Apps |
 | `publish<T>(topic, message, qos = QOS_DEFAULT)` | One-off publish (value or `shared_ptr<const T>`) |
+| `publish<T>(topic, message, qos, to)` | The same, but of the other Apps only `to` gets it |
+| `switch_topic(topic, options)` / `publishes(topic)` | [Topic switches](#switching-topics-off-and-on) |
 | `create_timer(period, callback, group = MutuallyExclusive)` | Periodic callback, on the App's clock |
 | `create_wall_timer(period, callback, group = MutuallyExclusive)` | The same on the wall clock: goes on while a simulated or replayed clock stands still |
 | `create_service<Req, Res>(name, handler)` | Service server |
 | `call_service<Req, Res>(name, request)` | Service call (synchronous) |
-| `declare_parameter<T>(name, default, validator = {}, on_change = {})` | Declare a parameter |
+| `declare_parameter<T>(name, default, validator = {}, on_change = {})` | Declare a parameter. With a `ParameterDescriptor` as third argument: [read-only](#live-values-and-read-only-wiring), description |
 | `get_parameter(name)` / `get_parameter_as<T>(name)` / `set_parameter(name, value)` | Read / write parameters |
 | `logger()` | Node logger ([Logging](#logging-and-rosout)) |
+| `resolve_name(name)` | The name after [remapping](#remapping-names) |
 | `now()` / `name()` / `context()` | Time, name, Context |
 
 ---
@@ -218,7 +225,7 @@ flowchart LR
 - **A topic's type is fixed by the first type used.** Publishing or subscribing with a different type throws `"topic 'x' is A, got B"`.
 - Messages for one subscription are processed **in order** (no thread per subscription; only a single drain task is queued).
 - If a callback throws, the exception is printed to stderr and the next message is processed.
-- `Subscription<T>` handle: `cancel()`, `dropped()` (messages discarded on overflow), `delivered()`, `valid()`.
+- `Subscription<T>` handle: `cancel()`, `dropped()` (messages discarded on overflow), `delivered()`, `stats()`, `on_deadline_missed()`, `topic()`, `valid()`.
 
 ### QoS
 
@@ -226,6 +233,8 @@ flowchart LR
 struct QoS {
   std::optional<std::size_t> depth;           // queue depth (empty = KEEP_ALL)
   Durability durability = Durability::Volatile; // TransientLocal = latch
+  double lifespan = 0.0;                        // seconds, 0 = off (see below)
+  double deadline = 0.0;
 };
 ```
 
@@ -241,8 +250,8 @@ struct QoS {
 | `QOS_PARAMETER_EVENTS` | 1000 | | `parameter_events` |
 | `QOS_KEEP_ALL` | none | | Events that must not be lost (action status and results). Watch memory |
 
-- **Subscriber depth**: when more messages than depth are waiting, **the oldest is dropped** (`dropped()` increments).
-- **Publisher latch**: publishing with `TransientLocal` makes the channel remember the last depth messages.
+- **Subscriber depth**: when more messages than depth are waiting, **the oldest is dropped** (`dropped()` increments). Counted for each sending App, so one App does not push out the messages of another.
+- **Publisher latch**: publishing with `TransientLocal` makes the channel remember the last depth messages of each App.
 - **For a late subscriber to receive the remembered values, the subscription must also use a latched QoS.** The code hands over the history at subscribe time only if the subscriber's QoS is latched.
 
 ```mermaid
@@ -269,12 +278,12 @@ Two QoS fields in seconds with the ROS 2 meaning. Both are 0 (off) by default; `
 srf_engine::QoS qos = srf_engine::QOS_COMMAND;
 qos.lifespan = 0.3;                                  // publisher: a command older than 0.3 s is not worth executing
 qos.deadline = 0.1;                                  // publisher: I publish at least every 0.1 s
-auto pub = create_publisher<Twist>("cmd_vel", qos);
+auto pub = create_publisher<srf_engine::msgs::Twist>("cmd_vel", qos);
 pub.on_deadline_missed([this](const srf_engine::DeadlineMissed& m) { logger().warn("late: %llu", (unsigned long long)m.total_count); });
 
 srf_engine::QoS wanted = srf_engine::QOS_COMMAND;
 wanted.deadline = 0.2;                               // subscriber: tell me when nothing comes for 0.2 s
-auto sub = subscribe<Twist>("cmd_vel", on_cmd, wanted);
+auto sub = subscribe<srf_engine::msgs::Twist>("cmd_vel", on_cmd, wanted);
 sub.on_deadline_missed([this](const srf_engine::DeadlineMissed&) { stop(); });   // on the node's queue
 ```
 
@@ -355,7 +364,7 @@ A node gets this without doing anything: the parameter is declared when the topi
 switch_topic("points", {.warning = "SLAM gets no points"});                     // logged as WARN when switched off
 switch_topic("preview", {.parameter = "enable_preview", .on = false, .clear = true,
                          .on_change = [this](bool on) { if (on) draw(); }});
-...
+// ... later, in a callback
 if (publishes("preview")) publish("preview", make_preview());                   // skip work done only for this topic
 ```
 
@@ -371,7 +380,7 @@ node B queue: [b1]         ─┼─▶ Executor shared queue ─▶ N worker th
 node C queue: [c1, c2]     ─┘
 ```
 
-- The only threads are the single `Executor` worker pool (`Context::Options::executor_threads`).
+- All callbacks run on the single `Executor` worker pool (`Context::Options::executor_threads`). Timers, action servers, the network and the console have threads of their own: [the list](architecture.md#threads).
 - Each node has one **serial queue (`Strand`)**. It is not a thread, just a queue and a "running" flag. A node's work is placed on the shared queue **one item at a time**. Therefore:
   - Subscription and timer callbacks within one node **never run concurrently** → node members need no locks.
   - Different nodes run **in parallel** on the same pool.
@@ -389,7 +398,7 @@ sequenceDiagram
     T->>S: post(a2) — already running → only appended to the queue
     X->>W: drain
     W->>W: run a1
-    W->>W: run a2 (same drain; goes to the end of the Executor queue first if other work waits)
+    W->>W: run a2 (same drain, or back to the end of the Executor queue if other work waits)
     W-->>S: clear the running flag when the queue is empty
 ```
 
@@ -431,7 +440,7 @@ timer_.calls(); timer_.missed(); timer_.period();
 - The period (`period`, seconds) must be greater than 0 and cannot be changed after creation (create a new timer).
 - The first call happens at creation time + `period`.
 - **A timer never overlaps with itself.** If a long callback misses the next tick, that tick is skipped and counted in `missed()`. If time jumps ahead, the callback is called once and the rest are counted as `missed` — **the phase is preserved**.
-- Real time: a **single** scheduler thread sleeps until the nearest deadline and wakes up (no thread per timer). Short callbacks run directly on the scheduler thread when the node's queue is empty, to reduce latency.
+- Real time: a **single** scheduler thread sleeps until the nearest deadline and wakes up (no thread per timer). Short callbacks (under 200 µs last time) run directly on the scheduler thread when the node's queue is empty, to reduce latency. Timers of `create_wall_timer` have a second scheduler thread, also under simulated time.
 - Simulated time: the thread that calls `set`/`advance` evaluates deadlines on the spot (no scheduler thread; deterministic).
 
 ### Time sources
@@ -449,6 +458,10 @@ srf_engine::Context context(options);        // executor_threads = 0 → fully d
 // ...
 clock->advance(0.01);                 // timers that came due run right here
 ```
+
+### Sensors
+
+A driver reads its device in a class derived from `sensor::Sensor` ([`sensor/sensor.hpp`](../include/srf_engine/sensor/sensor.hpp)): `read(time, period)` takes the data and publishes it. Its node registers it with `context.sensors().add(sensor, name, period)` and takes it out with `remove(name)` before it is destroyed; your App calls `context.sensors().start()` once, after creating the nodes. All sensors are read on one thread, under simulated time on the thread that moves the clock. The device itself (open, close, reconnect) derives from [`hardware::Hardware`](../include/srf_engine/hardware/hardware.hpp).
 
 ---
 
@@ -486,7 +499,7 @@ period_ = declare_parameter<double>("period", 1.0, [](double v) { return v > 0.0
 
 ```cpp
 const std::string topic = declare_parameter<std::string>("scan_topic", "scan",
-    msgs::rcl_interfaces::ParameterDescriptor{.description = "input scan", .read_only = true});
+    srf_engine::msgs::rcl_interfaces::ParameterDescriptor{.description = "input scan", .read_only = true});
 ```
 
 Passing a literal `{}` as the third argument is ambiguous (validator or descriptor): pass `nullptr` for "no validator" when you also give `on_change`.
@@ -507,7 +520,8 @@ flowchart LR
 ```
 
 - When an override exists, **the default itself must also pass the validator** (to catch broken declarations).
-- `context.parameters().unused_overrides()` finds initial values that no node declared (typos).
+- `context.parameters().unused_overrides()` finds initial values that no node declared (typos). `App` logs them as a warning, except topic switches, which may be declared later.
+- A whole number given for a `double` parameter is widened, for initial values only: `set_parameters` needs the declared type.
 
 ### App settings (`AppConfig`, usually `configs/app.yaml`)
 
@@ -520,17 +534,23 @@ configs:
 packages:
   srf_recycling_ws_description: /home/pi/...   # name → path, for package:// (relative paths: from this app.yaml)
 network:
-  token_file: ../secrets/token                 # what others must know to connect to this App
-  servers:                                     # Apps this one connects to, each with its own token
-    - {host: 192.168.0.10, port: 9100, token_file: ../secrets/viz.token}
-  apps:                                        # Apps reached through others, each with its own token. Quote "#id" keys
-    pak: ../secrets/pak.token
+  security: true                               # off when not written. false: anyone may attach and the keys below are not used
+  key_file: ../secrets/robot.key               # this App's secret key (srf key new), the only secret here
+  clients:                                     # who may attach, with their public keys. First fitting line wins; empty: nobody
+    - {name: pc, public_key: "srf-key:…"}
+    - {name: [viz, "/srf_.*/"], public_key: ["srf-key:…", "srf-key:…"]}   # names and regular expressions; one key per machine
+  servers:                                     # Apps this one connects to
+    - {host: 192.168.0.10, port: 9100, public_key: "srf-key:…"}
+  apps:                                        # Apps reached through others: name, "/regex/" or "#id"
+    pak: "srf-key:…"
+  encrypt: true                                # the default; both sides of a connection must agree
 ```
 
 - `app.config("realsense")` returns that file read with `yaml::load`, as a `Json`. It is `std::nullopt` when the name is not listed, and it throws when the file is listed but cannot be read. The file is re-read on every call.
 - `app.packages()` returns the table as name → path. The App passes it on explicitly as `Context::Options::packages`; nodes and viz read it back with `context.packages()` and resolve a URDF mesh with `srf_engine::resolve_package_uri(packages, uri)` (`package://<pkg>/<rest>` → `packages[<pkg>]/<rest>`, `file://x` → `x`, a plain path stays as it is, an unknown package → `std::nullopt`).
-- `app.add_network(options.network)` puts the `network` section into the network options: the token when none is set yet, the servers and the Apps. `app.token()` and `app.servers()` give them separately. Tokens are only read from files: a `token` key is an error ([how to make one](peer-network.md#tokens-one-per-listening-app-in-a-file)).
+- `app.add_network(options.network)` puts the `network` section into the network options: `security` (a value given as the second argument wins, usually `net::security_argument(args)`), the secret key when none is set yet (so `--key-file` wins; not read with security off), the clients, the servers and the Apps. `app.add_tool_network(options, opens, security)` does the same for a program that may only attach: with `opens = false` security is on when a key was given or any of those fields is written. `app.clients()` and `app.servers()` give them separately. Unknown keys in this section, a missing `public_key` in `clients`, a key file others can read, and any of `key_file`, `clients`, `apps`, `encrypt` (even empty) or a server's `public_key` without a `security` line are errors. An App with none of this is open to everyone on the network ([how to make a key](peer-network.md#keys-one-pair-per-app)).
 - Nothing is passed to nodes automatically. The App takes values out and hands them to the nodes it creates. Command-line and environment values should win over the file, and the file wins over defaults in code.
+- `srf_engine::load_parameters(path)` reads a file as the parameters of one node (`to_parameters(json)` does it for a `Json`): nested maps become names with dots, `matcher: {tracking_device: cpu}` → `matcher.tracking_device`.
 - Paths inherited from a base app.yaml are resolved against the app.yaml that was loaded.
 
 ### YAML `extends` (srf extension)
@@ -594,7 +614,7 @@ sequenceDiagram
     participant R as ServiceRegistry
     participant H as Local handler
     participant P as PeerNetwork
-    C->>R: call<Req, Res>("enable", req)
+    C->>R: call("enable", req)
     alt local server exists
         R->>H: runs immediately on the calling thread
         H-->>C: Res (handler exceptions propagate as-is)
@@ -648,13 +668,15 @@ handle->cancel();
 
 | What | Name | Notes |
 |---|---|---|
-| Send goal | service `<action>/send_goal` | `SendGoalRequest{goal_id, goal}` → `{accepted}` |
-| Cancel | service `<action>/cancel_goal` | `{goal_id}` → `{canceled}` |
+| Send goal | service `<action>/send_goal` | `SendGoalRequest{goal_id, goal}` → `{accepted, server}` (`server`: id of the App that took it) |
+| Cancel | service `<action>/cancel_goal` | `{goal_id}` → `{canceled}`. An empty `goal_id` cancels every goal of the server: `ActionClient::cancel_all_goals()` |
 | Feedback and result | topic `<action>/_action/event` | `QOS_KEEP_ALL` (so results are not lost) |
 
-Goal ids are `goal_<random per process>_<sequence>`, so several processes (viewer, CLI, other robots) can send to the same server without collisions. Remotely, PeerNetwork forwards the same services and topics, so the API is identical.
+Goal ids are `goal_<random per process>_<sequence>`, so several processes (viewer, CLI, other robots) can send to the same server without collisions. Remotely, PeerNetwork forwards the same services and topics, so the API is identical. With several robots, `send_goal(goal, feedback, to)` picks the App.
 
 **When the link to the server drops**, waiting ends at once: `result()` returns with `GoalStatus::Unknown` (ROS 2 `STATUS_UNKNOWN`), also when the server was reached through relays. Nothing is kept or resumed. The server goes on with the goal it has (as in ROS 2); after the reconnect (1 s retry) look at its state if you need to and send a new goal, which replaces the old one on a server that preempts, such as `navigate_to_pose`. A drop shorter than the link's own timeout is not a drop.
+
+Waiting ends the same way when this App itself shuts down (`Context::shutdown()`).
 
 While a goal is executed, `net::message_origin()` is the App that sent it (`id` and `name`; `!remote()` when it was sent inside this App), as in topic callbacks and service handlers. `handle.origin()` is the same id, kept with the goal. Through relays it is still the App that sent the goal first, so check `PeerNetwork::peers()` for whether it is linked directly. A goal this App sends from inside a callback for another App's message carries that App's id.
 
@@ -688,16 +710,18 @@ stateDiagram-v2
     Accepted --> Succeeded: execute returned a value (no cancel request)
     Accepted --> Canceled: cancel was requested (returned or threw, including cancel before start)
     Accepted --> Aborted: execute threw · client shutdown
+    Accepted --> Unknown: the link to the server dropped
 ```
 
 ### Behavior you must know
 
-- **A server runs one goal at a time**, in order, on a dedicated worker thread. A new goal does not stop the current one; it waits at the back of the queue (no preemption). `ActionServer::pending()` is the number of accepted goals not started yet, so a running `execute` can see that a newer goal is waiting.
+- **A server runs one goal at a time**, in order, on a dedicated worker thread (the last constructor argument, `workers`, sets how many run at once). A new goal does not stop the current one; it waits at the back of the queue (no preemption). `ActionServer::pending()` is the number of accepted goals not started yet, so a running `execute` can see that a newer goal is waiting.
 - **Cancellation is cooperative.** `cancel_goal` only sets a flag; `execute` must check `is_cancel_requested()` and finish on its own. Canceling a goal that has not started yet ends it as `Canceled` without running it. Canceling a goal that does not exist (already finished) returns `false`.
 - If a cancel was requested, the status is `Canceled` even if `execute` returns a normal value; the returned value is included in the result.
 - If `execute` throws, the status is `Aborted` (no result value; the reason goes to stderr).
 - **If `result(timeout)` does not finish within the timeout, it returns `status = Accepted` with no result** (not an exception). It means "still running", so always check `status`. Without a `timeout` it waits until completion. Repeated calls return the same result.
-- If there is no server, `send_goal` throws `ServiceNotFoundError`.
+- If there is no server, or this App is closing, `send_goal` throws `ServiceNotFoundError`.
+- When the server App closes, the last result may not arrive: the client then sees `Unknown`.
 - Calling `shutdown()` on (or destroying) the client ends any unfinished goals as `Aborted`.
 - If the result type does not match (`any_cast` fails), the status becomes `Aborted`.
 - `ClientGoalHandle::status()` is `Accepted` until finished; `accepted()` is `true` unless `Rejected`.
@@ -712,7 +736,7 @@ TF lives in [srf-tf](https://github.com/dooboostore-robotics/srf-tf): `srf_tf::B
 
 `srf_engine::math` in [`math.hpp`](../include/srf_engine/math.hpp): `from_yaw`, `yaw_of`, `from_rpy`, `to_rpy`, `from_axis_angle`, `multiply`, `rotate`, `normalize`, `conjugate`, `compose(outer, inner)`, `inverse`, `apply(t, point)`, `slerp`, `interpolate`, `kIdentity`.
 
-Topic name constants (`msgs.hpp`): `JOINT_STATES_TOPIC_NAME` (`joint_states`), `ROBOT_DESCRIPTION_TOPIC_NAME` (`robot_description`), `POINTS_TOPIC_NAME` (`points`: the points seen now, `PointCloud2` in the sensor frame, the robot's own body removed), `MAP_SURFACE_TOPIC_NAME` (`map_surface`: accumulated 3D map surface, `map` frame), `MAP_SURFACE_LOADED_TOPIC_NAME` (`map_surface_loaded`: latched 3D surface of a loaded map, `map` frame; empty on unload), `MAP_PATH_TOPIC_NAME` (`map_path`: latched `Path` of the poses corrected by a SLAM loop closure, `map` frame, each with its own stamp). The engine only defines these names; the nodes that publish them are in other repos. `TF_TOPIC_NAME` and `TF_STATIC_TOPIC_NAME` are in srf-tf.
+Topic name constants (`msgs.hpp`): `JOINT_STATES_TOPIC_NAME` (`joint_states`), `ROBOT_DESCRIPTION_TOPIC_NAME` (`robot_description`), `POINTS_TOPIC_NAME` (`points`: the points seen now, `PointCloud2` in the sensor frame, the robot's own body removed), `MAP_SURFACE_TOPIC_NAME` (`map_surface`: accumulated 3D map surface, `map` frame), `MAP_SURFACE_LOADED_TOPIC_NAME` (`map_surface_loaded`: latched 3D surface of a loaded map, `map` frame; empty on unload), `MAP_MESH_LOADED_TOPIC_NAME` (`map_mesh_loaded`: its faces, `nvblox_msgs/Mesh`), `MAP_SPLATS_LOADED_TOPIC_NAME` (`map_splats_loaded`: its Gaussian splats, `PointCloud2`), `MAP_PATH_TOPIC_NAME` (`map_path`: latched `Path` of the poses corrected by a SLAM loop closure, `map` frame, each with its own stamp), `DIAGNOSTICS_TOPIC_NAME`, `DIAGNOSTICS_AGG_TOPIC_NAME`, `DIAGNOSTICS_TOPLEVEL_STATE_TOPIC_NAME`. The engine only defines these names; the nodes that publish them are in other repos. `TF_TOPIC_NAME` and `TF_STATIC_TOPIC_NAME` are in srf-tf.
 
 ---
 
@@ -736,14 +760,14 @@ Publishing TF from a URDF is done by [robot_state_publisher](https://github.com/
 
 ## Messages (srf_engine::msgs)
 
-SRF messages are plain C++ value types (`struct`s with defaults) that use **the same names and fields** as ROS messages. Time (`Time`) is `double` seconds.
+SRF messages are plain C++ value types (`struct`s with defaults) that use **the same names and fields** as ROS messages. Time (`Time`) is `double` seconds. Every field, and what differs from ROS 2: [messages](messages.md).
 
 | Package | Types |
 |---|---|
 | std_msgs | `Header`, `String`, `Bool`, `Empty`, `ColorRGBA` |
 | geometry_msgs | `Vector3`, `Point`, `Point32`, `PointStamped`, `Quaternion`, `Pose`, `Pose2D`, `PoseStamped`, `PoseWithCovariance(Stamped)`, `Twist`, `TwistStamped`, `TwistWithCovariance`, `Transform`, `TransformStamped` |
 | nav_msgs | `Odometry`, `Path`, `OccupancyGrid`, `MapMetaData` |
-| sensor_msgs | `LaserScan`, `JointState`, `Imu`, `Image` (`jpeg`, `rgb8`, `bgr8`, `16UC1`), `CameraInfo`, `PointCloud2`, `NavSatFix` (with `NavSatStatus`; altitude NaN = unknown) |
+| sensor_msgs | `LaserScan`, `JointState`, `Imu`, `Image` (`jpeg`, `rgb8`, `bgr8`, `16UC1`), `CameraInfo` (with `RegionOfInterest`), `PointCloud2` (with `PointField`), `NavSatFix` (with `NavSatStatus`; altitude NaN = unknown) |
 | tf2_msgs | `TFMessage` |
 | nvblox_msgs | `Mesh`, `MeshBlock`, `Index3D` ([`msgs/nvblox_msgs.hpp`](../include/srf_engine/msgs/nvblox_msgs.hpp)): a colored triangle mesh in blocks, only the changed ones; `make_mesh` splits a whole mesh. `seq` and the meaning of the color alpha are additions to the original. `EsdfAndGradientsRequest` · `EsdfAndGradientsResponse` (the service `EsdfAndGradients`, without the clearing fields) have no wire codec: one process only. On the wire positions take 16 bits per axis within a block, normals and colors 8 bits |
 | diagnostic_msgs | `DiagnosticArray`, `DiagnosticStatus`, `KeyValue` |
@@ -752,14 +776,15 @@ SRF messages are plain C++ value types (`struct`s with defaults) that use **the 
 | SRF-specific | `MapMarker`, `MapZone`, `MapMarkers` ([map_marker](https://github.com/dooboostore-robotics/srf-map/blob/main/docs/map_marker.md)) |
 | control_msgs | [`msgs/control_msgs.hpp`](../include/srf_engine/msgs/control_msgs.hpp) (`follow_joint_trajectory`) |
 | controller_manager_msgs | [`msgs/controller_manager_msgs.hpp`](../include/srf_engine/msgs/controller_manager_msgs.hpp): list / load / configure / switch controller services, answered by the `ControllerManagerNode` of [srf-control](https://github.com/dooboostore-robotics/srf-control) |
-| nav2 / moveit | not in the engine: [srf-nav](https://github.com/dooboostore-robotics/srf-nav) (`srf_nav/msgs.hpp`, `srf_map/map_srv.hpp`) and [srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation) (`srf_manipulation/msgs.hpp`) own them and register their wire codecs |
+| nav2 / moveit | not in the engine: [srf-nav](https://github.com/dooboostore-robotics/srf-nav) (`srf_nav/msgs.hpp`), [srf-map](https://github.com/dooboostore-robotics/srf-map) (`srf_map/map_srv.hpp`) and [srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation) (`srf_manipulation/msgs.hpp`) own them and register their wire codecs |
 
 ### Point clouds (`cloud_io.hpp`)
 
 - `read_cloud(cloud, points, colors)` needs `x`/`y`/`z` `FLOAT32` fields, little endian and enough data, else `false`. Without an `rgb` field the points are grey.
 - `make_cloud(points, colors, frame_id, stamp)` builds an unorganized cloud (`height` 1, `point_step` 16).
-- `write_ply(path, cloud)` writes binary little-endian PLY (`x y z` float, `red green blue` uchar) to a temporary file, then renames it; if the disk is full the previous file stays. An optional `PlyMesh {triangles, filled}` adds faces: the last `filled` triangles are guesses and are marked `property uchar filled` on faces and on the vertices only they use. `mesh_vertices` says how many points at the end of the cloud are there only for the faces. `read_ply` reads only these layouts; without a `PlyMesh*` it returns just the map points (no face-only or filled vertices).
-- `keyframe_cloud_io.hpp`: the file `keyframe_clouds.bin` next to a saved map: per keyframe and sensor, the cloud in the sensor frame, thinned to one point per viewing direction, with its 6-DoF map pose. `split_keyframe_cloud` → `pack_keyframe_cloud` → `write_keyframe_clouds`, and `read_keyframe_clouds` back (sizes, checksums and poses are checked: `std::runtime_error` on a broken file). Written by srf-cartographer.
+- `add_viewpoints(cloud, viewpoints)` / `read_viewpoints(cloud, viewpoints)`: where each point was seen from (`vp_x` `vp_y` `vp_z`), for a cloud merged from several cameras.
+- `write_ply(path, cloud)` writes binary little-endian PLY (`x y z` float, `red green blue` uchar) to a temporary file, then renames it; if the disk is full the previous file stays. An optional `PlyMesh {triangles, filled}` adds faces: the last `filled` triangles are guesses and are marked `property uchar filled` on faces and on the vertices only they use. `mesh_vertices` says how many points at the end of the cloud are there only for the faces. `read_ply` reads only these layouts; without a `PlyMesh*` it returns just the map points (no face-only or filled vertices). `PlyMesh::fill` says how holes were filled (`none`, a diameter in m, `full`), and `read_ply_faces(path)` reads only the header: how many faces, filled or not.
+- `keyframe_cloud_io.hpp`: the file `keyframe_clouds.bin` next to a saved map: per keyframe and sensor, the cloud in the sensor frame, thinned to one point per viewing direction, with its 6-DoF map pose. `split_keyframe_cloud` → `pack_keyframe_cloud` → `write_keyframe_clouds`, and `read_keyframe_clouds` back, or `KeyframeCloudReader` for a file that arrives in pieces (sizes, checksums and poses are checked: `std::runtime_error` on a broken file). Written by srf-cartographer.
 
 ### Type names (`message_type_name`)
 
@@ -784,7 +809,7 @@ Within one process, any C++ type can be used as a topic as-is. To send it to ano
 logger().info("goal reached x=%.2f", x);              // printf format (use .c_str() for std::string)
 logger().warn_throttle(1.0, "battery low: %.1fV", v);  // at most once per second from the same site (file:line)
 logger().info_once("controller ready");                // only the first time from the same site
-logger().debug(...); logger().error(...); logger().fatal(...);
+logger().debug("%zu ranges", n); logger().error("no scan"); logger().fatal("motor board is gone");
 ```
 
 ```mermaid
@@ -799,6 +824,7 @@ flowchart LR
 - Levels: `DEBUG=10`, `INFO=20`, `WARN=30`, `ERROR=40`, `FATAL=50` (same numbers as Python logging). Each node filters by its `log_level` parameter.
 - The caller's **file:line** is recorded automatically (`std::source_location`).
 - Throttle intervals use node time (`now()`), so they are correct under simulated time too.
+- With the environment variable `SRF_LOG_TIME` set, console lines start with the wall-clock time.
 - If the console queue overflows, messages are dropped and the drop count is reported on the next line. `FATAL` is written immediately.
 - `rosout` is published with `QOS_DEFAULT`.
 - Code outside nodes (engine internals such as the executor, timers, network and TF) writes to the console only, in the same format: `srf_engine::system_log(srf_engine::LogLevel::Warn, "srf.net", "invalid address: %s", text.c_str());`
@@ -838,6 +864,8 @@ Small, dependency-free tools for common tasks. Headers are in [`include/srf_engi
 Shared by web RPC, sidecar HTTP bodies, node status messages (e.g. [scheduler](https://github.com/dooboostore-robotics/srf-scheduler#readme)) and YAML trees. Topic data uses binary; JSON is only for low-frequency, human-readable places.
 
 ```cpp
+#include "srf_engine/util/json.hpp"
+
 srf_engine::Json j = srf_engine::Json::object();
 j["name"] = "recycle";
 j["tags"].push("a");                                   // creates the array if missing
@@ -854,6 +882,8 @@ std::string text = j.dump();
 ### `srf_engine::yaml` — YAML subset ↔ Json ([`yaml.hpp`](../include/srf_engine/util/yaml.hpp))
 
 ```cpp
+#include "srf_engine/util/yaml.hpp"
+
 srf_engine::Json config = srf_engine::yaml::load("maps/office/map.yaml");    // file (runtime_error if unreadable)
 srf_engine::Json tree = srf_engine::yaml::parse(text);                         // syntax error: srf_engine::yaml::Error (line())
 std::string out = srf_engine::yaml::dump(tree);                         // Json → YAML
@@ -867,7 +897,7 @@ srf_engine::yaml::save(tree, "schedule.yaml", "top comment\nsecond line");    //
 
 ### `srf_engine::compute` — GPU device for heavy computation ([`compute/opencl_device.hpp`](../include/srf_engine/compute/opencl_device.hpp))
 
-Built only when CMake finds OpenCL (then `SRF_ENGINE_HAS_OPENCL` is defined and `OpenCL::OpenCL` is linked, both public). Picks the GPU in the order **cuda → gpu → mps** (cuda = an NVIDIA device, gpu = AMD · Intel, mps = Apple), starting at the one asked for; the caller falls back to the cpu when nothing works. Used by srf-point-cloud-reconstruction (TSDF) and srf-cartographer (`matcher.device`).
+Built only when CMake finds OpenCL (then `SRF_ENGINE_HAS_OPENCL` is defined and `OpenCL::OpenCL` is linked, both public). Picks the GPU in the order **cuda → gpu → mps** (cuda = an NVIDIA device, gpu = AMD · Intel, mps = Apple), starting at the one asked for; the caller falls back to the cpu when nothing works. Used by srf-point-cloud-reconstruction (TSDF) and srf-cartographer (`matcher.tracking_device`, `matcher.relocalization_device`).
 
 ```cpp
 #ifdef SRF_ENGINE_HAS_OPENCL
@@ -883,13 +913,16 @@ auto first = srf_engine::compute::select_opencl_device("cuda", log);  // std::op
 |---|---|---|
 | [`base64.hpp`](../include/srf_engine/util/base64.hpp) | `srf_engine::base64::encode(data)`, `decode(text)` | RFC 4648 standard alphabet, `=` padding. Decode returns `nullopt` on invalid characters and skips whitespace and newlines |
 | [`strings.hpp`](../include/srf_engine/util/strings.hpp) | `trim`, `lower` (ASCII only), `split(text, sep)` (keeps empty pieces), `unquote`, `fixed(v, digits=3)`, `to_int`, `to_double` | `to_*` returns a value only if the whole string is a number |
-| [`http.hpp`](../include/srf_engine/util/http.hpp) | `srf_engine::http::get(url, timeout_s)`, `post_json(url, body, timeout_s)` | Dependency-free HTTP/1.1 client (POSIX sockets, **`http://` only**). `Response{ok, status, body, error}` |
+| [`http.hpp`](../include/srf_engine/util/http.hpp) | `srf_engine::http::get(url, timeout_s)`, `post_json(url, body, timeout_s)`, `post(url, content_type, body, timeout_s)` | Dependency-free HTTP/1.1 client (POSIX sockets, **`http://` only**). `Response{ok, status, body, error}` |
 | [`args.hpp`](../include/srf_engine/util/args.hpp) | `srf_engine::Args args(argc, argv, {"--headless"})` | `--name value`, `--name=value`, flags, positional arguments. `get("--port", 9000)`, `flag`, `numbers("--size")`, `help()`, `positional()`, `unknown()` (arguments nobody read). Non-numeric values throw `std::invalid_argument` |
 | [`env.hpp`](../include/srf_engine/util/env.hpp) | `srf_engine::env::get(name, fallback)`, `flag(name, fallback)` | Fallback if missing, empty or malformed. `flag`: `0`/`false`/`off`/`no` mean false |
 | [`hash.hpp`](../include/srf_engine/util/hash.hpp) | `sha1`, `sha256`, `hmac_sha256(key, msg)`, `hex`, `equal(a, b)`, `random_hex(bytes)` | Use `hmac_sha256` to authenticate messages with a secret, constant-time `equal` for comparisons, `random_hex` for nonces. SHA-1 only where a protocol mandates it, like WebSocket |
 | [`random.hpp`](../include/srf_engine/util/random.hpp) | `srf_engine::Random(seed)`: `uniform(lo, hi)`, `normal(mean, stddev)`, `jitter(base, fraction)`, `chance(p)`, `pick(count)`, `next_seed()` | Same seed gives the same sequence, so tests and simulations repeat exactly. Give each child object `next_seed()` so they differ but stay reproducible |
+| [`serial.hpp`](../include/srf_engine/util/serial.hpp) | `srf_engine::serial::open_serial(port, baud)`, `close_serial`, `write_bytes`, `write_line`, `set_dtr_low`, `port_exists` | Serial port for drivers: raw 8N1, non-blocking; 9600, 57600, 115200 or 230400 baud |
 
 ```cpp
+#include "srf_engine/util/args.hpp"
+
 srf_engine::Args args(argc, argv, {"--headless"});
 const int port = args.get("--port", 9000);
 const bool headless = args.flag("--headless");
@@ -909,15 +942,17 @@ network.name = "robot";
 network.host = "0.0.0.0";       // listen on 9100
 network.port = 9100;
 network.add_server("192.168.0.12", 9100);
+// Security is off by default: anyone on the network may attach. With keys, only listed Apps
 srf_engine::App app(create_nodes, network);
 ```
 
-For details (sending only subscribed topics, QoS propagation, auth tokens, auto-discovery, fragmenting large messages, etc.), see the **[PeerNetwork docs](peer-network.md)**.
+For details (sending only subscribed topics, QoS propagation, keys and encryption, auto-discovery, fragmenting large messages, etc.), see the **[PeerNetwork docs](peer-network.md)**.
 
 ---
 
 ## See also
 
+- [Architecture](architecture.md) · [Messages](messages.md)
 - [Built-in node list](nodes/README.md) — SLAM, maps, navigation, safety
 - [nav2](https://github.com/dooboostore-robotics/srf-nav/blob/main/docs/nav2/README.md) · [moveit](https://github.com/dooboostore-robotics/srf-manipulation/blob/main/docs/moveit/README.md) · [control](https://github.com/dooboostore-robotics/srf-control/blob/main/docs/control.md)
 - [PeerNetwork](peer-network.md) · [bag recording and playback](https://github.com/dooboostore-robotics/srf/blob/main/docs/bag.md) · [ROS 2 bridge](https://github.com/dooboostore-robotics/ros2-bridge-srf/blob/main/README.md)

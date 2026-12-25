@@ -12,7 +12,7 @@ namespace srf_engine::nodes {
 // ROS diagnostic_aggregator: diagnostics 로 들어오는 status 들을 모아 묶는다.
 //   diagnostics_agg            (DiagnosticArray)  그룹마다 요약 "/<그룹>" + 그 안의 항목 "/<그룹>/<원래 이름>"
 //   diagnostics_toplevel_state (DiagnosticStatus) 전체에서 가장 나쁜 level 하나
-// stale_timeout 동안 새 값이 없는 항목은 STALE(3)이 된다 (지우지 않는다: 멈춘 노드·장치가 보이게).
+// stale_timeout 동안 새 값이 없는 항목은 STALE(3)이 된다 (지우지 않는다: 멈춘 노드·장치가 보이게. 진단을 껐거나 정상으로 끝난 노드는 스스로 알리고 지워진다).
 // 파라미터: period 1.0 s, stale_timeout 15.0 s (노드 status 는 5 s 마다라 3번 놓치면 stale),
 //   analyzers ["Nodes=node/"] — "<그룹>=<이름 접두어>". 어느 접두어에도 안 맞으면 "Other".
 class DiagnosticAggregatorNode final : public Node {

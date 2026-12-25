@@ -10,6 +10,7 @@
 #include <condition_variable>
 #include <limits>
 #include <memory>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <cstring>
@@ -23,15 +24,19 @@
 #include "srf_engine/net/topic_codec.hpp"
 #include <optional>
 #include "srf_engine/node.hpp"
+#include "srf_engine/nodes/diagnostic_aggregator_node.hpp"
 #include "srf_engine/parameter_rpc.hpp"
 #include "srf_engine/net/rpc.hpp"
 #include "srf_engine/qos.hpp"
 #include "srf_engine/util/json.hpp"
 #include <algorithm>
+#include <future>
 
 #include "srf_engine/net/clock_filter.hpp"
 #include "srf_engine/time/time.hpp"
 #include "test_framework.hpp"
+#include "test_keys.hpp"
+#include "test_link.hpp"
 
 struct TestBattery {
   double voltage = 0.0;
@@ -137,6 +142,7 @@ SRF_TEST(net_depth_image_is_compressed_on_the_wire) {
 // Publisher::get_subscription_count: 이 App 의 구독과 다른 App 의 구독을 센다 — 0 이면 비싼 계산 (메시) 을 건너뛴다
 SRF_TEST(net_publisher_counts_subscriptions_of_other_apps) {
   srf_engine::Context::Options robot_options;
+  robot_options.network.security = false;
   robot_options.network.name = "count_robot", robot_options.network.host = "127.0.0.1", robot_options.network.port = 0;
   srf_engine::Context robot(robot_options);
   const auto publisher = robot.topics().create_publisher<srf_engine::msgs::String>("mesh");
@@ -148,6 +154,7 @@ SRF_TEST(net_publisher_counts_subscriptions_of_other_apps) {
     CHECK_EQ(std::size_t{0}, publisher.get_subscription_count());
   }
   srf_engine::Context::Options viz_options;
+  viz_options.network.security = false;
   viz_options.network.name = "count_viz", viz_options.network.add_server("127.0.0.1", robot.peer_network()->port());
   srf_engine::Context viz(viz_options);
   const auto settles = [&](std::size_t count) {
@@ -270,6 +277,7 @@ SRF_TEST(net_nav_sat_fix_roundtrip) {
 
   // 피어 사이로도 (토픽 gps/fix)
   srf_engine::Context::Options listen, connect;
+  listen.network.security = false; connect.network.security = false;
   listen.network.name = "gps_robot";
   listen.network.host = "127.0.0.1";
   listen.network.announce = false;
@@ -290,6 +298,7 @@ namespace {
 
 srf_engine::Context::Options peer_server_options(const std::string& name) {
   srf_engine::Context::Options options;
+  options.network.security = false;
   options.network.name = name;
   options.network.host = "127.0.0.1";
   options.network.port = 0;
@@ -298,6 +307,7 @@ srf_engine::Context::Options peer_server_options(const std::string& name) {
 
 srf_engine::Context::Options peer_client_options(const std::string& name, std::uint16_t port) {
   srf_engine::Context::Options options;
+  options.network.security = false;
   options.network.name = name;
   options.network.servers = {"127.0.0.1:" + std::to_string(port)};
   return options;
@@ -586,6 +596,7 @@ SRF_TEST(net_peer_local_only_and_host) {
   CHECK(local.peer_network() == nullptr);
 
   srf_engine::Context::Options host_options;
+  host_options.network.security = false;
   host_options.network.host = "127.0.0.1";
   host_options.network.port = 0;  // 임시 포트
   srf_engine::Context host(host_options);
@@ -596,6 +607,7 @@ SRF_TEST(net_peer_local_only_and_host) {
 
 SRF_TEST(net_peer_topic_mesh_and_latched) {
   srf_engine::Context::Options server_options;
+  server_options.network.security = false;
   server_options.network.name = "peer_server";
   server_options.network.host = "127.0.0.1";
   server_options.network.port = 0;
@@ -604,6 +616,7 @@ SRF_TEST(net_peer_topic_mesh_and_latched) {
   CHECK(server.peer_network()->port() != 0);
 
   srf_engine::Context::Options client_options;
+  client_options.network.security = false;
   client_options.network.name = "peer_client";
   client_options.network.servers = {"127.0.0.1:" + std::to_string(server.peer_network()->port())};
   srf_engine::Context client(client_options);
@@ -654,6 +667,7 @@ SRF_TEST(net_peer_topic_mesh_and_latched) {
 SRF_TEST(net_peer_relay_forgets_latched_of_a_gone_peer) {
   // viz 같은 오래 사는 중계 peer 가, 끊긴 로봇의 latched 값 (slam_status) 을 나중에 붙은 새 로봇에게 다시 보내면 안 된다
   srf_engine::Context::Options relay_options;
+  relay_options.network.security = false;
   relay_options.network.name = "relay";
   relay_options.network.host = "127.0.0.1";
   relay_options.network.port = 0;
@@ -661,6 +675,7 @@ SRF_TEST(net_peer_relay_forgets_latched_of_a_gone_peer) {
   srf_engine::Context relay(relay_options);
   relay.topics().subscribe<srf_engine::msgs::String>("slam_status", [](const srf_engine::msgs::String&) {}, srf_engine::QOS_LATCHED);
   srf_engine::Context::Options robot_options;
+  robot_options.network.security = false;
   robot_options.network.servers = {"127.0.0.1:" + std::to_string(relay.peer_network()->port())};
   std::mutex mutex;
   std::condition_variable cv;
@@ -701,6 +716,7 @@ SRF_TEST(net_peer_replays_latched_published_before_connect) {
   // 로봇이 먼저 뜨고 Viz가 나중에 붙는 실제 순서. map/robot_description은 연결 전에
   // 한 번만 발행되므로, 새 peer가 구독할 때 latched 캐시에서 재전송되어야 한다.
   srf_engine::Context::Options server_options;
+  server_options.network.security = false;
   server_options.network.name = "late_server";
   server_options.network.host = "127.0.0.1";
   server_options.network.port = 0;
@@ -708,6 +724,7 @@ SRF_TEST(net_peer_replays_latched_published_before_connect) {
   server.topics().publish("map_status", srf_engine::msgs::String{"ready-before"}, srf_engine::QOS_LATCHED);
 
   srf_engine::Context::Options client_options;
+  client_options.network.security = false;
   client_options.network.name = "late_client";
   client_options.network.servers = {"127.0.0.1:" + std::to_string(server.peer_network()->port())};
   srf_engine::Context client(client_options);
@@ -733,6 +750,7 @@ SRF_TEST(net_peer_replays_latched_published_before_connect) {
 
 SRF_TEST(net_peer_receive_remap_cmd_vel) {
   srf_engine::Context::Options robot_options;
+  robot_options.network.security = false;
   robot_options.network.name = "remap_robot";
   robot_options.network.host = "127.0.0.1";
   robot_options.network.port = 0;
@@ -741,6 +759,7 @@ SRF_TEST(net_peer_receive_remap_cmd_vel) {
   CHECK(robot.peer_network() != nullptr);
 
   srf_engine::Context::Options viz_options;
+  viz_options.network.security = false;
   viz_options.network.name = "remap_viz";
   viz_options.network.add_server("127.0.0.1", robot.peer_network()->port());
   srf_engine::Context viz(viz_options);
@@ -808,6 +827,7 @@ SRF_TEST(net_rpc_service_and_parameter_services) {
   register_test_action_codec();
 
   srf_engine::Context::Options server_options;
+  server_options.network.security = false;
   server_options.network.name = "rpc_server";
   server_options.network.host = "127.0.0.1";
   server_options.network.port = 0;
@@ -821,6 +841,7 @@ SRF_TEST(net_rpc_service_and_parameter_services) {
       });
 
   srf_engine::Context::Options client_options;
+  client_options.network.security = false;
   client_options.network.name = "rpc_client";
   client_options.network.rpc_timeout_sec = 0.4;
   client_options.network.servers = {"127.0.0.1:" + std::to_string(server.peer_network()->port())};
@@ -880,17 +901,20 @@ SRF_TEST(net_rpc_action_roundtrip) {
   register_test_action_codec();
 
   srf_engine::Context::Options server_options;
+  server_options.network.security = false;
   server_options.network.name = "action_server";
   server_options.network.host = "127.0.0.1";
   server_options.network.port = 0;
   srf_engine::Context server(server_options);
   srf_engine::ActionServer<int, int, int> action_server(
       server, "test_action", [](srf_engine::ServerGoalHandle<int, int>& handle) {
+        if (handle.goal() < 0) throw std::runtime_error("no");
         handle.publish_feedback(handle.goal() * 2);
         return handle.goal() + 1;
       });
 
   srf_engine::Context::Options client_options;
+  client_options.network.security = false;
   client_options.network.name = "action_client";
   client_options.network.rpc_timeout_sec = 1.0;
   client_options.network.servers = {"127.0.0.1:" + std::to_string(server.peer_network()->port())};
@@ -914,11 +938,32 @@ SRF_TEST(net_rpc_action_roundtrip) {
   CHECK_EQ(8, std::any_cast<int>(result.result));
   CHECK_EQ(14, feedback.load());
 
+  // 결과 없이 끝난 goal (중단) 도 끝났다고 온다 — 안 오면 보낸 쪽이 끝없이 기다린다
+  const auto aborted = action_client.send_goal(-1)->result(3.0);
+  CHECK(aborted.status == srf_engine::GoalStatus::Aborted);
+  CHECK(!aborted.result.has_value());
+
   lock.unlock();
   action_client.shutdown();
   action_server.shutdown();
   client.shutdown();
   server.shutdown();
+}
+
+SRF_TEST(net_action_result_of_another_version_ends_the_goal_as_unknown) {
+  register_test_action_codec();
+  srf_engine::net::ActionCodec newer;  // 결과가 한 바이트 더 긴 앱
+  newer.name = "test_action";
+  newer.encode_result = [](const std::any&) { return std::vector<std::uint8_t>(5); };
+  srf_engine::ActionEvent event;
+  event.goal_id = "g", event.has_result = true, event.result = 1, event.status = srf_engine::GoalStatus::Succeeded;
+  srf_engine::net::register_action_codec(std::move(newer));
+  const auto bytes = srf_engine::net::encode_action_event("test_action/_action/event", event);
+  register_test_action_codec();
+  const auto read = srf_engine::net::decode_action_event("test_action/_action/event", bytes.data(), bytes.size());
+  CHECK(read.has_value());
+  CHECK(read->has_result && !read->result.has_value());
+  CHECK(read->status == srf_engine::GoalStatus::Unknown);
 }
 
 SRF_TEST(net_user_topic_type_registration_and_peer_delivery) {
@@ -1013,21 +1058,22 @@ SRF_TEST(net_topic_type_json) {
 
 namespace {
 
-// 시험용 토큰: 짧은 글을 허락되는 가장 짧은 길이로 늘린다
-std::string token(std::string text) {
-  if (!text.empty()) text.resize(srf_engine::net::kMinTokenLength, '.');
-  return text;
-}
-
-// 토큰을 건 두 Context가 연결되고 String이 전달되는지 (timeout 안에).
+// 서버가 listed 의 공개키를 적고 (비면 누구나), viz 는 서버의 것이라며 known 의 공개키를 적었을 때 (비면 확인 없이) 두 Context가 연결되고 String이 전달되는지 (timeout 안에).
 // 받으면 바로 끝난다. 받아야 하는 경우는 넉넉히 기다리고(부하가 있어도 연결·핸드셰이크·구독이 끝나게),
 // 거절돼야 하는 경우는 짧게 본다 (오래 기다려도 받을 수 없으므로 결과가 같다).
-bool token_pair_delivers(const std::string& server_token, const std::string& client_token, double seconds) {
+bool pair_delivers(const std::string& listed, const std::string& known, double seconds, bool server_encrypts = true, bool viz_encrypts = true) {
   auto server_options = peer_server_options("secure_robot");
-  server_options.network.token = token(server_token);
+  server_options.network.security = !listed.empty();
+  server_options.network.secret_key = secret_key("robot");
+  server_options.network.encrypt = server_encrypts;
+  if (!listed.empty()) server_options.network.add_client("secure_viz", public_key(listed));
   srf_engine::Context server(server_options);
   auto client_options = peer_client_options("secure_viz", server.peer_network()->port());
-  client_options.network.servers.at(0).token = token(client_token);
+  client_options.network.security = !known.empty();
+  client_options.network.trust_known_apps = true;
+  client_options.network.secret_key = secret_key("viz");
+  client_options.network.encrypt = viz_encrypts;
+  if (!known.empty()) client_options.network.servers.at(0).public_key = public_key(known);
   srf_engine::Context client(client_options);
   std::atomic<bool> got{false};
   client.topics().subscribe<srf_engine::msgs::String>("secret", [&](const srf_engine::msgs::String&) { got = true; }, srf_engine::QOS_KEEP_ALL);
@@ -1044,32 +1090,37 @@ bool token_pair_delivers(const std::string& server_token, const std::string& cli
 
 }  // namespace
 
-// 서버마다 다른 토큰: 한 App 이 토큰이 다른 서버 둘에 붙고, 자기에게 들어오는 연결은 또 다른 토큰이다
-SRF_TEST(net_peer_each_server_has_its_own_token) {
+// 서버마다 다른 열쇠: 한 App 이 서버 둘에 붙고, 자기에게 들어오는 연결은 자기 목록으로 가린다
+SRF_TEST(net_peer_each_server_has_its_own_key) {
   using srf_engine::msgs::String;
-  const auto server = [](const std::string& name, const std::string& text) {
+  const auto server = [](const std::string& name, const std::vector<std::string>& lets) {
     auto options = peer_server_options(name);
-    options.network.token = token(text);
+    options.network.security = true;
+    options.network.secret_key = secret_key(name);
+    for (const auto& client : lets) options.network.add_client(client, public_key(client));
     options.network.announce = false;
     return options;
   };
-  srf_engine::Context first(server("tk_first", "one")), second(server("tk_second", "two")), wrong(server("tk_wrong", "three"));
-  auto hub_options = server("tk_hub", "hub");
+  srf_engine::Context first(server("tk_first", {"tk_hub", "tk_viz"})), second(server("tk_second", {"tk_hub", "tk_viz"})), wrong(server("tk_wrong", {"tk_hub"}));
+  auto hub_options = server("tk_hub", {"tk_viz"});
   hub_options.network.relay = true;
-  hub_options.network.add_server("127.0.0.1", first.peer_network()->port(), token("one"));
-  hub_options.network.add_server("127.0.0.1", second.peer_network()->port(), token("two"));
-  hub_options.network.add_server("127.0.0.1", wrong.peer_network()->port(), token("not three"));
+  hub_options.network.add_server("127.0.0.1", first.peer_network()->port(), public_key("tk_first"));
+  hub_options.network.add_server("127.0.0.1", second.peer_network()->port(), public_key("tk_second"));
+  hub_options.network.add_server("127.0.0.1", wrong.peer_network()->port(), public_key("not wrong"));
   srf_engine::Context hub(hub_options);
-  const auto viewer = [&](const std::string& name, const std::string& text) {
+  const auto viewer = [&](const std::string& name, const std::string& hub_key) {
     srf_engine::Context::Options options;
+    options.network.security = !hub_key.empty();
+    options.network.trust_known_apps = true;
     options.network.name = name;
-    options.network.add_server("127.0.0.1", hub.peer_network()->port(), token(text));
+    options.network.secret_key = secret_key(name);
+    options.network.add_server("127.0.0.1", hub.peer_network()->port(), hub_key);
     return options;
   };
-  auto viz_options = viewer("tk_viz", "hub");  // 중계 너머의 두 App 도 각자의 토큰을 알아야 받는다
-  viz_options.network.add_app("tk_first", token("one"));
-  viz_options.network.add_app("tk_second", token("two"));
-  srf_engine::Context viz(viz_options), stranger(viewer("tk_stranger", "")), thief(viewer("tk_thief", "one"));  // one 은 다른 서버의 토큰이다
+  auto viz_options = viewer("tk_viz", public_key("tk_hub"));  // 중계 너머의 두 App 의 공개키도 알아야 받는다
+  viz_options.network.add_app("tk_first", public_key("tk_first"));
+  viz_options.network.add_app("tk_second", public_key("tk_second"));
+  srf_engine::Context viz(viz_options), stranger(viewer("tk_stranger", "")), thief(viewer("tk_thief", public_key("tk_hub")));  // 공개키를 안다고 들어오지 못한다
   std::atomic<int> from_first{0}, from_second{0}, leaked{0};
   auto s = viz.topics().subscribe<String>("said", [&](const String& m) { ++(m.data == "first" ? from_first : m.data == "second" ? from_second : leaked); }, srf_engine::QOS_KEEP_ALL);
   auto s2 = stranger.topics().subscribe<String>("said", [&](const String&) { ++leaked; }, srf_engine::QOS_KEEP_ALL);
@@ -1085,30 +1136,44 @@ SRF_TEST(net_peer_each_server_has_its_own_token) {
   CHECK_EQ(0, leaked.load());
   CHECK_EQ(std::size_t{3}, hub.peer_network()->peers().size());  // first · second · viz
   CHECK(wrong.peer_network()->peers().empty() && stranger.peer_network()->peers().empty() && thief.peer_network()->peers().empty());
-  // 앱 정보에는 토큰이 있다 · 없다만
+  // 앱 정보에는 목록이 있다 · 없다만, 비밀키는 없다
   const auto about = [](srf_engine::Context& context) {
     return context.services().call<srf_engine::msgs::Empty, String>("srf/apps/" + srf_engine::net::app_tag("", context.id(), 16).substr(1), {}).data;
   };
-  for (const char* secret : {"one..", "two..", "not three", "hub.."}) CHECK(about(hub).find(secret) == std::string::npos);
+  CHECK(about(hub).find("srf-secret-key") == std::string::npos && about(hub).find(secret_key("tk_hub").substr(15, 12)) == std::string::npos);
+  CHECK((*srf_engine::Json::parse(about(hub)))["links"].as_array().at(0)["encrypted"].as_bool());
   CHECK((*srf_engine::Json::parse(about(hub)))["authenticated"].as_bool());
-  CHECK(!(*srf_engine::Json::parse(about(stranger)))["authenticated"].as_bool());  // 토큰 없이 붙는 서버가 있다
+  CHECK(!(*srf_engine::Json::parse(about(stranger)))["authenticated"].as_bool());  // 누구나 붙는 App 이다
 }
 
-SRF_TEST(net_peer_token_auth_is_optional_and_enforced) {
-  CHECK(token_pair_delivers("", "", 5.0));              // 기본: 인증 없음
-  CHECK(token_pair_delivers("s3cret", "s3cret", 5.0));  // 같은 토큰
-  CHECK(!token_pair_delivers("s3cret", "wrong", 1.0));  // 다른 토큰 → 거절
-  CHECK(!token_pair_delivers("s3cret", "", 1.0));       // 한쪽만 토큰 → 거절
-  CHECK(!token_pair_delivers("", "s3cret", 1.0));
-  // 짧은 토큰은 뜰 때 거절한다. 글에 토큰이 나오지 않는다
-  auto weak = peer_server_options("weak");
-  weak.network.token = "hunter2";
-  try {
-    srf_engine::Context context(weak);
-    CHECK(false);
-  } catch (const std::invalid_argument& error) {
-    CHECK(std::string(error.what()).find("hunter2") == std::string::npos);
-  }
+SRF_TEST(net_peer_security_is_the_same_on_both_sides_and_enforced) {
+  CHECK(pair_delivers("", "", 5.0));          // 둘 다 끔: 확인하지 않는다
+  CHECK(pair_delivers("viz", "robot", 5.0));  // 서로의 공개키를 안다
+  CHECK(!pair_delivers("other", "robot", 1.0));  // 목록에 다른 키 → 거절
+  CHECK(!pair_delivers("viz", "other", 1.0));    // 적어 둔 서버가 아니다 (가짜) → 붙지 않는다
+  CHECK(!pair_delivers("viz", "", 1.0));         // 한쪽만 켬 → 거절
+  CHECK(!pair_delivers("", "robot", 1.0));
+  // 암호화: 양쪽이 같아야 한다. 보안을 끈 연결은 이 옵션을 보지 않는다
+  CHECK(pair_delivers("viz", "robot", 5.0, false, false));
+  CHECK(!pair_delivers("viz", "robot", 1.0, true, false) && !pair_delivers("viz", "robot", 1.0, false, true));
+  CHECK(pair_delivers("", "", 5.0, true, false));
+  // 비밀키 없이 목록을 두거나 상대의 키를 적은 것 · 잘못된 키는 뜰 때 거절한다. 글에 비밀이 나오지 않는다
+  const auto fails = [](const std::function<void(srf_engine::net::PeerNetworkOptions&)>& change) -> std::string {
+    auto options = peer_server_options("weak");
+    options.network.security = true;
+    change(options.network);
+    try {
+      srf_engine::Context context(options);
+      return {};
+    } catch (const std::invalid_argument& error) {
+      return error.what();
+    }
+  };
+  CHECK(fails([](auto& n) { n.add_client("/.*/", public_key("viz")); }).find("비밀키가 없다") != std::string::npos);
+  CHECK(fails([](auto& n) { n.add_server("127.0.0.1", 1, public_key("viz")); }).find("비밀키가 없다") != std::string::npos);
+  CHECK(fails([](auto& n) { n.secret_key = secret_key("robot"), n.add_server("127.0.0.1", 1, "hunter2"); }).find("공개키가 잘못됐다") != std::string::npos);
+  const auto swapped = fails([](auto& n) { n.secret_key = secret_key("robot"), n.add_app("viz", secret_key("viz")); });
+  CHECK(!swapped.empty() && swapped.find(secret_key("viz").substr(15, 12)) == std::string::npos);
 }
 
 namespace {
@@ -1148,7 +1213,7 @@ SRF_TEST(net_peer_rejects_peer_without_hello) {
 }
 
 SRF_TEST(net_peer_rejects_hello_without_app_id) {
-  CHECK(server_drops_after("__hello", "srf\nversion=" + std::to_string(srf_engine::net::kPeerProtocolVersion) + "\nnonce=00\nauth=0\nname=no_id\npack=none"));
+  CHECK(server_drops_after("__hello", "srf\nversion=" + std::to_string(srf_engine::net::kPeerProtocolVersion) + "\nauth=0\nname=no_id\npack=none"));
 }
 
 namespace {
@@ -1192,7 +1257,7 @@ SRF_TEST(net_peer_limits_unauthenticated_connections) {
     CHECK(closed_within(idle.front(), 8));
     for (const int fd : idle) ::close(fd);
   }
-  CHECK(token_pair_delivers("", "", 5.0));  // 토큰 없는 보통 연결은 그대로
+  CHECK(pair_delivers("", "", 5.0));  // 보통 연결은 그대로
   server.shutdown();
 }
 
@@ -1235,6 +1300,7 @@ SRF_TEST(net_peer_large_frames_are_fragmented_and_reassembled) {
 SRF_TEST(net_peer_relay_chain_and_ring_deliver_once) {
   const auto listen = [](const std::string& name) {
     srf_engine::Context::Options options;
+    options.network.security = false;
     options.network.name = name;
     options.network.host = "127.0.0.1";
     options.network.port = 0;
@@ -1269,7 +1335,7 @@ SRF_TEST(net_peer_relay_chain_and_ring_deliver_once) {
     for (int i = 0; i < 3; ++i) a.topics().publish("chatter", srf_engine::msgs::String{"m" + std::to_string(i)}, srf_engine::QOS_KEEP_ALL);
     // 느린 기계(TSAN)에서도 중계가 끝날 때까지 기다린다 (고정 대기 → 간헐 실패)
     const auto deadline = std::chrono::steady_clock::now() + 5s;
-    while ((got_a.load() < 3 || got_b.load() < 3 || got_c.load() < 3 || (ring && duplicates() == 0)) &&
+    while ((got_a.load() < 3 || got_b.load() < 3 || got_c.load() < 3 ) &&
            std::chrono::steady_clock::now() < deadline) {
       std::this_thread::sleep_for(50ms);
     }
@@ -1288,11 +1354,7 @@ SRF_TEST(net_peer_relay_chain_and_ring_deliver_once) {
     CHECK_EQ(3, got_b.load());
     CHECK_EQ(3, got_c.load());
     CHECK_EQ(settled, duplicates());  // 더 늘지 않는다 = 돌고 있지 않다
-    if (ring) {
-      CHECK(settled > 0);  // 다른 길로 온 사본을 버렸다
-    } else {
-      CHECK_EQ(std::uint64_t{0}, settled);
-    }
+    CHECK_EQ(std::uint64_t{0}, settled);  // 고리여도 고른 길로 한 번만 간다: 버릴 사본이 없다
     c.shutdown();
     b.shutdown();
     a.shutdown();
@@ -1302,6 +1364,7 @@ SRF_TEST(net_peer_relay_chain_and_ring_deliver_once) {
 namespace {
 srf_engine::Context::Options relay_options(const std::string& name, std::vector<std::uint16_t> servers = {}) {
   srf_engine::Context::Options options;
+  options.network.security = false;
   options.network.name = name;
   options.network.host = "127.0.0.1";
   options.network.port = 0;
@@ -1413,18 +1476,13 @@ SRF_TEST(net_peer_relay_ring_calls_service_once_and_late_subscriber_gets_latched
   la.shutdown();
 }
 
-// 받은 hello 의 nonce 로 다른 연결에서 토큰 응답을 받아 되돌려도 (반사) 인증되지 않는다, hello 를 두 번 보내면 끊는다
-SRF_TEST(net_peer_token_resists_reflection_and_repeated_hello) {
+// 공개키와 이름을 다 알아도 비밀키가 없으면 못 붙는다. 서버는 그것을 보이기 전에는 아무 답도 하지 않는다. hello 를 두 번 보내면 끊는다
+SRF_TEST(net_peer_keys_resist_a_client_without_the_secret_and_repeated_hello) {
   auto server_options = relay_options("reflect_robot");
-  server_options.network.token = token("s3cret");
+  server_options.network.secret_key = secret_key("robot");
+  server_options.network.add_client("viz", public_key("viz"));
   srf_engine::Context server(server_options);
   const auto port = server.peer_network()->port();
-  const auto read_control = [](srf_engine::net::FrameReader& reader, const std::string& topic) {
-    srf_engine::net::Frame frame;
-    for (int i = 0; i < 8 && reader.read(frame); ++i)
-      if (frame.topic == topic) return std::string(frame.payload.begin(), frame.payload.end());
-    return std::string();
-  };
   const auto control = [](int fd, const std::string& topic, const std::string& text) {
     auto frame = std::make_shared<srf_engine::net::Frame>();
     frame->type = srf_engine::net::kFramePeerControl;
@@ -1433,27 +1491,25 @@ SRF_TEST(net_peer_token_resists_reflection_and_repeated_hello) {
     frame->payload.assign(text.begin(), text.end());
     return srf_engine::net::write_frames(fd, {frame});
   };
-  const int one = raw_connect(port), two = raw_connect(port);
-  CHECK(one >= 0 && two >= 0);
-  timeval timeout{2, 0};
-  ::setsockopt(one, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-  ::setsockopt(two, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-  srf_engine::net::FrameReader reader_one(one), reader_two(two);
-  const std::string hello_two = read_control(reader_two, "__hello");
-  const std::size_t at = hello_two.find("nonce=");
-  CHECK(at != std::string::npos);
-  const std::string nonce_two = hello_two.substr(at + 6, 32);
-  (void)read_control(reader_one, "__hello");
-  CHECK(control(one, "__hello", "srf\nversion=" + std::to_string(srf_engine::net::kPeerProtocolVersion) + "\nnonce=" + nonce_two + "\nauth=1\nname=evil\nid=1"));
-  CHECK(read_control(reader_one, "__auth").empty());  // 토큰을 안다는 것을 보이기 전에는 서버가 증명 값을 내지 않는다
-  CHECK(control(two, "__hello", "srf\nversion=" + std::to_string(srf_engine::net::kPeerProtocolVersion) + "\nnonce=00\nauth=1\nname=evil\nid=1"));
-  CHECK(control(two, "__auth", std::string(64, '0')));
-  CHECK(closed_within(two, 2));  // 토큰이 맞지 않는다 → 끊는다
-  CHECK(control(one, "__hello", "srf\nversion=" + std::to_string(srf_engine::net::kPeerProtocolVersion) + "\nnonce=01\nauth=1\nname=evil\nid=2"));
-  CHECK(closed_within(one, 2));  // hello 두 번 → 끊는다
+  const std::string hello = "srf\nversion=" + std::to_string(srf_engine::net::kPeerProtocolVersion) + "\nauth=1\nname=viz\nid=1\npack=zstd\nencrypt=1\nkey=" + public_key("viz");
+  for (const std::string& answer : {std::string(), std::string(48, '0'), std::string(96, '\0'), std::string(200, 'x')}) {
+    const int fd = raw_connect(port);
+    CHECK(fd >= 0 && control(fd, "__hello", hello) && control(fd, "__auth", answer));
+    timeval timeout{2, 0};
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    srf_engine::net::FrameReader reader(fd);
+    srf_engine::net::Frame frame;
+    std::string answers;
+    while (reader.read(frame)) answers += frame.topic + " ";
+    CHECK_EQ(std::string("__hello "), answers);
+    CHECK(closed_within(fd, 2));
+    ::close(fd);
+  }
+  const int twice = raw_connect(port);
+  CHECK(control(twice, "__hello", hello) && control(twice, "__hello", hello));
+  CHECK(closed_within(twice, 2));
+  ::close(twice);
   CHECK(server.peer_network()->peer_endpoints().empty());
-  ::close(one);
-  ::close(two);
   server.shutdown();
 }
 
@@ -1951,7 +2007,7 @@ SRF_TEST(net_service_call_in_target_scope_reaches_the_chosen_app) {
     const srf_engine::net::detail::PublishTargetScope scope(srf_engine::net::app_named(app));
     return hub.services().call<String, String>("callscope/who", String{}).data;
   };
-  CHECK(eventually([&] { try { return who("callscope_b") == "b"; } catch (const std::exception&) { return false; } }));
+  CHECK(eventually([&] { try { return who("callscope_a") == "a" && who("callscope_b") == "b"; } catch (const std::exception&) { return false; } }));
   for (int i = 0; i < 5; ++i) {
     CHECK_EQ(std::string("a"), who("callscope_a"));
     CHECK_EQ(std::string("b"), who("callscope_b"));
@@ -2046,7 +2102,8 @@ SRF_TEST(net_clock_offsets_of_direct_and_relayed_apps) {
     std::lock_guard<std::mutex> lock(mutex);
     if (message.status[0].name == "network/clock") status = message.status[0];
   });
-  CHECK(eventually([&] { return clock_of(hub, a) && clock_of(hub, b) && clock_of(hub, sim) && clock_of(a, b) && clock_of(b, a) && clock_of(a, sim); }, 8000ms));
+  const auto good = [](const std::optional<srf_engine::net::ClockOffset>& clock) { return clock && clock->uncertainty < 0.05; };  // 바쁘면 첫 표본이 늦다: 좋은 것이 올 때까지
+  CHECK(eventually([&] { return good(clock_of(hub, a)) && good(clock_of(hub, b)) && clock_of(hub, sim) && good(clock_of(a, b)) && good(clock_of(b, a)) && clock_of(a, sim) && good(clock_of(a, hub)); }, 8000ms));
   const auto check = [](const std::optional<srf_engine::net::ClockOffset>& clock, double truth, int hops) {
     if (!clock) return CHECK(clock.has_value());
     CHECK(!clock->simulated && clock->off);
@@ -2062,10 +2119,17 @@ SRF_TEST(net_clock_offsets_of_direct_and_relayed_apps) {
   CHECK(clock_of(hub, sim)->simulated && !clock_of(hub, sim)->off);
   CHECK_EQ(std::string("시뮬 시간"), srf_engine::net::to_string(*clock_of(a, sim)));
   CHECK(sim.peer_network()->clocks().empty());  // 시뮬 시간은 견줄 것이 없다
-  CHECK(eventually([&] {
+  const bool told = eventually([&] {
     std::lock_guard<std::mutex> lock(mutex);
-    return status.level == 1 && status.message.find("chrony") != std::string::npos && status.message.find("clock_a +1.20 s") != std::string::npos;
-  }));
+    const auto at = status.message.find("clock_a +");
+    const double shown = at == std::string::npos ? 0.0 : std::strtod(status.message.c_str() + at + 9, nullptr);  // 늦은 표본이면 몇십 ms 어긋난다
+    return status.level == 1 && status.message.find("chrony") != std::string::npos && shown > 1.0 && shown < 1.4;
+  });
+  CHECK(told);
+  if (!told) {
+    std::lock_guard<std::mutex> lock(mutex);
+    std::printf("보인 글: %s\n", status.message.c_str());
+  }
   // srf/apps 의 자기 몫에도 같은 값
   char id[17];
   std::snprintf(id, sizeof(id), "%016llx", static_cast<unsigned long long>(hub.id()));
@@ -2076,6 +2140,316 @@ SRF_TEST(net_clock_offsets_of_direct_and_relayed_apps) {
   CHECK(eventually([&] { const auto clock = clock_of(hub, a); return clock && std::abs(clock->offset) < 0.05 && !clock->off; }, 8000ms));
   b.shutdown();
   CHECK(eventually([&] { return !clock_of(hub, b) && !clock_of(a, b); }, 12000ms));
+}
+
+// 정상으로 나간 App 의 노드는 다른 App 의 진단에 STALE 로 남지 않는다 (노드가 App 의 것이든 · App 보다 먼저 사라지든)
+SRF_TEST(net_diagnostics_forget_an_app_that_left_normally) {
+  srf_engine::Context robot(relay_options("robot"));
+  srf_engine::nodes::DiagnosticAggregatorNode aggregator(robot, "aggregator", {{"period", 0.05}, {"stale_timeout", 0.5}, {"node_diagnostics_period", 0.0}});
+  std::mutex mutex;
+  std::set<std::string> now, ever;
+  auto s = robot.topics().subscribe<srf_engine::msgs::DiagnosticArray>("diagnostics_agg", [&](const srf_engine::msgs::DiagnosticArray& array) {
+    std::lock_guard<std::mutex> lock(mutex);
+    now.clear();
+    for (const auto& status : array.status) if (status.name.rfind("/Nodes/node/viz", 0) == 0) now.insert(status.name), ever.insert(status.name);
+  });
+  std::size_t made = 0;
+  for (int i = 0; i < 20; ++i) {
+    srf_engine::Context viz(relay_options("viz", {robot.peer_network()->port()}));
+    std::vector<std::unique_ptr<srf_engine::Node>> nodes;
+    for (int n = 0; n < 5; ++n, ++made) nodes.push_back(std::make_unique<srf_engine::Node>(viz, "viz" + std::to_string(made), std::map<std::string, srf_engine::ParamValue>{{"node_diagnostics_period", 0.2}}));
+    auto cloud = nodes.front()->create_wall_timer(0.001, [&] { nodes.front()->publish("busy", srf_engine::msgs::String{std::string(200000, 'x')}); });  // 나가는 순간에도 보내고 있다
+    auto busy = robot.topics().subscribe<srf_engine::msgs::String>("busy", [](const srf_engine::msgs::String&) {});
+    CHECK(eventually([&] { std::lock_guard<std::mutex> lock(mutex); return ever.size() == made; }));
+    if (i % 2 == 0) viz.shutdown();
+    nodes.clear();
+  }
+  CHECK(eventually([&] { std::lock_guard<std::mutex> lock(mutex); return now.empty(); }, 20000ms));
+}
+
+// 나간 App 이 이미 보낸 것은 콜백까지 간다 (나간다는 마지막 말이 거기 있다). 마지막 말이 사라지던 길 셋:
+// 1. 서버에 붙어 있는 스레드가 꺼지는 것을 보고 큐를 기다리지 않고 닫았다
+SRF_TEST(net_leaving_sends_what_is_queued) {
+  auto options = relay_options("robot");
+  options.executor_threads = 0;  // 콜백이 읽기 스레드에서: 콜백이 도는 동안 안 읽는다
+  srf_engine::Context robot(options);
+  std::atomic<int> got{0};
+  auto s = robot.topics().subscribe<srf_engine::msgs::String>("out", [&](const srf_engine::msgs::String& text) {
+    if (++got == 1) std::this_thread::sleep_for(300ms);
+    if (text.data == "last") got = 1000;
+  }, srf_engine::QOS_KEEP_ALL);
+  auto leaving = relay_options("viz", {robot.peer_network()->port()});
+  leaving.network.compression_level = 0;  // 크기 그대로
+  srf_engine::Context viz(leaving);
+  auto out = viz.topics().create_publisher<srf_engine::msgs::String>("out", srf_engine::QOS_KEEP_ALL);
+  CHECK(eventually([&] { return out.get_subscription_count() > 0; }));
+  for (int i = 0; i < 30; ++i) out.publish(srf_engine::msgs::String{std::string(1'000'000, 'x')});  // 커널 버퍼보다 많다: 큐에 남는다
+  out.publish(srf_engine::msgs::String{"last"});
+  viz.shutdown();
+  CHECK(eventually([&] { return got == 1000; }));
+}
+
+// 2. 받는 쪽이 나간 App 에게 보내다 실패하면, 이미 와 있는 것을 안 읽고 닫았다
+SRF_TEST(net_a_failed_send_does_not_lose_what_has_arrived) {
+  auto options = relay_options("robot");
+  options.executor_threads = 0;
+  srf_engine::Context robot(options);
+  std::atomic<bool> reading{false}, last{false};
+  auto s = robot.topics().subscribe<srf_engine::msgs::String>("out", [&](const srf_engine::msgs::String& text) {
+    if (text.data == "first") reading = true, std::this_thread::sleep_for(1500ms);
+    if (text.data == "last") last = true;
+  }, srf_engine::QOS_KEEP_ALL);
+  auto viz = std::make_unique<srf_engine::Context>(relay_options("viz", {robot.peer_network()->port()}));
+  auto v = viz->topics().subscribe<srf_engine::msgs::String>("in", [](const srf_engine::msgs::String&) {});
+  auto out = viz->topics().create_publisher<srf_engine::msgs::String>("out", srf_engine::QOS_KEEP_ALL);
+  auto in = robot.topics().create_publisher<srf_engine::msgs::String>("in");
+  CHECK(eventually([&] { return out.get_subscription_count() > 0 && in.get_subscription_count() > 0; }));
+  out.publish(srf_engine::msgs::String{"first"});
+  CHECK(eventually([&] { return reading.load(); }));
+  out.publish(srf_engine::msgs::String{"last"});
+  viz.reset();  // 로봇은 아직 "first" 의 콜백에 있다
+  for (int i = 0; i < 20; ++i) in.publish(srf_engine::msgs::String{"x"}), std::this_thread::sleep_for(10ms);  // 나간 App 에게: 실패한다
+  CHECK(!last);
+  CHECK(eventually([&] { return last.load(); }));
+}
+
+// 3. 끊긴 App 의 것을 구독 큐에서 지웠다. 콜백이 느려도 떠난 App 의 이름은 남지 않는다
+SRF_TEST(net_slow_callbacks_still_get_what_a_gone_app_sent) {
+  auto options = relay_options("robot");
+  options.executor_threads = 2;  // 콜백이 읽기 스레드 밖에서: 끊긴 것을 콜백보다 먼저 안다
+  srf_engine::Context robot(options);
+  std::mutex mutex;
+  std::string got;
+  auto s = robot.topics().subscribe<srf_engine::msgs::String>("out", [&](const srf_engine::msgs::String& text) {
+    std::this_thread::sleep_for(150ms);
+    std::lock_guard<std::mutex> lock(mutex);
+    got += text.data;
+  }, srf_engine::QOS_KEEP_ALL);
+  std::atomic<bool> gone{false};
+  const auto listener = robot.topics().on_origin_gone([&](std::uint64_t) { gone = true; });
+  auto viz = std::make_unique<srf_engine::Context>(relay_options("viz", {robot.peer_network()->port()}));
+  auto out = viz->topics().create_publisher<srf_engine::msgs::String>("out", srf_engine::QOS_KEEP_ALL);
+  CHECK(eventually([&] { return out.get_subscription_count() > 0; }));
+  for (const char* text : {"1", "2", "3", "4", "5"}) out.publish(srf_engine::msgs::String{text});
+  viz.reset();
+  CHECK(eventually([&] { return gone.load(); }));
+  CHECK(eventually([&] { std::lock_guard<std::mutex> lock(mutex); return got == "12345"; }));
+}
+
+// 큐가 가득 차 기다리던 발행은 상대가 나가면 곧 풀린다 (읽기 스레드의 콜백이 기다리고 있어도)
+SRF_TEST(net_a_publisher_waiting_for_space_is_released_when_the_other_app_leaves) {
+  auto options = relay_options("robot");
+  options.executor_threads = 0;
+  options.network.compression_level = 0;
+  srf_engine::Context robot(options);
+  std::atomic<bool> started{false}, done{false};
+  auto s = robot.topics().subscribe<srf_engine::msgs::String>("go", [&](const srf_engine::msgs::String&) {
+    started = true;
+    for (int i = 0; i < 100; ++i) robot.topics().publish("out", srf_engine::msgs::String{std::string(1'000'000, 'x')}, srf_engine::QOS_KEEP_ALL);  // 큐 (64 MB) 보다 많다
+    done = true;
+  });
+  SlowLink link(robot.peer_network()->port(), 5'000'000);
+  srf_engine::Context viz(relay_options("viz", {link.port}));
+  auto v = viz.topics().subscribe<srf_engine::msgs::String>("out", [](const srf_engine::msgs::String&) {}, srf_engine::QOS_KEEP_ALL);
+  auto go = viz.topics().create_publisher<srf_engine::msgs::String>("go");
+  auto out = robot.topics().create_publisher<srf_engine::msgs::String>("out", srf_engine::QOS_KEEP_ALL);
+  CHECK(eventually([&] { return go.get_subscription_count() > 0 && out.get_subscription_count() > 0; }));
+  go.publish(srf_engine::msgs::String{"go"});
+  CHECK(eventually([&] { return started.load(); }));
+  std::this_thread::sleep_for(500ms);
+  CHECK(!done);
+  link.refuse = true, link.cut();
+  CHECK(eventually([&] { return done.load(); }, 1200ms));  // 기다리는 끝 (2 초) 이 아니라 끊김이 깨운다
+}
+
+// 끊긴 길의 읽기 스레드가 콜백에 묶여 정리가 늦어도, 살아 있는 다른 길로 바로 돌린다 (토픽 · 서비스)
+SRF_TEST(net_a_cut_way_is_not_used_while_its_reader_is_busy) {
+  srf_engine::Context hub(relay_options("hub"));
+  srf_engine::Context viz(relay_options("viz", {hub.peer_network()->port()}));
+  SlowLink link(viz.peer_network()->port(), 1'000'000'000);
+  auto options = relay_options("robot", {hub.peer_network()->port(), link.port});
+  options.executor_threads = 0;  // 콜백이 읽기 스레드에서 돈다
+  srf_engine::Context robot(options);
+  std::mutex mutex;
+  std::set<std::string> got;
+  auto s = viz.topics().subscribe<srf_engine::msgs::String>("tick", [&](const srf_engine::msgs::String& text) { std::lock_guard<std::mutex> lock(mutex); got.insert(text.data); }, srf_engine::QOS_KEEP_ALL);
+  auto who = viz.services().create_service<srf_engine::msgs::String, srf_engine::msgs::String>("who", [](const srf_engine::msgs::String&) { return srf_engine::msgs::String{"viz"}; });
+  std::atomic<bool> busy{false}, free{false};
+  auto slow = robot.topics().subscribe<srf_engine::msgs::String>("slow", [&](const srf_engine::msgs::String&) {
+    busy = true;
+    while (!free) std::this_thread::sleep_for(5ms);
+  }, srf_engine::QOS_KEEP_ALL);
+  const auto say = [&](const std::string& text) { robot.topics().publish("tick", srf_engine::msgs::String{text}, srf_engine::QOS_KEEP_ALL); };
+  CHECK(eventually([&] { return robot.peer_network()->peers().size() == 2 && viz.peer_network()->peers().size() == 2; }));
+  std::this_thread::sleep_for(1s);  // 두 길이 다 알려진 뒤
+  viz.topics().publish("slow", srf_engine::msgs::String{"x"}, srf_engine::QOS_KEEP_ALL);
+  CHECK(eventually([&] { return busy.load(); }));
+  link.refuse = true, link.cut();
+  for (int i = 0; i < 25; ++i) say("cut"), std::this_thread::sleep_for(20ms);  // 끊긴 것은 보내 봐야 안다
+  for (int i = 0; i < 20; ++i) say(std::to_string(i));
+  const bool all = eventually([&] { std::lock_guard<std::mutex> lock(mutex); return got.size() == 21; }, 2000ms);
+  std::string answer;
+  try {
+    answer = robot.services().call<srf_engine::msgs::String, srf_engine::msgs::String>("who", {}).data;
+  } catch (const std::exception& error) {
+    answer = error.what();
+  }
+  free = true;  // 확인하기 전에: 떨어져도 매달리지 않게
+  CHECK(all);
+  CHECK_EQ(std::string("viz"), answer);
+}
+
+// 거쳐 가는 App 에서 그런 일이 나도: 그 App 을 거쳐 보내던 App 이 다른 (더 먼) 길로 돌린다
+SRF_TEST(net_a_relay_takes_back_a_cut_way_while_its_reader_is_busy) {
+  srf_engine::Context far(relay_options("far"));
+  srf_engine::Context middle(relay_options("middle", {far.peer_network()->port()}));
+  srf_engine::Context viz(relay_options("viz", {middle.peer_network()->port()}));
+  SlowLink link(viz.peer_network()->port(), 1'000'000'000);
+  auto options = relay_options("near", {link.port});
+  options.executor_threads = 0;
+  options.network.compression_level = 0;  // 지나간 바이트로 길을 본다
+  srf_engine::Context near(options);
+  srf_engine::Context robot(relay_options("robot", {near.peer_network()->port(), far.peer_network()->port()}));
+  std::mutex mutex;
+  std::set<std::string> got;
+  auto s = viz.topics().subscribe<srf_engine::msgs::String>("tick", [&](const srf_engine::msgs::String& text) { std::lock_guard<std::mutex> lock(mutex); got.insert(text.data); }, srf_engine::QOS_KEEP_ALL);
+  auto who = viz.services().create_service<srf_engine::msgs::String, srf_engine::msgs::String>("who", [](const srf_engine::msgs::String&) { return srf_engine::msgs::String{"viz"}; });
+  std::atomic<bool> busy{false}, free{false};
+  auto slow = near.topics().subscribe<srf_engine::msgs::String>("slow", [&](const srf_engine::msgs::String&) {
+    busy = true;
+    while (!free) std::this_thread::sleep_for(5ms);
+  }, srf_engine::QOS_KEEP_ALL);
+  const auto say = [&](const std::string& text) { robot.topics().publish("tick", srf_engine::msgs::String{text}, srf_engine::QOS_KEEP_ALL); };
+  CHECK(eventually([&] { return robot.peer_network()->peers().size() == 2 && viz.peer_network()->peers().size() == 2; }));
+  std::this_thread::sleep_for(1s);  // 두 길이 다 알려진 뒤
+  viz.topics().publish("slow", srf_engine::msgs::String{"x"}, srf_engine::QOS_KEEP_ALL);
+  CHECK(eventually([&] { return busy.load(); }));
+  const auto passed = link.passed.load();
+  say(std::string(100'000, 'x'));
+  const bool by_near = eventually([&] { return link.passed.load() > passed + 1000; }, 2000ms);  // 가까운 길로 가고 있었다
+  link.refuse = true, link.cut();
+  for (int i = 0; i < 25; ++i) say("cut"), std::this_thread::sleep_for(20ms);
+  for (int i = 0; i < 20; ++i) say(std::to_string(i));
+  const bool all = eventually([&] {
+    std::lock_guard<std::mutex> lock(mutex);
+    for (int i = 0; i < 20; ++i) if (got.count(std::to_string(i)) == 0) return false;
+    return true;
+  }, 2000ms);
+  std::string answer;
+  try {
+    answer = robot.services().call<srf_engine::msgs::String, srf_engine::msgs::String>("who", {}).data;
+  } catch (const std::exception& error) {
+    answer = error.what();
+  }
+  free = true;
+  CHECK(by_near);
+  CHECK(all);
+  CHECK_EQ(std::string("viz"), answer);
+}
+
+// 끊겼다 다시 붙은 App 의 남은 것은 다시 그 App 의 몫이다: 다른 App 이 떠날 때 함께 버리지 않는다
+SRF_TEST(net_what_a_returned_app_sent_is_its_own_again) {
+  auto options = relay_options("robot");
+  options.executor_threads = 2;
+  srf_engine::Context robot(options);
+  std::atomic<bool> busy{false}, go{false};
+  std::mutex mutex;
+  std::string got;
+  auto s = robot.topics().subscribe<srf_engine::msgs::String>("out", [&](const srf_engine::msgs::String& text) {
+    busy = true;
+    while (!go) std::this_thread::sleep_for(5ms);
+    std::lock_guard<std::mutex> lock(mutex);
+    got += text.data;
+  }, srf_engine::QoS{1});
+  std::atomic<int> gone{0};
+  const auto listener = robot.topics().on_origin_gone([&](std::uint64_t) { ++gone; });
+  SlowLink link(robot.peer_network()->port(), 1'000'000'000);
+  srf_engine::Context a(relay_options("a", {link.port}));
+  srf_engine::Context b(relay_options("b", {robot.peer_network()->port()}));
+  auto from_a = a.topics().create_publisher<srf_engine::msgs::String>("out"), from_b = b.topics().create_publisher<srf_engine::msgs::String>("out");
+  CHECK(eventually([&] { return from_a.get_subscription_count() > 0 && from_b.get_subscription_count() > 0; }));
+  from_b.publish(srf_engine::msgs::String{"0"});  // 콜백을 막는다
+  CHECK(eventually([&] { return busy.load(); }));
+  from_a.publish(srf_engine::msgs::String{"A"});
+  std::this_thread::sleep_for(300ms);
+  link.refuse = true, link.cut();
+  CHECK(eventually([&] { return gone == 1; }));
+  link.refuse = false;
+  CHECK(eventually([&] { return robot.peer_network()->peers().size() == 2; }));
+  std::this_thread::sleep_for(500ms);  // 다시 붙은 App 의 목록이 올 때까지
+  from_b.publish(srf_engine::msgs::String{"B"});
+  b.shutdown();
+  CHECK(eventually([&] { return gone == 2; }));
+  go = true;
+  CHECK(eventually([&] { std::lock_guard<std::mutex> lock(mutex); return got.ends_with("B"); }));
+  CHECK_EQ(std::string("0AB"), got);
+}
+
+// 이 PC 로만 연 App 은 알림도 이 PC 안에만: 밖으로 나가면 LAN 주소로도 온다. 같은 PC 에서 찾는 것은 여럿이어도 된다
+SRF_TEST(net_an_app_open_only_to_this_pc_is_announced_only_on_this_pc) {
+  auto options = relay_options("inside");
+  options.network.host = "127.0.0.1";
+  options.network.announce = true;
+  options.network.discovery_port = 19099;
+  srf_engine::Context inside(options);
+  const auto look = [] { return srf_engine::net::discover(2.5, 19099); };
+  auto other = std::async(std::launch::async, look);
+  for (const auto& found : {look(), other.get()}) {
+    const auto app = std::find_if(found.begin(), found.end(), [](const auto& peer) { return peer.name == "inside"; });
+    CHECK(app != found.end());
+    CHECK_EQ(std::string("127.0.0.1"), app->host);
+  }
+}
+
+// 떠난 App 들의 남은 것은 모두 합쳐 깊이 하나만큼이다: 붙었다 떠나기를 되풀이해도 막힌 콜백의 큐가 커지지 않는다
+SRF_TEST(net_apps_that_come_and_go_do_not_grow_a_queue) {
+  auto options = relay_options("robot");
+  options.executor_threads = 2;
+  srf_engine::Context robot(options);
+  std::atomic<bool> go{false};
+  std::mutex mutex;
+  std::string got;
+  auto s = robot.topics().subscribe<srf_engine::msgs::String>("out", [&](const srf_engine::msgs::String& text) {
+    while (!go) std::this_thread::sleep_for(5ms);
+    std::lock_guard<std::mutex> lock(mutex);
+    got += text.data;
+  }, srf_engine::QoS{3});
+  std::atomic<int> gone{0};
+  const auto listener = robot.topics().on_origin_gone([&](std::uint64_t) { ++gone; });
+  for (int i = 0; i < 9; ++i) {
+    srf_engine::Context viz(relay_options("viz", {robot.peer_network()->port()}));
+    auto out = viz.topics().create_publisher<srf_engine::msgs::String>("out");
+    CHECK(eventually([&] { return out.get_subscription_count() > 0; }));
+    out.publish(srf_engine::msgs::String{std::to_string(i)});
+    viz.shutdown();
+    CHECK(eventually([&] { return gone == i + 1; }));
+  }
+  go = true;
+  CHECK(eventually([&] { std::lock_guard<std::mutex> lock(mutex); return got.ends_with("8"); }));
+  CHECK_EQ(std::string("0678"), got);  // 0 은 이미 콜백에 있었다
+}
+
+// 말없이 끊긴 App (전원 · kill -9 · 선) 의 노드는 STALE 로 남는다: 죽은 로봇이 화면에서 사라지지 않게
+SRF_TEST(net_diagnostics_keep_an_app_that_died_as_stale) {
+  srf_engine::Context robot(relay_options("robot"));
+  srf_engine::nodes::DiagnosticAggregatorNode aggregator(robot, "aggregator", {{"period", 0.05}, {"stale_timeout", 0.5}, {"node_diagnostics_period", 0.0}});
+  std::atomic<int> level{-1};
+  auto s = robot.topics().subscribe<srf_engine::msgs::DiagnosticArray>("diagnostics_agg", [&](const srf_engine::msgs::DiagnosticArray& array) {
+    int now = -1;
+    for (const auto& status : array.status) if (status.name == "/Nodes/node/driver") now = status.level;
+    level = now;
+  });
+  std::atomic<bool> gone{false};
+  const auto listener = robot.topics().on_origin_gone([&](std::uint64_t) { gone = true; });
+  SlowLink link(robot.peer_network()->port(), 100'000'000);
+  srf_engine::Context viz(relay_options("viz", {link.port}));
+  srf_engine::Node driver(viz, "driver", {{"node_diagnostics_period", 0.2}});
+  CHECK(eventually([&] { return level == 0; }));
+  link.refuse = true, link.cut();
+  CHECK(eventually([&] { return gone.load(); }));
+  CHECK(eventually([&] { return level == 3; }));
+  std::this_thread::sleep_for(300ms);
+  CHECK_EQ(3, level.load());
 }
 
 SRF_TEST(net_clock_offset_text) {

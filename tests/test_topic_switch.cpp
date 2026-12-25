@@ -119,6 +119,54 @@ SRF_TEST(topic_switch_stops_a_moving_robot_with_one_zero) {
   loop.join();
 }
 
+namespace {
+// 표시한 스레드가 발행하다 (문을 지난 뒤, 나가기 전에) 한 번 멈춘다
+thread_local bool t_late = false;
+struct PausingTime final : TimeSource {
+  mutable std::atomic<int> waiting{0};
+  std::atomic<bool> go{false};
+  SystemTimeSource real;
+  double now() const override { return real.now(); }
+  double monotonic() const override {
+    if (std::exchange(t_late, false)) {
+      ++waiting;
+      while (!go) std::this_thread::sleep_for(1ms);
+    }
+    return real.monotonic();
+  }
+  bool realtime() const override { return true; }
+};
+}  // namespace
+
+// 내는 중에 껐다: 늦게 나간 속도 · 진단이 끄는 말 뒤에 남지 않는다 (로봇이 계속 가거나, 떠난 노드가 STALE 로 남았다)
+SRF_TEST(topic_switch_has_the_last_word_over_a_publish_on_its_way) {
+  for (const bool velocity : {true, false}) {
+    const auto time = std::make_shared<PausingTime>();
+    Context::Options options;
+    options.time_source = time;
+    Context context(options);
+    Node node(context, "controller", {{"node_diagnostics_period", 0.0}});
+    std::mutex mutex;
+    std::vector<std::string> got;
+    auto s1 = context.topics().subscribe<Twist>("cmd_vel", [&](const Twist& t) { std::lock_guard lock(mutex); got.push_back(t.linear.x == 0.0 ? "off" : "on"); }, QOS_KEEP_ALL);
+    auto s2 = context.topics().subscribe<msgs::DiagnosticArray>("diagnostics", [&](const msgs::DiagnosticArray& a) { std::lock_guard lock(mutex); for (const auto& one : a.status) if (one.name == "arm") got.push_back(one.message == DIAGNOSTIC_OFF ? "off" : "on"); }, QOS_KEEP_ALL);
+    const auto publish = [&] {
+      if (velocity) node.publish("cmd_vel", moving(0.5), QOS_CMD_VEL);
+      else node.publish("diagnostics", msgs::DiagnosticArray{{}, {{0, "arm", "ok", "", {}}}});
+    };
+    publish();
+    std::thread late([&] { t_late = true, publish(); }), later([&] { t_late = true, publish(); });
+    CHECK(eventually([&] { return time->waiting == 2; }));
+    CHECK(set(context, "controller", velocity ? "enable_cmd_vel" : "enable_diagnostics", false));
+    time->go = true;
+    late.join(), later.join();
+    settle();
+    std::lock_guard lock(mutex);
+    CHECK_EQ(6u, got.size());  // 처음 것 · 끄는 말 · 늦은 둘과 그 뒤의 끄는 말 둘
+    CHECK(got.at(1) == "off" && got.back() == "off");
+  }
+}
+
 SRF_TEST(topic_switch_keeps_latched_values_for_later) {
   Context context;
   Node server(context, "map_server"), costmap(context, "costmap"), other(context, "planner");

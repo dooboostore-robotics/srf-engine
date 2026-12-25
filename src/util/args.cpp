@@ -42,6 +42,22 @@ std::optional<std::string> Args::value(std::string_view name) const {
   return std::nullopt;
 }
 
+std::vector<std::string> Args::values(std::string_view name) const {
+  std::vector<std::string> out;
+  for (std::size_t i = 0; i < args_.size(); ++i) {
+    const std::string& arg = args_[i];
+    if (arg == name && i + 1 < args_.size()) {
+      used_.insert(i);
+      used_.insert(++i);
+      out.push_back(args_[i]);
+    } else if (arg.size() > name.size() && arg.compare(0, name.size(), name) == 0 && arg[name.size()] == '=') {
+      used_.insert(i);
+      out.push_back(arg.substr(name.size() + 1));
+    }
+  }
+  return out;
+}
+
 std::string Args::get(std::string_view name, const std::string& fallback) const { return value(name).value_or(fallback); }
 
 namespace {

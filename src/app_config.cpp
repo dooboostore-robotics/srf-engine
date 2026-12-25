@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
-
+#include <initializer_list>
 #include <stdexcept>
 #include <string_view>
 
@@ -15,6 +15,10 @@ std::string resolve(const std::filesystem::path& base, const Json& value, const 
   if (!value.is_string() || value.as_string().empty()) throw std::runtime_error(where + " 는 경로 문자열이어야 한다");
   return (base.parent_path() / value.as_string()).lexically_normal().string();  // 절대 경로면 그대로
 }
+bool has(const Json& map, std::string_view key) {  // 적었는데 값이 없는 것 (null) 도 적은 것이다
+  const auto& entries = map.as_object();
+  return std::any_of(entries.begin(), entries.end(), [&](const auto& entry) { return entry.first == key; });
+}
 }  // namespace
 
 AppConfig AppConfig::load(const std::string& path) {
@@ -22,33 +26,90 @@ AppConfig AppConfig::load(const std::string& path) {
   app.path_ = path;
   app.root_ = yaml::load(path);
   if (!app.root_.is_object()) throw std::runtime_error(path + ": 맨 위는 맵이어야 한다");
-  const auto no_token = [&](const Json& table, const std::string& where) {  // 값은 오류에도 적지 않는다
-    if (!table["token"].is_null()) throw std::runtime_error(path + ": " + where + ".token 에 토큰을 직접 적지 않는다 — 파일에 두고 " + where + ".token_file 에 경로를 적는다");
-  };
   const Json& network = app.root_["network"];
   if (network.is_null()) return app;
   if (!network.is_object() || !(network["servers"].is_null() || network["servers"].is_array())) throw std::runtime_error(path + ": network 는 맵, network.servers 는 목록이어야 한다");
-  no_token(network, "network");
-  const Json& apps = network["apps"];
-  const auto& entries = network.as_object();
-  if (std::any_of(entries.begin(), entries.end(), [](const auto& entry) { return entry.first == "apps"; }) && (!apps.is_object() || apps.as_object().empty())) {
-    throw std::runtime_error(path + ": network.apps 가 비었거나 맵이 아니다 — '#' 으로 시작하는 글은 YAML 이 주석으로 읽는다. 따옴표로 감싼다: \"#e2a643\": secrets/pak");
+  // 모르는 이름은 오류다: 잘못 적은 clients · public_key 를 조용히 넘기면 누구나 붙거나 확인 없이 붙는 App 이 된다. 값은 오류에도 적지 않는다 (비밀을 적었을 수 있다)
+  const auto only = [&](const Json& table, const std::string& where, std::initializer_list<std::string_view> known) {
+    if (!table.is_object()) throw std::runtime_error(path + ": " + where + " 는 맵이어야 한다");
+    for (const auto& [key, value] : table.as_object()) {
+      if (key == "token" || key == "token_file") throw std::runtime_error(path + ": " + where + "." + key + " 은 없앴다 — App 마다 열쇠 한 쌍을 쓴다: network.key_file 에 내 비밀키 파일 (srf key new FILE), 상대의 공개키는 public_key 에");
+      if (std::find(known.begin(), known.end(), key) == known.end()) throw std::runtime_error(path + ": " + where + "." + key + " 은 모르는 설정이다");
+    }
+  };
+  only(network, "network", {"security", "key_file", "encrypt", "clients", "servers", "apps"});
+  for (const char* name : {"security", "encrypt"}) if (has(network, name) && !network[name].is_bool()) throw std::runtime_error(path + ": network." + name + " 는 true 나 false 다");
+  const Json& clients = network["clients"];
+  if (has(network, "clients") && !clients.is_array()) {
+    throw std::runtime_error(path + ": network.clients 가 목록이 아니다 — 한 줄에 하나씩 적는다: - {name: pc, public_key: \"srf-key:…\"}. 아무도 안 받으려면 security: true 와 [], 누구나 받으려면 security: false");
   }
-  if (network["servers"].is_array()) for (const auto& server : network["servers"].as_array()) no_token(server, "network.servers[]");
+  if (clients.is_array()) for (const auto& client : clients.as_array()) only(client, "network.clients[]", {"name", "public_key"});
+  const Json& apps = network["apps"];
+  if (has(network, "apps") && (!apps.is_object() || apps.as_object().empty())) {
+    throw std::runtime_error(path + ": network.apps 가 비었거나 맵이 아니다 — '#' 으로 시작하는 글은 YAML 이 주석으로 읽는다. 따옴표로 감싼다: \"#e2a643\": \"srf-key:…\"");
+  }
+  if (network["servers"].is_array()) for (const auto& server : network["servers"].as_array()) only(server, "network.servers[]", {"host", "port", "public_key"});
   return app;
 }
 
-std::string AppConfig::token() const {
-  const Json& file = root_["network"]["token_file"];
-  return file.is_null() ? std::string() : net::read_token_file(resolve(path_, file, path_.string() + ": network.token_file"));
+namespace {
+std::string public_key(const Json& value, const std::string& where) {
+  if (!value.is_string()) throw std::runtime_error(where + " 에 공개키 (\"srf-key:…\") 가 있어야 한다");
+  try {
+    (void)net::parse_public_key(value.as_string(), where);
+  } catch (const std::invalid_argument& error) {
+    throw std::runtime_error(error.what());
+  }
+  return value.as_string();
+}
+}  // namespace
+
+std::vector<net::PeerClient> AppConfig::clients() const {
+  std::vector<net::PeerClient> out;
+  const Json& clients = root_["network"]["clients"];
+  if (clients.is_null()) return out;
+  for (const auto& client : clients.as_array()) {
+    const std::string where = path_.string() + ": network.clients[" + std::to_string(out.size()) + "]";
+    net::PeerClient entry;
+    const Json& names = client["name"];  // 하나, 또는 목록
+    if (names.is_array()) for (const auto& name : names.as_array()) entry.names.push_back(name.as_string());
+    else entry.names.push_back(names.as_string());
+    if (entry.names.empty() || std::count(entry.names.begin(), entry.names.end(), "") != 0) throw std::runtime_error(where + " 에 name 이 있어야 한다");
+    const Json& keys = client["public_key"];
+    if (keys.is_array()) for (const auto& key : keys.as_array()) entry.public_keys.push_back(public_key(key, where + ".public_key"));
+    if (entry.public_keys.empty()) entry.public_keys.push_back(public_key(keys, where + ".public_key"));  // 하나, 또는 빈 목록 (오류)
+    out.push_back(std::move(entry));
+  }
+  return out;
 }
 
-void AppConfig::add_network(net::PeerNetworkOptions& options) const {
-  if (options.token.empty()) options.token = token();
-  for (auto& server : servers()) options.servers.push_back(std::move(server));
-  const Json& apps = root_["network"]["apps"];
+std::optional<bool> AppConfig::security() const {
+  const Json& value = root_["network"]["security"];
+  return value.is_null() ? std::nullopt : std::optional<bool>(value.as_bool());
+}
+
+void AppConfig::add_network(net::PeerNetworkOptions& options, std::optional<bool> security) const {
+  const Json& network = root_["network"];
+  if (!security) security = this->security();
+  if (security) options.security = security;
+  for (const char* name : {"key_file", "clients", "apps", "encrypt"}) options.in_file = options.in_file || (network.is_object() && has(network, name));
+  if (options.security.value_or(true) && options.secret_key.empty() && !network["key_file"].is_null()) options.secret_key = net::read_key_file(resolve(path_, network["key_file"], path_.string() + ": network.key_file"));
+  options.encrypt = network["encrypt"].as_bool(options.encrypt);
+  for (auto& client : clients()) options.clients.push_back(std::move(client));
+  for (auto& server : servers()) {
+    const auto given = std::find_if(options.servers.begin(), options.servers.end(), [&](const net::PeerServer& other) { return other.address == server.address; });
+    if (given == options.servers.end()) options.servers.push_back(std::move(server));
+    else if (given->public_key.empty()) given->public_key = std::move(server.public_key);  // 명령줄에 주소만 준 서버의 공개키
+  }
+  const Json& apps = network["apps"];
   if (apps.is_null()) return;
-  for (const auto& [app, file] : apps.as_object()) options.add_app(app, net::read_token_file(resolve(path_, file, path_.string() + ": network.apps." + app)));
+  for (const auto& [app, key] : apps.as_object()) options.add_app(app, public_key(key, path_.string() + ": network.apps." + app));
+}
+
+void AppConfig::add_tool_network(net::PeerNetworkOptions& options, bool opens, std::optional<bool> security) const {
+  if (!opens && !security && options.security_written()) security = true;
+  add_network(options, security);
+  if (!opens && !security && !this->security()) options.security = options.security_written();
 }
 
 std::vector<net::PeerServer> AppConfig::servers() const {
@@ -59,8 +120,7 @@ std::vector<net::PeerServer> AppConfig::servers() const {
     const std::string where = path_.string() + ": network.servers[" + std::to_string(out.size()) + "]";
     const auto port = server["port"].as_int(9000);
     if (server["host"].as_string().empty() || port < 1 || port > 65535) throw std::runtime_error(where + " 에 host (와 1~65535 의 port) 가 있어야 한다");
-    const Json& file = server["token_file"];
-    out.emplace_back(server["host"].as_string() + ":" + std::to_string(port), file.is_null() ? std::string() : net::read_token_file(resolve(path_, file, where + ".token_file")));
+    out.emplace_back(server["host"].as_string() + ":" + std::to_string(port), has(server, "public_key") ? public_key(server["public_key"], where + ".public_key") : std::string());
   }
   return out;
 }

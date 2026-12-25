@@ -1,6 +1,7 @@
 #pragma once
 
 #include <any>
+#include <condition_variable>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -39,6 +40,11 @@ struct ServiceBase {
   std::type_index request_type{typeid(void)};
   std::type_index response_type{typeid(void)};
   std::string type_name;
+  // 도는 처리기의 수. ServiceServer::destroy 가 기다린다
+  std::mutex calls_mutex;
+  std::condition_variable calls_cv;
+  int calls = 0;
+  bool closed = false;
   virtual ~ServiceBase() = default;
   virtual std::any invoke(const std::any& request) = 0;
   // RPC 응답을 std::any를 거치지 않고 바로 인코딩한다.
@@ -46,14 +52,32 @@ struct ServiceBase {
                                                    const ServiceResponseEncoder& encoder) = 0;
 };
 
+// 처리기가 도는 동안. 내려간 서비스면 ServiceNotFoundError
+class ServiceCall {
+ public:
+  explicit ServiceCall(ServiceBase& service);
+  ~ServiceCall();
+  ServiceCall(const ServiceCall&) = delete;
+  ServiceCall& operator=(const ServiceCall&) = delete;
+  [[nodiscard]] static bool inside(const ServiceBase& service);  // 이 스레드가 그 처리기 안인가
+
+ private:
+  ServiceBase& service_;
+  ServiceCall* const outer_;
+};
+
 using RemoteServiceCall = std::function<std::any(
     const std::string& name, std::type_index request_type, const void* request,
     std::type_index response_type, const net::AppFilter& to)>;
+
+// 이 서비스의 주인 App 들 중 to 에 맞는 것 (이 App 도)
+using RemoteOwners = std::function<std::set<std::uint64_t>(const std::string& name, const net::AppFilter& to)>;
 
 struct ServiceState {
   mutable std::mutex mutex;
   std::unordered_map<std::string, std::shared_ptr<ServiceBase>> services;
   RemoteServiceCall remote_call;
+  RemoteOwners remote_owners;
   std::function<void()> change_hook;
   std::uint64_t self_id = 0;  // 이 App (Context::id) — call(…, to) 가 이 App 을 고르면 로컬 서비스로
   bool stopping = false;
@@ -62,9 +86,13 @@ struct ServiceState {
 template <class Req, class Res>
 struct ServiceImpl final : ServiceBase {
   std::function<Res(const Req&)> handler;
-  std::any invoke(const std::any& request) override { return handler(std::any_cast<const Req&>(request)); }
+  std::any invoke(const std::any& request) override {
+    const ServiceCall call(*this);
+    return handler(std::any_cast<const Req&>(request));
+  }
   std::vector<std::uint8_t> invoke_encoded(const std::any& request,
                                            const ServiceResponseEncoder& encoder) override {
+    const ServiceCall call(*this);
     const Res response = handler(std::any_cast<const Req&>(request));
     return encoder(std::type_index(typeid(Res)), &response);
   }
@@ -74,7 +102,7 @@ struct ServiceImpl final : ServiceBase {
 
 class ServiceRegistry;
 
-// 서비스 서버 손잡이. destroy()로 내린다. Node가 만든 서버는 Node가 소멸할 때 정리한다.
+// 서비스 서버 손잡이. destroy()로 내린다: 도는 처리기가 끝날 때까지 기다리니, 처리기가 기다리는 잠금을 쥐고 부르지 않는다 (처리기 안에서 부르면 기다리지 않는다). Node가 만든 서버는 Node가 소멸할 때 정리한다.
 class ServiceServer {
  public:
   ServiceServer() = default;
@@ -133,7 +161,7 @@ class ServiceRegistry {
   Res call(const std::string& name, const Req& request) {
     return call<Req, Res>(name, request, net::AppFilter{});
   }
-  // 이 App 이 주인인 것만 부른다 (to: net::app_named · net::app_id). 같은 이름의 서비스를 여러 App 이 낼 때.
+  // 고른 App 의 것만 부른다 ({"pak"} · {"/pa.*/"} · net::app_id). 주인이 둘 이상 맞으면 후보를 적은 std::invalid_argument. 고르지 않으면 이 App 의 것, 없으면 가장 가까운 App 의 것
   template <class Req, class Res>
   Res call(const std::string& name, const Req& request, const net::AppFilter& to) {
     auto state = state_;
@@ -151,6 +179,7 @@ class ServiceRegistry {
         service = it->second;
       }
     }
+    if (service && !to.any() && to.exact() == 0) net::detail::refuse_many(name, to, owners(name, to));  // 내 것 말고 다른 App 의 것도 맞나
     if (!service) {
       if (remote) {
         std::any response = remote(name, std::type_index(typeid(Req)), &request,
@@ -191,6 +220,9 @@ class ServiceRegistry {
 
   // 로컬에 서비스가 없을 때 원격 피어로 넘긴다 (PeerNetwork가 설정).
   void set_remote_call(detail::RemoteServiceCall hook);
+  void set_remote_owners(detail::RemoteOwners hook);
+  // 이 서비스를 내는 App 들 중 to 에 맞는 것 (이 App 도)
+  [[nodiscard]] std::set<std::uint64_t> owners(const std::string& name, const net::AppFilter& to = {}) const;
   // 서비스 생성/삭제 시 discovery 갱신용.
   void set_change_hook(std::function<void()> hook);
   // 이 App 의 id (Context 가 정한다) — call(…, to) 가 로컬 서비스를 고를지 볼 때

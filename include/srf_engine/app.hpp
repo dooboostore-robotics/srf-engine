@@ -22,8 +22,6 @@ class App {
 
   App();
   explicit App(NodeCreate node_create, Context::Options options = {}, Extensions extensions = {});
-  // 다른 SRF 프로세스와 연결할 peer 목록("host:port"). port>0이면 이쪽도 listen한다.
-  App(NodeCreate node_create, std::vector<std::string> peers, std::uint16_t port = 0);
   // host를 주면 그 주소로 listen하고, servers의 SRF 프로세스들과 통신한다.
   // host/servers가 모두 비면 네트워크 없이 local-only로 동작한다.
   App(NodeCreate node_create, net::PeerNetworkOptions network);
@@ -43,6 +41,7 @@ class App {
   std::unique_ptr<Context> context_;
   Extensions extensions_;  // context_보다 먼저 소멸한다 (Context&를 들고 있다)
   std::vector<std::unique_ptr<Node>> nodes_;
+  std::unique_ptr<Node> app_node_;  // nodes::AppNode: 보안을 켠 네트워크에 있을 때만
   bool shutdown_ = false;
 };
 

@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <initializer_list>
+#include <memory>
 #include <set>
 #include <string>
 #include <string_view>
@@ -9,9 +11,9 @@
 
 namespace srf_engine::net {
 
-// 메시지 · 요청을 보낸 곳: App · 노드 · 노드의 클래스. id 는 그 App 의 Context::id() (시작할 때 무작위 64비트), name 은 Context::name().
+// 메시지 · 요청을 보낸 곳: App · 노드 · 노드의 클래스. id 는 그 App 의 Context::id() (시작할 때 만드는 64비트: 무작위, 보안을 켰으면 아래 절반은 공개키에서), name 은 Context::name().
 // node · node_class 는 토픽 메시지에만 찬다 (서비스 · 액션 핸들러에서는 ""). 노드 없이 context().topics() 로 바로 낸 것도 "".
-// 보내는 쪽이 스스로 밝히는 값이다 — 표시 · 로그 · 실수 방지 필터용이고 인증이 아니다 (인증은 PeerNetworkOptions::token).
+// 보내는 쪽이 스스로 밝히는 값이다 — 표시 · 로그 · 실수 방지 필터용이고 인증이 아니다. PeerNetworkOptions::clients 를 둔 App 이 받은 토픽 · 서비스 · 액션의 App 이름은 토큰으로 확인된 것이다 (노드 이름은 아니다).
 struct MessageOrigin {
   std::uint64_t id = 0;  // 0 = 이 App 안에서 발행 · 호출했다
   std::string name;      // 이름을 아는 App (연결된 peer 들이 서로 알려 준다 — 중계로 온 먼 App 도). 이 App 이면 "" (Context::name())
@@ -26,33 +28,49 @@ struct MessageOrigin {
 // 이름을 아는 App (hello 로 이름을 알린, 지금까지 연결됐던 App). 모르면 "".
 [[nodiscard]] std::string app_name(std::uint64_t id);
 
-// 구독 · 발행 · 서비스 호출 · 중계를 특정 App 으로 좁힌다 (보낸 쪽이 밝히는 값 — 실수 방지용이지 인증이 아니다).
-//   빈 것 = 모두. 이름은 같은 이름으로 띄운 App 여럿에 맞는다. id 는 그 실행 하나 — App 을 다시 켜면 바뀐다.
-//   글로는 "이름" · "이름#id" · "#id" (parse_app). id 는 16 진 앞자리 6 자리 이상이면 된다
-//   subscribe<T>(topic, cb, qos, net::app_named("object_detector")) · services().call<Req, Res>(name, req, net::app_id(id))
-struct AppFilter {
+struct NameRegex;
+
+// App 을 고르는 한 항목. 글로는 "이름" · "이름#id" · "#id" · "/regex/" 넷 중 하나 (읽는 곳은 parse_app 하나)
+//   id 는 16 진 앞자리 6 자리 이상 — 그 실행 하나다 (App 을 다시 켜면 바뀐다). regex 는 이름 전체에 맞아야 한다 (std::regex_match, ECMAScript, 역참조 없이): "/viz/" 는 "viz" 뿐
+struct AppEntry {
   std::uint64_t id = 0;  // 앞의 id_digits 자리만 맞춘 값 (나머지 자리는 0)
   std::string name;
   int id_digits = 0;     // 0 = id 를 보지 않는다, 16 = 전부
-  [[nodiscard]] bool any() const { return id_digits == 0 && name.empty(); }
-  // app: 보낸 App 의 id. 0 (이 App 안에서 낸 것) 은 빈 필터에만 맞는다
-  [[nodiscard]] bool matches(std::uint64_t app) const {
-    if (any()) return true;
-    if (app == 0) return false;
-    if (id_digits > 0 && ((app ^ id) >> (4 * (16 - id_digits))) != 0) return false;
-    return name.empty() || app_name(app) == name;
-  }
+  std::shared_ptr<const NameRegex> regex;  // 있으면 name 은 적은 글 그대로 ("/pa.*/")
+  [[nodiscard]] bool matches(std::uint64_t app, const std::string& app_name) const;
 };
-[[nodiscard]] inline AppFilter app_named(std::string name) { return AppFilter{0, std::move(name), 0}; }
-[[nodiscard]] inline AppFilter app_id(std::uint64_t id) { return AppFilter{id, {}, 16}; }
 
-// App 을 고르는 글 → 필터 ("이름" · "이름#id" · "#id"). 비었거나 id 가 16 진 6~16 자리가 아니면 까닭을 적은 std::invalid_argument
+// App 고르기: 항목의 목록. 하나라도 맞으면 맞는다. 빈 목록 = 모두. 토픽을 받을 · 보낼 App, 서비스 · 액션의 주인, relay_filter 가 다 이것이다
+//   publish(topic, message, qos, {"viz", "/robot.*/"}) · subscribe<T>(topic, cb, qos, {"pak"}) · services().call<Req, Res>(name, req, {"pak#e2a643"})
+//   여러 항목에 맞는 App 도 하나로 센다. 토픽은 맞는 App 모두에게, 서비스 · goal 은 주인이 둘 이상 맞으면 후보를 적은 std::invalid_argument
+//   이름은 보안 (PeerNetworkOptions::security) 을 켰으면 열쇠로 확인된 것이고, 끄면 상대가 스스로 밝힌 것이다 (실수 방지용)
+class AppFilter {
+ public:
+  AppFilter() = default;
+  AppFilter(std::initializer_list<std::string_view> texts);  // NOLINT(google-explicit-constructor): {"viz", "/b.*/"}
+  explicit AppFilter(const std::vector<std::string>& texts);
+  explicit AppFilter(std::vector<AppEntry> entries);
+  [[nodiscard]] bool any() const { return entries_ == nullptr; }
+  [[nodiscard]] const std::vector<AppEntry>& entries() const;
+  // app: 보낸 App 의 id. 0 (이 App 안에서 낸 것) 은 빈 목록에만 맞는다
+  [[nodiscard]] bool matches(std::uint64_t app) const;
+  [[nodiscard]] bool matches(std::uint64_t app, const std::string& app_name) const;  // 이름을 따로 알 때 (아직 붙지 않은 App)
+  [[nodiscard]] std::uint64_t exact() const;  // id 를 다 적은 항목 하나뿐이면 그 id, 아니면 0
+
+ private:
+  std::shared_ptr<const std::vector<AppEntry>> entries_;  // 비었으면 모두. 발행마다 베끼므로 같이 쓴다
+};
+[[nodiscard]] inline AppFilter app_named(std::string name) { return AppFilter(std::vector<AppEntry>{{0, std::move(name), 0, nullptr}}); }  // 이름 그대로 (regex 로 읽지 않는다)
+[[nodiscard]] AppFilter apps_named(const std::vector<std::string>& names);  // 이름들 그대로. 비면 모두
+[[nodiscard]] inline AppFilter app_id(std::uint64_t id) { return AppFilter(std::vector<AppEntry>{{id, {}, 16, nullptr}}); }
+
+// 한 항목의 글 → 필터. 비었거나, id 가 16 진 6~16 자리가 아니거나, regex 가 잘못됐으면 까닭을 적은 std::invalid_argument
 [[nodiscard]] AppFilter parse_app(std::string_view text);
-// 필터 → 같은 글 (로그 · 오류)
+// 필터 → 같은 글, 여럿이면 " · " 로 잇는다 (로그 · 오류)
 [[nodiscard]] std::string to_string(const AppFilter& app);
 // App 을 보이는 글 "이름#id". digits 0 = 앞 6 자리 (아는 App 과 겹치면 겹치지 않을 만큼 길게), 16 = 전부 (기계가 되읽는 꼬리표). id 0 = 이름만
 [[nodiscard]] std::string app_tag(std::string_view name, std::uint64_t id, int digits = 0);
-// App 이름으로 쓸 수 있나: '#' 이 들면 "이름#id" 로 가를 수 없어 std::invalid_argument
+// App 이름으로 쓸 수 있나: '#' 이 들거나 '/' 로 시작하면 고르는 글과 헷갈려 std::invalid_argument
 void check_app_name(std::string_view name);
 
 namespace detail {
@@ -78,13 +96,16 @@ struct Received {
 Received& receiving_message();
 // 콜백 · 핸들러가 도는 동안 message_origin() 이 돌려줄 값 (thread_local)
 std::uint64_t& handling_origin();
-void remember_app(std::uint64_t id, std::string name);
+// id 의 이름을 적는다. confirmed: 키로 확인한 이름 — 소문 (hello · __apps) 은 이것을 못 바꾼다 (그 App 이 사라진 뒤에도: 큐에 남은 메시지의 이름이 바뀌지 않게). 이름이 바뀌었으면 true
+bool remember_app(std::uint64_t id, std::string name, bool confirmed = false);
 // publish(..., to) 가 발행하는 동안만 거는 대상 (thread_local). PeerNetwork 의 발행 훅이 읽어 맞는 peer 에게만 보낸다.
 // 원격 서비스 · 액션 호출도 대상을 따로 안 주면 이 값을 쓴다 (웹 viz 가 "보는 로봇" 에게만 부를 때)
 AppFilter& publish_target();
 std::vector<std::pair<std::uint64_t, std::string>> known_apps();
 // 명령: id 앞자리에 닿는 App 이 둘 이상 걸리면 후보를 적은 std::invalid_argument (이름만 적은 것은 그 이름 모두라는 뜻이라 막지 않는다)
 void refuse_ambiguous(const AppFilter& to, const std::set<std::uint64_t>& reachable);
+// 서비스 · goal: 고른 주인이 둘 이상이면 후보를 적은 std::invalid_argument — 아무 하나나 부르지 않는다
+void refuse_many(const std::string& service, const AppFilter& to, const std::set<std::uint64_t>& owners);
 
 class PublishTargetScope {
  public:

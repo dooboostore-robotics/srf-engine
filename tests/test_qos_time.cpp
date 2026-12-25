@@ -32,6 +32,7 @@ struct Sim {
   explicit Sim(std::size_t threads = 0) : context(options(time, threads)) {}
   static Context::Options options(std::shared_ptr<srf_engine::TimeSource> time, std::size_t threads) {
     Context::Options out;
+    out.network.security = false;
     out.time_source = std::move(time);
     out.executor_threads = threads;
     return out;
@@ -54,6 +55,7 @@ class ShiftedTime final : public srf_engine::TimeSource {
 
 Context::Options peer(const std::string& name, std::vector<std::uint16_t> servers = {}, std::shared_ptr<srf_engine::TimeSource> time = nullptr) {
   Context::Options out;
+  out.network.security = false;
   out.network.name = name;
   out.network.announce = false;
   if (servers.empty()) out.network.host = "127.0.0.1", out.network.relay = true;
