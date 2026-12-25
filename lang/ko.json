@@ -84,6 +84,7 @@
   "material %s: cannot read the color rgba: %s": "material %s: color rgba 를 읽을 수 없다: %s",
   "more than one App fits '%s' and serves '%s': %s. Choose just one": "'%s' 에 맞고 '%s' 를 받는 앱이 둘 이상이다: %s. 하나만 맞게 고르세요",
   "no node has used this remapping yet (a typo? fine if the topic is published later for the first time): %s": "이름 바꾸기 규칙을 아직 아무 노드도 쓰지 않았다 (오타? 나중에 처음 publish 하는 토픽이면 괜찮다): %s",
+  "no server for service '%s'": "서비스 '%s' 를 여는 곳이 없다",
   "not a file of this format": "이 형식의 파일이 아니다",
   "not a secret key file, make one with srf key new FILE: %s": "비밀키 파일이 아니다. srf key new FILE 로 만드세요: %s",
   "not in the form key: value: %s": "key: value 형식이 아니다: %s",

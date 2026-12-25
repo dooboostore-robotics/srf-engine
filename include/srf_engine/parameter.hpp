@@ -173,7 +173,6 @@ class ParameterManager {
   [[nodiscard]] T get_as(const std::string& node, const std::string& name) const {
     const ParamValue value = get(node, name);
     if (!std::holds_alternative<T>(value)) {
-      const ParamValue shown = secret_parameter(name, default_param) ? ParamValue(std::string(kHiddenParam)) : *chosen;
       throw i18n::ErrorOf<ParameterTypeError>("%s.%s is of type %s", node.c_str(), name.c_str(), param_type_name(value).c_str());
     }
     return std::get<T>(value);

@@ -241,7 +241,7 @@ class ServiceRegistry {
           response = remote(name, std::type_index(typeid(Req)), &request,
                             std::type_index(typeid(Res)), to);
           if (!response.has_value()) {
-            throw ServiceNotFoundError("no server for service '" + name + "'");
+            throw i18n::ErrorOf<ServiceNotFoundError>("no server for service '%s'", name.c_str());
           }
         } catch (const ServiceNotFoundError& error) {
           detail::ServiceEventCall::lost(state, name, node, error.what());
@@ -255,7 +255,7 @@ class ServiceRegistry {
         }
         return std::any_cast<Res>(std::move(response));
       }
-      const ServiceNotFoundError error("no server for service '" + name + "'");
+      const i18n::ErrorOf<ServiceNotFoundError> error("no server for service '%s'", name.c_str());
       detail::ServiceEventCall::lost(state, name, node, error.what());
       throw error;
     }
