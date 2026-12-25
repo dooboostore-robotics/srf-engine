@@ -144,6 +144,7 @@ if(SRF_BUILD_TESTS)
   target_link_libraries(srf_engine_tests PRIVATE srf_engine::srf_engine)
   target_compile_options(srf_engine_tests PRIVATE -Wall -Wextra -Wpedantic)
   add_test(NAME srf_engine_tests COMMAND srf_engine_tests)
+  add_test(NAME srf_engine_translations COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_translations.py --korean ${CMAKE_CURRENT_SOURCE_DIR})
 endif()
 
 install(TARGETS srf_engine ARCHIVE DESTINATION lib)

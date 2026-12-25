@@ -1447,7 +1447,7 @@ std::vector<const TopicType*> topic_types() {
 void register_topic_type(const TopicType& type) {
   if (type.name.empty() || type.encode == nullptr || type.decode == nullptr || type.publish == nullptr ||
       type.subscribe == nullptr) {
-    throw i18n::ErrorOf<std::invalid_argument>("register_topic_type: a name and encode · decode · publish · subscribe are needed");
+    throw i18n::ErrorOf<std::invalid_argument>("srf-engine.topic_codec.register_topic_type_a_name");
   }
   auto& r = registry();
   std::unique_lock lock(r.mutex);
@@ -1457,13 +1457,13 @@ void register_topic_type(const TopicType& type) {
     return;  // 같은 타입을 같은 kind로 다시 등록: 그대로 둔다
   }
   if (by_kind != nullptr) {
-    throw i18n::ErrorOf<std::invalid_argument>("register_topic_type: kind %d is already used by %s", static_cast<int>(type.kind), std::string(by_kind->name).c_str());
+    throw i18n::ErrorOf<std::invalid_argument>("srf-engine.topic_codec.register_topic_type_kind_is", static_cast<int>(type.kind), std::string(by_kind->name).c_str());
   }
   if (by_type != r.by_type.end()) {
-    throw i18n::ErrorOf<std::invalid_argument>("register_topic_type: %s is already registered as kind %d", std::string(type.name).c_str(), static_cast<int>(by_type->second->kind));
+    throw i18n::ErrorOf<std::invalid_argument>("srf-engine.topic_codec.register_topic_type_is_already", std::string(type.name).c_str(), static_cast<int>(by_type->second->kind));
   }
   if (r.by_name.count(std::string(type.name)) != 0) {
-    throw i18n::ErrorOf<std::invalid_argument>("register_topic_type: the name '%s' is taken", std::string(type.name).c_str());
+    throw i18n::ErrorOf<std::invalid_argument>("srf-engine.topic_codec.register_topic_type_the_name", std::string(type.name).c_str());
   }
   r.add_locked(type);
 }

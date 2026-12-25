@@ -102,7 +102,7 @@ class ConsoleWriter {
       out += line;
     }
     if (dropped > 0) {
-      out += "[WARN] [srf.log]: " + i18n::text("the console was too slow, %zu lines were dropped", dropped) + "\n";
+      out += "[WARN] [srf.log]: " + i18n::text("srf-engine.log.the_console_was_too_slow", dropped) + "\n";
     }
     if (!out.empty()) {
       std::fwrite(out.data(), 1, out.size(), stderr);

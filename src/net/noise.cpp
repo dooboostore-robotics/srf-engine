@@ -13,7 +13,7 @@ namespace {
 
 void ready() {
   static const bool ok = sodium_init() >= 0;
-  if (!ok) throw i18n::Error("libsodium did not start");
+  if (!ok) throw i18n::Error("srf-engine.noise.libsodium_did_not_start");
 }
 const std::uint8_t* raw(std::string_view text) { return reinterpret_cast<const std::uint8_t*>(text.data()); }
 Key hmac(const Key& key, const std::uint8_t* data, std::size_t size) {

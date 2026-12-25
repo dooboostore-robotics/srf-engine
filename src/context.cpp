@@ -59,7 +59,7 @@ Context::Context(Options options, std::uint64_t id)
       sensors_(std::make_unique<sensor::SensorManager>()) {
   net::check_app_name(name_);
   for (const auto& rule : remappings_) {
-    if (rule.from.empty() || rule.to.empty()) throw i18n::ErrorOf<std::invalid_argument>("remappings: both from and to are needed ('%s:=%s')", rule.from.c_str(), rule.to.c_str());
+    if (rule.from.empty() || rule.to.empty()) throw i18n::ErrorOf<std::invalid_argument>("srf-engine.context.remappings_both_from_and_to", rule.from.c_str(), rule.to.c_str());
   }
   if (!artifacts_directory_.empty()) std::filesystem::create_directories(artifacts_directory_);  // 없으면 만든다 (실패하면 예외 — 쓸 수 없는 폴더를 늦게 알지 않게)
   topics_->set_time(time_source_, *timers_);
@@ -127,7 +127,7 @@ std::vector<std::string> Context::unused_remappings() const {
 void Context::register_node(const std::string& name) {
   std::lock_guard<std::mutex> lock(node_mutex_);
   if (!node_names_.insert(name).second) {
-    throw i18n::Error("two nodes have the name '%s': give each a name when one class is made several times", name.c_str());
+    throw i18n::Error("srf-engine.context.two_nodes_have_the_name", name.c_str());
   }
 }
 

@@ -80,7 +80,7 @@ bool read_viewpoints(const msgs::PointCloud2& cloud, std::vector<std::array<floa
 
 void add_viewpoints(msgs::PointCloud2& cloud, const std::vector<std::array<float, 3>>& viewpoints) {
   const std::size_t count = static_cast<std::size_t>(cloud.width) * cloud.height;
-  if (viewpoints.size() != count || cloud.data.size() < count * cloud.point_step) throw i18n::ErrorOf<std::invalid_argument>("add_viewpoints: the numbers of points and viewpoints differ");
+  if (viewpoints.size() != count || cloud.data.size() < count * cloud.point_step) throw i18n::ErrorOf<std::invalid_argument>("srf-engine.cloud_io.add_viewpoints_the_numbers_of");
   const std::uint32_t old_step = cloud.point_step, step = old_step + 12;
   std::vector<std::uint8_t> data(count * step);
   for (std::size_t i = 0; i < count; ++i) {

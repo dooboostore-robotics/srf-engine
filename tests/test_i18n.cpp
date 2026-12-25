@@ -9,35 +9,67 @@
 #include "test_framework.hpp"
 
 using namespace srf_engine;
-using i18n::Language;
 
 namespace {
 
-const bool kTable = i18n::add_table("ko", R"({
-  "Paused": "멈춤", "Resume": "다시 시작", "playback|Resume": "이어서 재생",
-  "%d of %s": "%2$s 가운데 %1$d", "battery %.1f V": "배터리 %.1f V", "bad %d": "틀린 %s", "cannot open: %s": "열 수 없다: %s"})");
+const bool kTable = i18n::add_file("test", "default.yaml", R"(
+translation:
+  "test.paused": "Paused"
+  "test.not_translated": "Only in English"
+  "test.count": "%d of %s"
+  "test.bad": "bad %d"
+  "test.cannot_open": "cannot open: %s"
+)") && i18n::add_file("test", "ko.yaml", R"(
+extends: default.yaml
+translation:
+  "test.paused": "멈춤"
+  "test.count": "%2$s 가운데 %1$d"
+  "test.bad": "틀린 %s"
+  "test.cannot_open": "열 수 없다: %s"
+)") && i18n::add_file("test", "ja.yaml", "extends: default.yaml\ntranslation:\n  \"test.paused\": \"停止\"\n");
 
 struct Korean {  // 다른 시험은 영어로 돈다
-  Korean() { i18n::set_language(Language::Korean); }
-  ~Korean() { i18n::set_language(Language::English); }
+  Korean() { i18n::set_language("ko"); }
+  ~Korean() { i18n::set_language("en"); }
 };
 
 }  // namespace
 
 SRF_TEST(i18n_translates_and_falls_back_to_english) {
   CHECK(kTable);
-  CHECK_EQ(std::string("Paused"), std::string(i18n::tr("Paused")));
+  CHECK_EQ(std::string("Paused"), std::string(i18n::tr("test.paused")));
+  CHECK_EQ(std::string("3 of seven"), i18n::text("test.count", 3, "seven"));
+  {
+    const i18n::InLanguage japanese("ja");  // 파일을 하나 더 두면 언어가 하나 는다
+    CHECK_EQ(std::string("停止"), std::string(i18n::tr("test.paused")));
+    CHECK_EQ(std::string("Only in English"), std::string(i18n::tr("test.not_translated")));
+  }
   const Korean korean;
-  CHECK_EQ(std::string("멈춤"), std::string(i18n::tr("Paused")));
-  CHECK_EQ(std::string("다시 시작"), std::string(i18n::tr("Resume")));
-  CHECK_EQ(std::string("이어서 재생"), std::string(i18n::tr("Resume", "playback")));
-  CHECK_EQ(std::string("멈춤"), std::string(i18n::tr("Paused", "nowhere")));
-  CHECK_EQ(std::string("not in the table"), std::string(i18n::tr("not in the table")));
-  CHECK_EQ(std::string("bad %d"), std::string(i18n::tr("bad %d")));  // 자리표가 다른 번역은 쓰지 않는다
-  char text[64];
-  std::snprintf(text, sizeof(text), i18n::tr("%d of %s"), 3, "seven");
-  CHECK_EQ(std::string("seven 가운데 3"), std::string(text));
-  CHECK(i18n::table_json(Language::Korean).find("멈춤") != std::string::npos);
+  CHECK_EQ(std::string("ko"), i18n::language());
+  CHECK_EQ(std::string("멈춤"), std::string(i18n::tr("test.paused")));
+  CHECK_EQ(std::string("Only in English"), std::string(i18n::tr("test.not_translated")));
+  CHECK_EQ(std::string("Paused"), std::string(i18n::english("test.paused")));  // 보내는 글
+  CHECK_EQ(std::string("멈춤"), std::string(i18n::tr("Paused")));             // 받은 글
+  CHECK_EQ(std::string("test.no_such_key"), std::string(i18n::tr("test.no_such_key")));
+  CHECK_EQ(std::string("bad 7"), i18n::text("test.bad", 7));  // 자리표가 다른 번역은 쓰지 않는다
+  CHECK_EQ(std::string("seven 가운데 3"), i18n::text("test.count", 3, std::string("seven")));
+  CHECK(i18n::table_json("ko").find(R"("test.paused":"멈춤")") != std::string::npos);
+  CHECK(i18n::table_json("ko").find(R"("test.not_translated":"Only in English")") != std::string::npos);
+  CHECK(i18n::table_json("en").find(R"("test.paused":"Paused")") != std::string::npos);
+}
+
+// 값의 타입은 넘긴 것을 따른다: 글의 %d · %zu 가 틀려도 메모리를 잘못 읽지 않는다
+SRF_TEST(i18n_fills_in_the_values) {
+  enum class Color : std::uint8_t { Red = 3 };
+  CHECK_EQ(std::string("7 -7 18446744073709551615 3 1"), i18n::fill("%d %d %zu %d %d", {7, -7LL, std::size_t(-1), Color::Red, true}));
+  CHECK_EQ(std::string("ffffffff 1F"), i18n::fill("%x %X", {-1, std::uint8_t{31}}));
+  CHECK_EQ(std::string("[ 1.50] [+2] 100% [3.0]"), i18n::fill("[%5.2f] [%+d] 100%% [%.1f]", {1.5F, 2, 3}));
+  CHECK_EQ(std::string("1.2 ms"), i18n::fill("%.*f ms", {1, 1.234}));
+  CHECK_EQ(std::string("ab  |   c|x"), i18n::fill("%-4s|%4s|%c", {"ab", std::string("c"), 'x'}));
+  CHECK_EQ(std::string("text 5 0.25"), i18n::fill("%d %s %s", {"text", 5, 0.25}));
+  CHECK_EQ(std::string("one %s 50% off"), i18n::fill("%s %s 50% off", {"one"}));  // 모자란 값과 혼자인 % 는 그대로
+  CHECK_EQ(std::string("%1 s"), i18n::fill("%1 s", {}));                              // Qt 의 것
+  CHECK_EQ(std::string("(null)"), i18n::fill("%s", {static_cast<const char*>(nullptr)}));
 }
 
 SRF_TEST(i18n_placeholders) {
@@ -55,13 +87,13 @@ SRF_TEST(i18n_placeholders) {
 
 SRF_TEST(i18n_in_language_covers_only_its_thread) {
   {
-    const i18n::InLanguage here(i18n::Language::Korean);
-    CHECK_EQ(std::string("멈춤"), std::string(i18n::tr("Paused")));
+    const i18n::InLanguage here("ko");
+    CHECK_EQ(std::string("멈춤"), std::string(i18n::tr("test.paused")));
     std::string other;
-    std::thread([&] { other = i18n::tr("Paused"); }).join();
+    std::thread([&] { other = i18n::tr("test.paused"); }).join();
     CHECK_EQ(std::string("Paused"), other);
   }
-  CHECK_EQ(std::string("Paused"), std::string(i18n::tr("Paused")));
+  CHECK_EQ(std::string("Paused"), std::string(i18n::tr("test.paused")));
 }
 
 SRF_TEST(i18n_chooses_the_language) {
@@ -73,24 +105,28 @@ SRF_TEST(i18n_chooses_the_language) {
   const auto kept = [](const char* name) { const char* value = std::getenv(name); return std::string(value == nullptr ? "" : value); };
   const std::string all = kept("LC_ALL"), messages = kept("LC_MESSAGES"), lang = kept("LANG");
   set("", "", "ko_KR.UTF-8");
-  CHECK(i18n::choose_language() == Language::Korean);
-  CHECK(i18n::choose_language("en") == Language::English);
-  CHECK(i18n::choose_language("", "en") == Language::English);
-  CHECK(i18n::choose_language("ko", "en") == Language::Korean);
+  CHECK(i18n::choose_language() == "ko");
+  CHECK(i18n::choose_language("en") == "en");
+  CHECK(i18n::choose_language("", "en") == "en");
+  CHECK(i18n::choose_language("ko", "en") == "ko");
   set("", "en_US.UTF-8", "ko_KR.UTF-8");
-  CHECK(i18n::choose_language() == Language::English);
+  CHECK(i18n::choose_language() == "en");
   set("C", "ko_KR", "ko_KR");
-  CHECK(i18n::choose_language() == Language::English);
+  CHECK(i18n::choose_language() == "en");
   set("", "", "");  // systemd 의 로봇
-  CHECK(i18n::choose_language() == Language::English);
+  CHECK(i18n::choose_language() == "en");
   CHECK_THROWS_AS(i18n::choose_language("fr"), std::invalid_argument);
+  set("", "", "ja_JP.UTF-8");
+  CHECK(i18n::choose_language() == "ja");
+  set("", "", "fr_FR.UTF-8");
+  CHECK(i18n::choose_language() == "en");
   set(all.c_str(), messages.c_str(), lang.c_str());
 }
 
 // 밖으로 나가는 글 (rosout · what()) 은 영어, 화면의 글만 한국어
 SRF_TEST(i18n_errors_and_rosout_stay_english) {
   const Korean korean;
-  const i18n::Error error("cannot open: %s", "/a");
+  const i18n::Error error("test.cannot_open", "/a");
   CHECK_EQ(std::string("cannot open: /a"), std::string(error.what()));
   CHECK_EQ(std::string("열 수 없다: /a"), i18n::local_message(error));
   CHECK_EQ(std::string("other"), i18n::local_message(std::runtime_error("other")));
@@ -104,7 +140,7 @@ SRF_TEST(i18n_errors_and_rosout_stay_english) {
   };
   CHECK_EQ(std::string("yaml line 2: the same key twice: a / yaml 2번째 줄: 같은 키가 두 번 있다: a"), message("a: 1\na: 2\n"));
   try {
-    throw i18n::ErrorOf<std::invalid_argument>("cannot open: %s", "/b");  // 던진 타입으로 잡힌다
+    throw i18n::ErrorOf<std::invalid_argument>("test.cannot_open", "/b");  // 던진 타입으로 잡힌다
   } catch (const std::invalid_argument& wrong) {
     CHECK_EQ(std::string("cannot open: /b"), std::string(wrong.what()));
     CHECK_EQ(std::string("열 수 없다: /b"), i18n::local_message(wrong));

@@ -120,7 +120,7 @@ const ParameterManager::Entry& ParameterManager::find_entry(const std::string& n
       return value_it->second;
     }
   }
-  throw i18n::ErrorOf<ParameterNotDeclaredError>("%s.%s is not declared", node.c_str(), name.c_str());
+  throw i18n::ErrorOf<ParameterNotDeclaredError>("srf-engine.parameter.is_not_declared", node.c_str(), name.c_str());
 }
 
 bool ParameterManager::read_only(const std::string& node, const std::string& name) const {
@@ -146,22 +146,22 @@ void ParameterManager::set(const std::string& node, const std::string& name, con
     std::lock_guard<std::mutex> lock(mutex_);
     auto node_it = entries_.find(node);
     if (node_it == entries_.end()) {
-      throw i18n::ErrorOf<ParameterNotDeclaredError>("%s.%s is not declared", node.c_str(), name.c_str());
+      throw i18n::ErrorOf<ParameterNotDeclaredError>("srf-engine.parameter.is_not_declared", node.c_str(), name.c_str());
     }
     auto value_it = node_it->second.find(name);
     if (value_it == node_it->second.end()) {
-      throw i18n::ErrorOf<ParameterNotDeclaredError>("%s.%s is not declared", node.c_str(), name.c_str());
+      throw i18n::ErrorOf<ParameterNotDeclaredError>("srf-engine.parameter.is_not_declared", node.c_str(), name.c_str());
     }
     Entry& entry = value_it->second;
     if (entry.read_only) {
-      throw i18n::ErrorOf<ParameterRejectedError>("%s.%s is read-only: it is set when the App starts, restart to change it", node.c_str(), name.c_str());
+      throw i18n::ErrorOf<ParameterRejectedError>("srf-engine.parameter.is_read_only_it_is", node.c_str(), name.c_str());
     }
     if (entry.value.index() != value.index()) {
       const ParamValue shown = secret_parameter(name, entry.value) ? ParamValue(std::string(kHiddenParam)) : value;
-      throw i18n::ErrorOf<ParameterTypeError>("%s.%s is of type %s: %s (%s)%s", node.c_str(), name.c_str(), param_type_name(entry.value).c_str(), param_to_string(shown).c_str(), param_type_name(value).c_str(), param_quote_hint(entry.value, shown).c_str());
+      throw i18n::ErrorOf<ParameterTypeError>("srf-engine.parameter.is_of_type", node.c_str(), name.c_str(), param_type_name(entry.value).c_str(), param_to_string(shown).c_str(), param_type_name(value).c_str(), param_quote_hint(entry.value, shown).c_str());
     }
     if (entry.validator && !entry.validator(value)) {
-      throw i18n::ErrorOf<ParameterRejectedError>("%s.%s refused the value %s", node.c_str(), name.c_str(), param_shown(name, value).c_str());
+      throw i18n::ErrorOf<ParameterRejectedError>("srf-engine.parameter.refused_the_value", node.c_str(), name.c_str(), param_shown(name, value).c_str());
     }
     if (entry.value == value) {
       on_change = entry.on_change;  // Python kros처럼 같은 값이어도 on_change는 부른다 (이벤트는 내지 않는다)

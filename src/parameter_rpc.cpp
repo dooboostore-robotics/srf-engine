@@ -84,7 +84,7 @@ ParamValue param_value_from_message(const msgs::rcl_interfaces::ParameterValue& 
       return value.string_array_value;
     case rcl::ParameterType::NotSet:
     default:
-      throw i18n::ErrorOf<ParameterTypeError>("the ParameterValue has no type");
+      throw i18n::ErrorOf<ParameterTypeError>("srf-engine.parameter_rpc.the_parametervalue_has_no_type");
   }
 }
 

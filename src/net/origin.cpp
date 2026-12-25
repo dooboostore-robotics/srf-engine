@@ -110,7 +110,7 @@ bool AppEntry::matches(std::uint64_t app, const std::string& app_name) const {
 
 namespace {
 AppEntry read_entry(std::string_view text) {
-  if (text.empty()) throw i18n::ErrorOf<std::invalid_argument>("the App selector is empty. A shell and YAML read \"#id\" as a comment, put it in quotes ('#e2a643')");
+  if (text.empty()) throw i18n::ErrorOf<std::invalid_argument>("srf-engine.origin.the_app_selector_is_empty");
   if (auto regex = parse_name_regex(std::string(text), "App selector")) {
     auto shared = std::make_shared<NameRegex>();
     shared->regex = std::move(*regex);
@@ -120,7 +120,7 @@ AppEntry read_entry(std::string_view text) {
   if (mark == std::string_view::npos) return {0, std::string(text), 0, nullptr};
   const std::string_view digits = text.substr(mark + 1);
   if (digits.size() < 6 || digits.size() > 16 || digits.find_first_not_of("0123456789abcdef") != std::string_view::npos) {
-    throw i18n::ErrorOf<std::invalid_argument>("App selector '%s': after '#' comes the start of an id (6 to 16 lowercase hex digits)", std::string(text).c_str());
+    throw i18n::ErrorOf<std::invalid_argument>("srf-engine.origin.app_selector_after_comes_the", std::string(text).c_str());
   }
   std::string padded(digits);
   padded.resize(16, '0');
@@ -201,19 +201,19 @@ void refuse_ambiguous(const AppFilter& to, const std::set<std::uint64_t>& reacha
     std::set<std::uint64_t> found;
     for (const auto id : reachable)
       if (entry.matches(id, app_name(id))) found.insert(id);
-    if (found.size() > 1) throw i18n::ErrorOf<std::invalid_argument>("'%s' fits more than one App: %s. Write more digits of the id", entry_text(entry).c_str(), candidates(found).c_str());
+    if (found.size() > 1) throw i18n::ErrorOf<std::invalid_argument>("srf-engine.origin.fits_more_than_one_app", entry_text(entry).c_str(), candidates(found).c_str());
   }
 }
 void refuse_many(const std::string& service, const AppFilter& to, const std::set<std::uint64_t>& owners) {
-  if (!to.any() && owners.size() > 1) throw i18n::ErrorOf<std::invalid_argument>("more than one App fits '%s' and serves '%s': %s. Choose just one", to_string(to).c_str(), service.c_str(), candidates(owners).c_str());
+  if (!to.any() && owners.size() > 1) throw i18n::ErrorOf<std::invalid_argument>("srf-engine.origin.more_than_one_app_fits", to_string(to).c_str(), service.c_str(), candidates(owners).c_str());
 }
 }  // namespace detail
 
 void check_app_name(std::string_view name) {
   if (name.find('#') != std::string_view::npos) {
-    throw i18n::ErrorOf<std::invalid_argument>("the App name '%s' has a '#', which is kept for choosing an App (\"name#id\")", std::string(name).c_str());
+    throw i18n::ErrorOf<std::invalid_argument>("srf-engine.origin.the_app_name_has_a", std::string(name).c_str());
   }
-  if (name.substr(0, 1) == "/") throw i18n::ErrorOf<std::invalid_argument>("the App name '%s' starts with '/', which is kept for choosing Apps (\"/regex/\")", std::string(name).c_str());
+  if (name.substr(0, 1) == "/") throw i18n::ErrorOf<std::invalid_argument>("srf-engine.origin.the_app_name_starts_with", std::string(name).c_str());
 }
 
 MessageOrigin message_origin() {

@@ -39,8 +39,8 @@ Sessions::Bytes message(Step step, const std::string& text = {}) {
 
 std::optional<std::regex> parse_name_regex(const std::string& text, const std::string& where) {
   if (text.empty() || text.front() != '/') return std::nullopt;
-  if (text.size() < 2 || text.back() != '/') throw i18n::ErrorOf<std::invalid_argument>("%s '%s': a text that starts with '/' is a regex, close it with '/'", where.c_str(), text.c_str());
-  if (text.size() == 2) throw i18n::ErrorOf<std::invalid_argument>("%s '%s': the regex is empty (all Apps: \"/.*/\")", where.c_str(), text.c_str());
+  if (text.size() < 2 || text.back() != '/') throw i18n::ErrorOf<std::invalid_argument>("srf-engine.session.a_text_that_starts_with", where.c_str(), text.c_str());
+  if (text.size() == 2) throw i18n::ErrorOf<std::invalid_argument>("srf-engine.session.the_regex_is_empty_all", where.c_str(), text.c_str());
   auto flags = std::regex::ECMAScript | std::regex::optimize;
 #ifdef __GLIBCXX__
   flags |= std::regex_constants::__polynomial;  // 이름은 상대가 보내는 글이다: "(a+)+b" 같은 regex 에도 지수 시간이 걸리지 않게 (역참조는 오류). libc++ 는 스스로 멈춘다 (error_complexity)
@@ -48,7 +48,7 @@ std::optional<std::regex> parse_name_regex(const std::string& text, const std::s
   try {
     return std::regex(text.substr(1, text.size() - 2), flags);
   } catch (const std::regex_error& error) {
-    throw i18n::ErrorOf<std::invalid_argument>("%s '%s': wrong regex: %s", where.c_str(), text.c_str(), error.what());
+    throw i18n::ErrorOf<std::invalid_argument>("srf-engine.session.wrong_regex", where.c_str(), text.c_str(), error.what());
   }
 }
 
@@ -70,8 +70,8 @@ std::string shown(const std::string& name) {
 Door::Door(const std::vector<PeerClient>& clients) {
   for (const auto& client : clients) {
     const std::string where = "clients[" + std::to_string(lines_.size()) + "]";
-    if (client.names.empty() || std::count(client.names.begin(), client.names.end(), "") != 0) throw i18n::ErrorOf<std::invalid_argument>("%s: a name is empty", where.c_str());
-    if (client.public_keys.empty()) throw i18n::ErrorOf<std::invalid_argument>("%s '%s': the public key is missing", where.c_str(), client.names.front().c_str());
+    if (client.names.empty() || std::count(client.names.begin(), client.names.end(), "") != 0) throw i18n::ErrorOf<std::invalid_argument>("srf-engine.session.a_name_is_empty", where.c_str());
+    if (client.public_keys.empty()) throw i18n::ErrorOf<std::invalid_argument>("srf-engine.session.the_public_key_is_missing", where.c_str(), client.names.front().c_str());
     Line line;
     for (const auto& key : client.public_keys) line.keys.push_back(parse_public_key(key, where + " '" + client.names.front() + "'"));
     for (const auto& name : client.names) {
@@ -79,7 +79,7 @@ Door::Door(const std::vector<PeerClient>& clients) {
       if (line.names.back().regex) continue;
       check_app_name(name);
       if (const std::size_t above = line_of(name); above < lines_.size())
-        throw i18n::ErrorOf<std::invalid_argument>("%s '%s' is never used: '%s' above fits first. Move the exact name up (several keys go on one line)", where.c_str(), name.c_str(), lines_[above].names.front().text.c_str());
+        throw i18n::ErrorOf<std::invalid_argument>("srf-engine.session.is_never_used_above_fits", where.c_str(), name.c_str(), lines_[above].names.front().text.c_str());
     }
     lines_.push_back(std::move(line));
   }

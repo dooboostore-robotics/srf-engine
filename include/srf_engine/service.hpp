@@ -198,7 +198,7 @@ class ServiceRegistry {
     {
       std::lock_guard<std::mutex> lock(state->mutex);
       if (state->stopping) {
-        throw i18n::Error("the ServiceRegistry has shut down");
+        throw i18n::Error("srf-engine.service.the_serviceregistry_has_shut_down");
       }
       if (state->services.count(name) != 0) {
         throw std::runtime_error("service '" + name + "' already has a server");
@@ -241,7 +241,7 @@ class ServiceRegistry {
           response = remote(name, std::type_index(typeid(Req)), &request,
                             std::type_index(typeid(Res)), to);
           if (!response.has_value()) {
-            throw i18n::ErrorOf<ServiceNotFoundError>("no server for service '%s'", name.c_str());
+            throw i18n::ErrorOf<ServiceNotFoundError>("srf-engine.service.no_server_for_service", name.c_str());
           }
         } catch (const ServiceNotFoundError& error) {
           detail::ServiceEventCall::lost(state, name, node, error.what());
@@ -255,7 +255,7 @@ class ServiceRegistry {
         }
         return std::any_cast<Res>(std::move(response));
       }
-      const i18n::ErrorOf<ServiceNotFoundError> error("no server for service '%s'", name.c_str());
+      const i18n::ErrorOf<ServiceNotFoundError> error("srf-engine.service.no_server_for_service", name.c_str());
       detail::ServiceEventCall::lost(state, name, node, error.what());
       throw error;
     }

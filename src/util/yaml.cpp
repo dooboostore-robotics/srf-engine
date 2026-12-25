@@ -65,7 +65,7 @@ Json scalar(const std::string& raw, int line) {
   if (text == "true" || text == "True" || text == "TRUE") return Json(true);
   if (text == "false" || text == "False" || text == "FALSE") return Json(false);
   if (text.front() == '"') {
-    if (text.size() < 2 || text.back() != '"') throw Error(line, i18n::Error("a text is not closed: %s", text.c_str()));
+    if (text.size() < 2 || text.back() != '"') throw Error(line, i18n::Error("srf-engine.yaml.a_text_is_not_closed", text.c_str()));
     std::string out;
     for (std::size_t i = 1; i + 1 < text.size(); ++i) {
       char c = text[i];
@@ -79,11 +79,11 @@ Json scalar(const std::string& raw, int line) {
     return Json(out);
   }
   if (text.front() == '\'') {
-    if (text.size() < 2 || text.back() != '\'') throw Error(line, i18n::Error("a text is not closed: %s", text.c_str()));
+    if (text.size() < 2 || text.back() != '\'') throw Error(line, i18n::Error("srf-engine.yaml.a_text_is_not_closed", text.c_str()));
     return Json(text.substr(1, text.size() - 2));
   }
-  if (text[0] == '|' || text[0] == '>') throw Error(line, i18n::Error("texts over several lines are not supported"));
-  if (text[0] == '&' || text[0] == '*' || text.rfind("!!", 0) == 0) throw Error(line, i18n::Error("anchors, aliases and tags are not supported"));
+  if (text[0] == '|' || text[0] == '>') throw Error(line, i18n::Error("srf-engine.yaml.texts_over_several_lines_are"));
+  if (text[0] == '&' || text[0] == '*' || text.rfind("!!", 0) == 0) throw Error(line, i18n::Error("srf-engine.yaml.anchors_aliases_and_tags_are"));
   // 숫자 (정수·소수·지수)
   char* end = nullptr;
   const double number = std::strtod(text.c_str(), &end);
@@ -109,7 +109,7 @@ class Flow {
 
   void finish() {
     skip();
-    if (i_ != s_.size()) throw Error(line_, i18n::Error("left over after the brackets: %s", s_.substr(i_).c_str()));
+    if (i_ != s_.size()) throw Error(line_, i18n::Error("srf-engine.yaml.left_over_after_the_brackets", s_.substr(i_).c_str()));
   }
 
  private:
@@ -119,7 +119,7 @@ class Flow {
   }
   void expect(char c) {
     skip();
-    if (!at(c)) throw Error(line_, i18n::Error("'%c' is missing: %s", c, s_.c_str()));
+    if (!at(c)) throw Error(line_, i18n::Error("srf-engine.yaml.is_missing", c, s_.c_str()));
     ++i_;
   }
 
@@ -130,7 +130,7 @@ class Flow {
     if (at('"') || at('\'')) {
       const char q = s_[i_++];
       while (i_ < s_.size() && s_[i_] != q) i_ += s_[i_] == '\\' && q == '"' ? 2 : 1;
-      if (i_ >= s_.size()) throw Error(line_, i18n::Error("a text is not closed"));
+      if (i_ >= s_.size()) throw Error(line_, i18n::Error("srf-engine.yaml.a_text_is_not_closed_2"));
       ++i_;
       return scalar(s_.substr(start, i_ - start), line_);
     }
@@ -233,7 +233,7 @@ class Parser {
   Json document(Span& span) {
     if (lines_.empty()) return Json();
     Json out = node(lines_[0].indent, span);
-    if (i_ < lines_.size()) throw Error(lines_[i_].number, i18n::Error("the indent does not fit"));
+    if (i_ < lines_.size()) throw Error(lines_[i_].number, i18n::Error("srf-engine.yaml.the_indent_does_not_fit"));
     return out;
   }
 
@@ -263,9 +263,9 @@ class Parser {
     while (i_ < lines_.size() && lines_[i_].indent == indent && !is_item(lines_[i_].content)) {
       const Line line = lines_[i_];
       const auto colon = key_colon(line.content);
-      if (colon == std::string::npos) throw Error(line.number, i18n::Error("write name: value, with a space after the colon: %s", line.content.c_str()));
+      if (colon == std::string::npos) throw Error(line.number, i18n::Error("srf-engine.yaml.write_name_value_with_a", line.content.c_str()));
       const std::string key = scalar(line.content.substr(0, colon), line.number).as_string();
-      if (out.contains(key)) throw Error(line.number, i18n::Error("the same key twice: %s", key.c_str()));
+      if (out.contains(key)) throw Error(line.number, i18n::Error("srf-engine.yaml.the_same_key_twice", key.c_str()));
       const std::string rest = srf_engine::strings::trim(line.content.substr(colon + 1));
       ++i_;
       const std::size_t after = line.at + colon + 1;
@@ -274,7 +274,7 @@ class Parser {
       out[key] = rest.empty() ? block_after(indent, after, value) : inline_value(line.content.substr(colon + 1), line.number, after, value);
     }
     close(span);
-    if (i_ < lines_.size() && lines_[i_].indent > indent) throw Error(lines_[i_].number, i18n::Error("the indent does not fit"));
+    if (i_ < lines_.size() && lines_[i_].indent > indent) throw Error(lines_[i_].number, i18n::Error("srf-engine.yaml.the_indent_does_not_fit"));
     return out;
   }
 
@@ -323,11 +323,11 @@ Json parse_spans(std::string_view text, Span& span) {
     if (!raw.empty() && raw.back() == '\r') raw.pop_back();
     if (raw.rfind("---", 0) == 0 || raw.rfind("...", 0) == 0) {
       if (lines.empty()) continue;  // 문서 시작 표시는 허용
-      throw Error(number, i18n::Error("several documents are not supported"));
+      throw Error(number, i18n::Error("srf-engine.yaml.several_documents_are_not_supported"));
     }
     if (raw.find('\t') != std::string::npos && raw.find_first_not_of(" \t") != std::string::npos &&
         raw.find('\t') < raw.find_first_not_of(" \t")) {
-      throw Error(number, i18n::Error("a tab cannot indent"));
+      throw Error(number, i18n::Error("srf-engine.yaml.a_tab_cannot_indent"));
     }
     const std::string body = strip_comment(raw);
     const auto first = body.find_first_not_of(' ');
@@ -356,8 +356,8 @@ std::string resolve_path(const std::string& value, const std::string& file, cons
   std::string known;
   for (const auto& [name, folder] : packages) known += " " + name;
   const std::string at = file + (found ? ":" + std::to_string(found) : std::string());
-  if (known.empty()) throw i18n::Error("%s: unknown package: %s (the App gives no packages)", at.c_str(), value.c_str());
-  throw i18n::Error("%s: unknown package: %s (known:%s)", at.c_str(), value.c_str(), known.c_str());
+  if (known.empty()) throw i18n::Error("srf-engine.yaml.unknown_package_the_app_gives", at.c_str(), value.c_str());
+  throw i18n::Error("srf-engine.yaml.unknown_package_known", at.c_str(), value.c_str(), known.c_str());
 }
 
 namespace {
@@ -380,7 +380,7 @@ Json read_file(const std::string& path, const std::string& canonical, const std:
   for (const auto& [name, text] : texts)
     if (std::filesystem::weakly_canonical(name).string() == canonical) return parse_file(path, text);
   std::ifstream file(path);
-  if (!file) throw i18n::Error("cannot open the yaml: %s", (chain(stack) + path).c_str());
+  if (!file) throw i18n::Error("srf-engine.yaml.cannot_open_the_yaml", (chain(stack) + path).c_str());
   std::stringstream text;
   text << file.rdbuf();
   return parse_file(path, text.str());
@@ -410,7 +410,7 @@ Json resolve_extends(const Json& node, const std::filesystem::path& path, std::v
 Json load_extends(const std::filesystem::path& path, std::vector<std::string>& stack, const Sources& sources) {
   const std::string canonical = std::filesystem::weakly_canonical(path).string();
   if (std::find(stack.begin(), stack.end(), canonical) != stack.end()) {
-    throw i18n::Error("yaml extends goes in a circle: %s", (chain(stack) + canonical).c_str());
+    throw i18n::Error("srf-engine.yaml.yaml_extends_goes_in_a", (chain(stack) + canonical).c_str());
   }
   Json doc = read_file(path.string(), canonical, stack, sources.texts);
   if (sources.each_file) sources.each_file(doc, path.string());
@@ -439,7 +439,7 @@ Json resolve_extends(const Json& node, const std::filesystem::path& path, std::v
   if (extends.is_string()) bases.push_back(extends.as_string());
   else if (extends.is_array()) for (const auto& item : extends.as_array()) bases.push_back(item.as_string());
   if (bases.empty() || std::find(bases.begin(), bases.end(), "") != bases.end())
-    throw i18n::Error("%s: extends takes a path or a list of paths", path.string().c_str());
+    throw i18n::Error("srf-engine.yaml.extends_takes_a_path_or", path.string().c_str());
   Json merged = Json::object();
   for (const auto& base : bases) merged = merge(merged, load_extends(resolve_path(base, path.string(), sources.packages), stack, sources));
   return merge(merged, own);
@@ -733,12 +733,12 @@ void write(const std::string& text, const std::string& path) {
   const std::string temp = path + ".tmp";
   {
     std::ofstream file(temp);
-    if (!file) throw i18n::Error("cannot write the yaml: %s", temp.c_str());
+    if (!file) throw i18n::Error("srf-engine.yaml.cannot_write_the_yaml", temp.c_str());
     file << text << std::flush;
-    if (!file) throw i18n::Error("cannot write the yaml: %s", temp.c_str());
+    if (!file) throw i18n::Error("srf-engine.yaml.cannot_write_the_yaml", temp.c_str());
   }
   std::filesystem::rename(temp, target, ec);
-  if (ec) throw i18n::Error("cannot rename the yaml: %s (%s)", path.c_str(), ec.message().c_str());
+  if (ec) throw i18n::Error("srf-engine.yaml.cannot_rename_the_yaml", path.c_str(), ec.message().c_str());
 }
 
 }  // namespace
@@ -756,7 +756,7 @@ std::string update(const std::string& text, const Json& value) {
     for (const char c : out) lines += c == '\n' && (lines.empty() || lines.back() != '\r') ? "\r\n" : std::string(1, c);
     out = lines;
   }
-  if (!same(parse(out), value)) throw i18n::Error("yaml: the edited text reads back with other values (the file was not touched)");
+  if (!same(parse(out), value)) throw i18n::Error("srf-engine.yaml.yaml_the_edited_text_reads");
   return out;
 }
 
@@ -772,7 +772,7 @@ void save_update(const Json& value, const std::string& path, const std::string& 
   if (!opened.empty() && std::filesystem::exists(opened)) {
     std::ifstream file(opened);
     text << file.rdbuf();
-    if (!file) throw i18n::Error("cannot open the yaml: %s", opened.c_str());
+    if (!file) throw i18n::Error("srf-engine.yaml.cannot_open_the_yaml", opened.c_str());
   }
   const std::string now = update(text.str(), value);
   std::error_code ec;
@@ -788,10 +788,10 @@ Json moved(const Json& document, const std::vector<std::string>& from, const std
     for (const auto& key : path) out += (out.empty() ? "" : ".") + key;
     return out;
   };
-  if (from.empty() || to.empty()) throw i18n::Error("yaml: the field to move is empty");
-  if (to.size() >= from.size() && std::equal(from.begin(), from.end(), to.begin())) throw i18n::Error("yaml: a field cannot move onto or into itself: %s → %s", words(from).c_str(), words(to).c_str());
+  if (from.empty() || to.empty()) throw i18n::Error("srf-engine.yaml.yaml_the_field_to_move");
+  if (to.size() >= from.size() && std::equal(from.begin(), from.end(), to.begin())) throw i18n::Error("srf-engine.yaml.yaml_a_field_cannot_move", words(from).c_str(), words(to).c_str());
   const std::function<Json(const Json&, std::size_t)> cut = [&](const Json& node, std::size_t depth) {
-    if (!node.is_object() || !node.contains(from[depth])) throw i18n::Error("yaml: no such field to move: %s", words(from).c_str());
+    if (!node.is_object() || !node.contains(from[depth])) throw i18n::Error("srf-engine.yaml.yaml_no_such_field_to", words(from).c_str());
     Json out = Json::object();
     for (const auto& [key, item] : node.as_object())
       if (key != from[depth]) out[key] = item;
@@ -804,9 +804,9 @@ Json moved(const Json& document, const std::vector<std::string>& from, const std
   for (std::size_t i = 0; i + 1 < to.size(); ++i) {
     at = &(*at)[to[i]];
     if (at->is_null()) *at = Json::object();
-    if (!at->is_object()) throw i18n::Error("yaml: a field moves only into a map: %s", words(to).c_str());
+    if (!at->is_object()) throw i18n::Error("srf-engine.yaml.yaml_a_field_moves_only", words(to).c_str());
   }
-  if (at->contains(to.back())) throw i18n::Error("yaml: the name is taken: %s", words(to).c_str());
+  if (at->contains(to.back())) throw i18n::Error("srf-engine.yaml.yaml_the_name_is_taken", words(to).c_str());
   (*at)[to.back()] = value;
   return out;
 }

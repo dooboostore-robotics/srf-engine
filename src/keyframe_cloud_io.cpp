@@ -131,8 +131,8 @@ std::vector<KeyframeCloud> split_keyframe_cloud(const msgs::PointCloud2& cloud, 
 
 PackedKeyframeCloud pack_keyframe_cloud(const KeyframeCloud& cloud) {
   const std::size_t n = cloud.points.size();
-  if (cloud.colors.size() != n) throw i18n::ErrorOf<std::invalid_argument>("pack_keyframe_cloud: the numbers of points and colors differ");
-  if (kBodyHead + n * kPointBytes > kMaxBody) throw i18n::ErrorOf<std::invalid_argument>("pack_keyframe_cloud: too many points (%zu)", n);
+  if (cloud.colors.size() != n) throw i18n::ErrorOf<std::invalid_argument>("srf-engine.keyframe_cloud_io.pack_keyframe_cloud_the_numbers");
+  if (kBodyHead + n * kPointBytes > kMaxBody) throw i18n::ErrorOf<std::invalid_argument>("srf-engine.keyframe_cloud_io.pack_keyframe_cloud_too_many", n);
   float far = 0.0F;
   for (const auto& p : cloud.points)
     for (const float v : p) far = std::max(far, std::abs(v));
@@ -168,14 +168,14 @@ KeyframeCloud unpack_keyframe_cloud(const PackedKeyframeCloud& cloud) {
   KeyframeCloud out;
   out.stamp = cloud.stamp, out.map_from_sensor = cloud.map_from_sensor;
   const unsigned long long size = ZSTD_getFrameContentSize(cloud.body->data(), cloud.body->size());  // 모름 · 오류는 아주 큰 수다
-  if (size < kBodyHead || size > kMaxBody) broken(i18n::Error("the body has a wrong size"));
+  if (size < kBodyHead || size > kMaxBody) broken(i18n::Error("srf-engine.keyframe_cloud_io.the_body_has_a_wrong"));
   std::vector<std::uint8_t> raw(static_cast<std::size_t>(size));
-  if (ZSTD_decompress(raw.data(), raw.size(), cloud.body->data(), cloud.body->size()) != size) broken(i18n::Error("the body is damaged"));  // 체크섬도 여기서 본다
+  if (ZSTD_decompress(raw.data(), raw.size(), cloud.body->data(), cloud.body->size()) != size) broken(i18n::Error("srf-engine.keyframe_cloud_io.the_body_is_damaged"));  // 체크섬도 여기서 본다
   net::RpcReader b(raw.data(), kBodyHead);
   out.angle_step = b.f32();
   const float unit = b.f32();
   const std::size_t n = b.u32();
-  if (raw.size() != kBodyHead + n * kPointBytes || !(out.angle_step >= 0.0F && out.angle_step < 10.0F) || !(unit > 0.0F && unit < 1.0F)) broken(i18n::Error("the body has a wrong shape"));
+  if (raw.size() != kBodyHead + n * kPointBytes || !(out.angle_step >= 0.0F && out.angle_step < 10.0F) || !(unit > 0.0F && unit < 1.0F)) broken(i18n::Error("srf-engine.keyframe_cloud_io.the_body_has_a_wrong_2"));
   out.points.resize(n), out.colors.resize(n);
   const std::uint8_t* plane = raw.data() + kBodyHead;
   for (std::size_t k = 0; k < 3; ++k, plane += 2 * n) {
@@ -224,9 +224,9 @@ void KeyframeCloudReader::feed(const std::uint8_t* data, std::size_t size) {
 std::optional<KeyframeCloud> KeyframeCloudReader::next() {
   if (!headed_) {
     if (buffer_.size() < kFileHead) return std::nullopt;
-    if (std::memcmp(buffer_.data(), kMagic, 8) != 0) broken(i18n::Error("not a file of this format"));
+    if (std::memcmp(buffer_.data(), kMagic, 8) != 0) broken(i18n::Error("srf-engine.keyframe_cloud_io.not_a_file_of_this"));
     net::RpcReader head(buffer_.data() + 8, 8);
-    if (const auto version = head.u32(); version != kVersion) broken(i18n::Error("version %u is unknown (known: %u)", version, kVersion));
+    if (const auto version = head.u32(); version != kVersion) broken(i18n::Error("srf-engine.keyframe_cloud_io.version_is_unknown_known", version, kVersion));
     total_ = head.u32(), headed_ = true, at_ = kFileHead;
   }
   if (read_ == total_ || buffer_.size() - at_ < kShotHead) return std::nullopt;
@@ -235,9 +235,9 @@ std::optional<KeyframeCloud> KeyframeCloudReader::next() {
   double v[8];
   r.f64s(v, 8);
   const std::size_t packed = r.u32();
-  if (r.u32() != crc(shot, kPoseHead)) broken(i18n::Error("the head of shot %zu is damaged", static_cast<std::size_t>(read_)));
+  if (r.u32() != crc(shot, kPoseHead)) broken(i18n::Error("srf-engine.keyframe_cloud_io.the_head_of_shot_is", static_cast<std::size_t>(read_)));
   const double norm = std::sqrt(v[4] * v[4] + v[5] * v[5] + v[6] * v[6] + v[7] * v[7]);
-  if (!std::all_of(v, v + 8, [](double x) { return std::isfinite(x); }) || std::abs(norm - 1.0) > 0.01 || packed > kMaxBody) broken(i18n::Error("the pose or size of shot %zu is wrong", static_cast<std::size_t>(read_)));
+  if (!std::all_of(v, v + 8, [](double x) { return std::isfinite(x); }) || std::abs(norm - 1.0) > 0.01 || packed > kMaxBody) broken(i18n::Error("srf-engine.keyframe_cloud_io.the_pose_or_size_of", static_cast<std::size_t>(read_)));
   const msgs::Transform pose{{v[1], v[2], v[3]}, {v[4], v[5], v[6], v[7]}};
   if (buffer_.size() - at_ - kShotHead < packed) return std::nullopt;
 
@@ -248,7 +248,7 @@ std::optional<KeyframeCloud> KeyframeCloudReader::next() {
 
 bool read_keyframe_clouds(const std::string& path, const std::function<bool(KeyframeCloud&&, std::size_t total)>& each) {
   std::ifstream in(path, std::ios::binary);
-  if (!in) broken(i18n::Error("cannot open: %s", path.c_str()));
+  if (!in) broken(i18n::Error("srf-engine.keyframe_cloud_io.cannot_open", path.c_str()));
   KeyframeCloudReader reader;
   std::vector<char> part(std::size_t{1} << 20);
   while (in) {
@@ -257,7 +257,7 @@ bool read_keyframe_clouds(const std::string& path, const std::function<bool(Keyf
     while (auto cloud = reader.next())
       if (!each(std::move(*cloud), reader.total())) return false;
   }
-  if (!reader.done()) broken(i18n::Error("the file ends too early: %s", path.c_str()));
+  if (!reader.done()) broken(i18n::Error("srf-engine.keyframe_cloud_io.the_file_ends_too_early", path.c_str()));
   return true;
 }
 

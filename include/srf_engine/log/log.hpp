@@ -63,10 +63,10 @@ void write_console(LogLevel level, std::string_view name, std::string_view messa
 //   srf_engine::system_log(srf_engine::LogLevel::Warn, "srf.net", "잘못된 주소: %s", text.c_str());
 template <class... Args>
 void system_log(LogLevel level, std::string_view name, const char* format, Args&&... args) {
-  write_console(level, name, detail::format_printf(i18n::tr(format), std::forward<Args>(args)...));
+  write_console(level, name, detail::format_printf(format, std::forward<Args>(args)...));
 }
 
-// 노드의 로거: 콘솔 (i18n 의 언어로) 과 rosout 토픽 (늘 원문) 으로 같이 내보낸다. 수준 미만은 어디에도 나가지 않는다.
+// 노드의 로거: 콘솔과 rosout 토픽으로 같이 내보낸다. 수준 미만은 어디에도 나가지 않는다.
 // 메시지는 printf 형식이다: logger.info("v=%.2f", v). (std::string을 넘길 때는 .c_str()을 쓴다)
 //   logger.warn_throttle(1.0, "battery %.1fV", v);   // 같은 자리에서 1초에 한 번만
 //   logger.info_once("ready");                        // 같은 자리에서 처음 한 번만
@@ -154,9 +154,8 @@ class NodeLogger {
 
   template <class... Args>
   void put(LogLevel level, const LogFormat& format, const Args&... args) {
-    const char* local = i18n::tr(format.text);
     std::string message = detail::format_printf(format.text, args...);
-    write_console(level, name_, local == format.text ? message : detail::format_printf(local, args...));
+    write_console(level, name_, message);
     publish(level, std::move(message), format.location);
   }
 

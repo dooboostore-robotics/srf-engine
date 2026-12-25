@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdarg>
 #include <filesystem>
 #include <functional>
 
@@ -49,7 +48,7 @@ void check_removed(const ConfigNode& node, const Json& origin, const std::vector
     const Json& from = origin[key];
     if (std::find(removable.begin(), removable.end(), key) != removable.end())
       for (const auto& [name, entry] : value.as_object())
-        if (entry.is_null() && !from[kDefined].contains(name)) child.fail(name, "the inherited files have no such name to remove");
+        if (entry.is_null() && !from[kDefined].contains(name)) child.fail(name, "srf-engine.config_file.the_inherited_files_have_no");
     check_removed(child, from, removable);
   }
 }
@@ -62,14 +61,6 @@ std::vector<std::string> texts(const Json& value) {
 }
 }  // namespace
 
-void ConfigNode::fail(const std::string& key, const char* format, ...) const {
-  va_list args;
-  va_start(args, format);
-  i18n::Both why = i18n::both(format, args);
-  va_end(args);
-  fail(key, i18n::Error(std::move(why)));
-}
-
 void ConfigNode::fail(const std::string& key, const std::exception& error) const {
   const std::string from = file(key), where = name_.empty() ? key : key.empty() ? name_ : name_ + "." + key;
   const std::string at = (from.empty() ? std::string() : from + ": ") + (where.empty() ? std::string() : where + ": ");
@@ -81,8 +72,8 @@ void ConfigNode::only(const std::vector<std::string>& known) const {
     if (value.is_null() || std::find(known.begin(), known.end(), key) != known.end()) continue;
     std::string names;
     for (const auto& name : known) names += " " + name;
-    if (const std::string near = strings::closest(key, known); !near.empty()) fail(key, "unknown field, did you mean %s? (known:%s)", near.c_str(), names.c_str());
-    fail(key, "unknown field (known:%s)", names.c_str());
+    if (const std::string near = strings::closest(key, known); !near.empty()) fail(key, "srf-engine.config_file.unknown_field_did_you_mean", near.c_str(), names.c_str());
+    fail(key, "srf-engine.config_file.unknown_field_known", names.c_str());
   }
 }
 
@@ -90,19 +81,19 @@ bool ConfigNode::has(const std::string& key) const { return value_.contains(key)
 
 std::optional<double> ConfigNode::number(const std::string& key) const {
   if (!has(key)) return std::nullopt;
-  if (!value_[key].is_number() || !std::isfinite(value_[key].as_double())) fail(key, "takes a number: %s", value_[key].dump().c_str());
+  if (!value_[key].is_number() || !std::isfinite(value_[key].as_double())) fail(key, "srf-engine.config_file.takes_a_number", value_[key].dump().c_str());
   return value_[key].as_double();
 }
 
 std::optional<bool> ConfigNode::flag(const std::string& key) const {
   if (!has(key)) return std::nullopt;
-  if (!value_[key].is_bool()) fail(key, "takes true or false");
+  if (!value_[key].is_bool()) fail(key, "srf-engine.config_file.takes_true_or_false");
   return value_[key].as_bool();
 }
 
 std::optional<std::string> ConfigNode::text(const std::string& key) const {
   if (!has(key)) return std::nullopt;
-  if (!value_[key].is_string() || value_[key].as_string().empty()) fail(key, "takes a text");
+  if (!value_[key].is_string() || value_[key].as_string().empty()) fail(key, "srf-engine.config_file.takes_a_text");
   return value_[key].as_string();
 }
 
@@ -112,13 +103,13 @@ std::optional<std::vector<double>> ConfigNode::numbers(const std::string& key, s
   if (value_[key].is_array())
     for (const auto& item : value_[key].as_array())
       if (item.is_number() && std::isfinite(item.as_double())) out.push_back(item.as_double());
-  if (out.size() != count || value_[key].as_array().size() != count) fail(key, "takes a list of %zu numbers: %s", count, value_[key].dump().c_str());
+  if (out.size() != count || value_[key].as_array().size() != count) fail(key, "srf-engine.config_file.takes_a_list_of_numbers", count, value_[key].dump().c_str());
   return out;
 }
 
 ConfigNode ConfigNode::map(const std::string& key) const {
   if (!has(key)) return {Json::object(), Json(), name_.empty() ? key : name_ + "." + key};
-  if (!value_[key].is_object()) fail(key, "takes fields {name: value, …}: %s", value_[key].dump().c_str());
+  if (!value_[key].is_object()) fail(key, "srf-engine.config_file.takes_fields_name_value", value_[key].dump().c_str());
   return {value_[key], origin_.contains(key) ? origin_[key] : Json(), name_.empty() ? key : name_ + "." + key};
 }
 
@@ -150,13 +141,13 @@ std::vector<std::string> ConfigNode::inherited() const {
 
 ConfigNode load_config_file(const std::string& path, const ConfigFileOptions& options) {
   const Json value = yaml::load(path, options.packages, [&](Json& document, const std::string& file) {
-    if (!document.is_object()) throw i18n::Error("%s: the file takes fields, name: value", file.c_str());
+    if (!document.is_object()) throw i18n::Error("srf-engine.config_file.the_file_takes_fields_name", file.c_str());
     document = each_value(document, [&](const std::string& key, const Json& entry) {
       const bool extends = is_extends(key, entry);
       if (!extends && (options.paths.count(key) == 0 || !entry.is_string())) return entry;
       for (const auto& text : texts(entry))
         if (std::filesystem::path(text).is_absolute() || text.rfind("file://", 0) == 0)
-          throw i18n::Error("%s: %s: absolute paths are not taken: %s (write a path relative to this file or package://<name>/…, with the folder of the name under packages in app.yaml)", file.c_str(), key.c_str(), text.c_str());
+          throw i18n::Error("srf-engine.config_file.absolute_paths_are_not_taken", file.c_str(), key.c_str(), text.c_str());
       return extends ? entry : Json(std::filesystem::absolute(yaml::resolve_path(entry.as_string(), file, options.packages)).lexically_normal().string());
     });
   }, options.texts);

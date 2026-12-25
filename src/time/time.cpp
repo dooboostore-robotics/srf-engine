@@ -37,7 +37,7 @@ void SimulatedTimeSource::set(double time) {
   {
     std::lock_guard<std::mutex> lock(mutex_);
     if (time < time_) {
-      throw i18n::ErrorOf<std::invalid_argument>("simulation time cannot go back");
+      throw i18n::ErrorOf<std::invalid_argument>("srf-engine.time.simulation_time_cannot_go_back");
     }
     time_ = time;
     listeners = listeners_;

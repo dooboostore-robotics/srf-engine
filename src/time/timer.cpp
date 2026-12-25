@@ -220,7 +220,7 @@ TimerManager::~TimerManager() { shutdown(); }
 Timer TimerManager::create(double period, std::function<void()> callback, std::string name,
                            std::shared_ptr<Strand> strand) {
   if (!(period > 0.0)) {
-    throw i18n::ErrorOf<std::invalid_argument>("a timer period must be more than 0");
+    throw i18n::ErrorOf<std::invalid_argument>("srf-engine.timer.a_timer_period_must_be");
   }
   auto timer = std::make_shared<detail::TimerState>();
   timer->period = period;
@@ -230,7 +230,7 @@ Timer TimerManager::create(double period, std::function<void()> callback, std::s
   {
     std::lock_guard<std::mutex> lock(state_->mutex);
     if (state_->stopping) {
-      throw i18n::Error("the timer manager has shut down");
+      throw i18n::Error("srf-engine.timer.the_timer_manager_has_shut");
     }
     timer->id = state_->next_id++;
     timer->next_due = time_source_.monotonic() + period;

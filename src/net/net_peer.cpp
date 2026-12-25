@@ -1152,7 +1152,7 @@ struct PeerNetwork::Impl {
     server->address = given.address;
     if (!parse_endpoint(given.address, server->host, server->port) ||
         std::any_of(given.address.begin(), given.address.end(), [](unsigned char c) { return c <= ' ' || c == 0x7f; }))
-      throw i18n::ErrorOf<std::invalid_argument>("wrong address (HOST:PORT)");
+      throw i18n::ErrorOf<std::invalid_argument>("srf-engine.common.wrong_address_host_port");
     check_security_said(!given.public_key.empty());
     if (options.security_on()) {
       server->key = parse_public_key(given.public_key, "서버 " + given.address);

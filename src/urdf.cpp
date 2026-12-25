@@ -27,7 +27,7 @@ void skip_space(std::string_view text, std::size_t& pos) {
 void skip_comment(std::string_view text, std::size_t& pos) {
   const std::size_t end = text.find("-->", pos + 4);
   if (end == std::string_view::npos) {
-    throw i18n::ErrorOf<UrdfError>("XML: a comment is not closed");
+    throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.xml_a_comment_is_not");
   }
   pos = end + 3;
 }
@@ -35,7 +35,7 @@ void skip_comment(std::string_view text, std::size_t& pos) {
 void skip_until(std::string_view text, std::size_t& pos, std::string_view terminator, const char* what) {
   const std::size_t end = text.find(terminator, pos);
   if (end == std::string_view::npos) {
-    throw i18n::ErrorOf<UrdfError>("XML: not closed: %s", what);
+    throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.xml_not_closed", what);
   }
   pos = end + terminator.size();
 }
@@ -82,7 +82,7 @@ std::string parse_name(std::string_view text, std::size_t& pos) {
     ++pos;
   }
   if (pos == start) {
-    throw i18n::ErrorOf<UrdfError>("XML: a tag has no name");
+    throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.xml_a_tag_has_no");
   }
   return std::string(text.substr(start, pos - start));
 }
@@ -117,11 +117,11 @@ XmlNode parse_xml(std::string_view text) {
       const std::string name = parse_name(text, pos);
       skip_space(text, pos);
       if (pos >= text.size() || text[pos] != '>') {
-        throw i18n::ErrorOf<UrdfError>("XML: wrong closing tag: %s", name.c_str());
+        throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.xml_wrong_closing_tag", name.c_str());
       }
       ++pos;
       if (stack.size() <= 1 || stack.back()->name != name) {
-        throw i18n::ErrorOf<UrdfError>("XML: tags do not match: %s", name.c_str());
+        throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.xml_tags_do_not_match", name.c_str());
       }
       stack.pop_back();
       continue;
@@ -162,7 +162,7 @@ XmlNode parse_xml(std::string_view text) {
         ++pos;
         skip_space(text, pos);
         if (pos >= text.size() || (text[pos] != '"' && text[pos] != '\'')) {
-          throw i18n::ErrorOf<UrdfError>("XML: the value does not start with a quote: %s.%s", name.c_str(), key.c_str());
+          throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.xml_the_value_does_not", name.c_str(), key.c_str());
         }
         const char quote = text[pos++];
         const std::size_t value_start = pos;
@@ -170,7 +170,7 @@ XmlNode parse_xml(std::string_view text) {
           ++pos;
         }
         if (pos >= text.size()) {
-          throw i18n::ErrorOf<UrdfError>("XML: the value is not closed: %s.%s", name.c_str(), key.c_str());
+          throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.xml_the_value_is_not", name.c_str(), key.c_str());
         }
         value = decode_entities(text.substr(value_start, pos - value_start));
         ++pos;
@@ -188,10 +188,10 @@ XmlNode parse_xml(std::string_view text) {
     }
   }
   if (stack.size() != 1) {
-    throw i18n::ErrorOf<UrdfError>("XML: the tag is not closed: %s", stack.back()->name.c_str());
+    throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.xml_the_tag_is_not", stack.back()->name.c_str());
   }
   if (document.children.size() != 1) {
-    throw i18n::ErrorOf<UrdfError>("XML: there must be exactly one top element");
+    throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.xml_there_must_be_exactly");
   }
   XmlNode root = std::move(*document.children.front());
   return root;
@@ -221,7 +221,7 @@ const std::string& attribute(const XmlNode& node, const std::string& name, bool 
   auto it = node.attributes.find(name);
   if (it == node.attributes.end()) {
     if (required) {
-      throw i18n::ErrorOf<UrdfError>("<%s> has no attribute %s", node.name.c_str(), name.c_str());
+      throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.has_no_attribute", node.name.c_str(), name.c_str());
     }
     return empty;
   }
@@ -235,23 +235,23 @@ std::array<double, 3> floats3(const std::string& text, const std::array<double, 
   std::istringstream stream(text);
   std::array<double, 3> result{};
   if (!(stream >> result[0] >> result[1] >> result[2])) {
-    throw i18n::ErrorOf<UrdfError>("%s: not three numbers: %s", where.c_str(), text.c_str());
+    throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.not_three_numbers", where.c_str(), text.c_str());
   }
   std::string extra;
   if (stream >> extra) {
-    throw i18n::ErrorOf<UrdfError>("%s: too many numbers: %s", where.c_str(), text.c_str());
+    throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.too_many_numbers", where.c_str(), text.c_str());
   }
   return result;
 }
 
 double number(const std::string& text, const std::string& where) {
   if (text.empty()) {
-    throw i18n::ErrorOf<UrdfError>("%s: no value", where.c_str());
+    throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.no_value", where.c_str());
   }
   char* end = nullptr;
   const double value = std::strtod(text.c_str(), &end);
   if (end == text.c_str() || *end != '\0') {
-    throw i18n::ErrorOf<UrdfError>("%s: not a number: %s", where.c_str(), text.c_str());
+    throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.not_a_number", where.c_str(), text.c_str());
   }
   return value;
 }
@@ -309,7 +309,7 @@ UrdfRobot parse_urdf(std::string_view text, const std::map<std::string, std::str
   }
   const XmlNode root = parse_xml(source);
   if (root.name != "robot") {
-    throw i18n::ErrorOf<UrdfError>("the top tag is not <robot>: <%s>", root.name.c_str());
+    throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.the_top_tag_is_not", root.name.c_str());
   }
 
   UrdfRobot robot;
@@ -327,7 +327,7 @@ UrdfRobot parse_urdf(std::string_view text, const std::map<std::string, std::str
       const std::string text_value = attribute(*color, "rgba");
       std::istringstream stream(text_value);
       if (!(stream >> rgba[0] >> rgba[1] >> rgba[2] >> rgba[3])) {
-        throw i18n::ErrorOf<UrdfError>("material %s: cannot read the color rgba: %s", name.c_str(), text_value.c_str());
+        throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.material_cannot_read_the_color", name.c_str(), text_value.c_str());
       }
     }
     if (overwrite) {
@@ -350,10 +350,10 @@ UrdfRobot parse_urdf(std::string_view text, const std::map<std::string, std::str
   for (const XmlNode* link : children(root, "link")) {
     const std::string name = attribute(*link, "name");
     if (name.empty()) {
-      throw i18n::ErrorOf<UrdfError>("a <link> has no name");
+      throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.a_link_has_no_name");
     }
     if (robot.find_link(name) != nullptr) {
-      throw i18n::ErrorOf<UrdfError>("two links have the same name: %s", name.c_str());
+      throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.two_links_have_the_same", name.c_str());
     }
     UrdfLink parsed;
     parsed.name = name;
@@ -369,24 +369,24 @@ UrdfRobot parse_urdf(std::string_view text, const std::map<std::string, std::str
     parsed.name = attribute(*joint, "name");
     parsed.type = attribute(*joint, "type");
     if (parsed.name.empty()) {
-      throw i18n::ErrorOf<UrdfError>("a <joint> has no name");
+      throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.a_joint_has_no_name");
     }
     bool known_type = false;
     for (const char* type : joint_types) {
       known_type = known_type || parsed.type == type;
     }
     if (!known_type) {
-      throw i18n::ErrorOf<UrdfError>("joint %s: wrong type: %s", parsed.name.c_str(), parsed.type.c_str());
+      throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.joint_wrong_type", parsed.name.c_str(), parsed.type.c_str());
     }
     const XmlNode* parent = child(*joint, "parent");
     const XmlNode* child_link = child(*joint, "child");
     if (parent == nullptr || child_link == nullptr) {
-      throw i18n::ErrorOf<UrdfError>("joint %s: no <parent> or <child>", parsed.name.c_str());
+      throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.joint_no_parent_or_child", parsed.name.c_str());
     }
     parsed.parent = attribute(*parent, "link");
     parsed.child = attribute(*child_link, "link");
     if (parsed.parent.empty() || parsed.child.empty()) {
-      throw i18n::ErrorOf<UrdfError>("joint %s: no parent link or child link", parsed.name.c_str());
+      throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.joint_no_parent_link_or", parsed.name.c_str());
     }
     if (const XmlNode* origin = child(*joint, "origin"); origin != nullptr) {
       parsed.xyz = floats3(attribute(*origin, "xyz"), {0.0, 0.0, 0.0}, "joint " + parsed.name + " origin xyz");
@@ -412,22 +412,22 @@ UrdfRobot parse_urdf(std::string_view text, const std::map<std::string, std::str
   }
 
   if (robot.links.empty()) {
-    throw i18n::ErrorOf<UrdfError>("there is no <link>");
+    throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.there_is_no_link");
   }
   std::map<std::string, std::string> parent_of;
   std::set<std::string> joint_names;
   for (const auto& joint : robot.joints) {
     if (!joint_names.insert(joint.name).second) {
-      throw i18n::ErrorOf<UrdfError>("two joints have the same name: %s", joint.name.c_str());
+      throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.two_joints_have_the_same", joint.name.c_str());
     }
     if (robot.find_link(joint.parent) == nullptr) {
-      throw i18n::ErrorOf<UrdfError>("joint %s points to a missing link: %s", joint.name.c_str(), joint.parent.c_str());
+      throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.joint_points_to_a_missing", joint.name.c_str(), joint.parent.c_str());
     }
     if (robot.find_link(joint.child) == nullptr) {
-      throw i18n::ErrorOf<UrdfError>("joint %s points to a missing link: %s", joint.name.c_str(), joint.child.c_str());
+      throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.joint_points_to_a_missing", joint.name.c_str(), joint.child.c_str());
     }
     if (parent_of.count(joint.child) != 0) {
-      throw i18n::ErrorOf<UrdfError>("link %s has more than one parent", joint.child.c_str());
+      throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.link_has_more_than_one", joint.child.c_str());
     }
     parent_of[joint.child] = joint.parent;
   }
@@ -438,7 +438,7 @@ UrdfRobot parse_urdf(std::string_view text, const std::map<std::string, std::str
     }
   }
   if (roots.size() != 1) {
-    throw i18n::ErrorOf<UrdfError>("there must be exactly one root link (a link without a parent)");
+    throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.there_must_be_exactly_one");
   }
   robot.root = roots.front();
   for (const auto& link : robot.links) {
@@ -447,19 +447,19 @@ UrdfRobot parse_urdf(std::string_view text, const std::map<std::string, std::str
     while (parent_of.count(node) != 0) {
       node = parent_of[node];
       if (++hops > robot.links.size()) {
-        throw i18n::ErrorOf<UrdfError>("link %s: the joints go in a circle", link.name.c_str());
+        throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.link_the_joints_go_in", link.name.c_str());
       }
     }
     if (node != robot.root) {
-      throw i18n::ErrorOf<UrdfError>("link %s is not connected to the root %s", link.name.c_str(), robot.root.c_str());
+      throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.link_is_not_connected_to", link.name.c_str(), robot.root.c_str());
     }
     if (link.name.find("${") != std::string::npos) {
-      throw i18n::ErrorOf<UrdfError>("a name still holds an xacro expression: %s", link.name.c_str());
+      throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.a_name_still_holds_an", link.name.c_str());
     }
   }
   for (const auto& joint : robot.joints) {
     if (joint.name.find("${") != std::string::npos) {
-      throw i18n::ErrorOf<UrdfError>("a name still holds an xacro expression: %s", joint.name.c_str());
+      throw i18n::ErrorOf<UrdfError>("srf-engine.urdf.a_name_still_holds_an", joint.name.c_str());
     }
   }
   return robot;

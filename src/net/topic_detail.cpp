@@ -95,7 +95,7 @@ TopicDetail topic_detail(Context& context, const std::string& topic) {
       try {
         // App 을 짚는다 — 안 짚으면 지금 스레드의 대상 (viz 가 보는 로봇) 에게만 물어 다른 App 은 답이 없다
         const auto reply = Json::parse(context.services().call<msgs::Empty, msgs::String>(service, {}, app_id(number)).data);
-        if (!reply || !(*reply)["endpoints"].is_array()) throw i18n::Error("the answer has no endpoints");
+        if (!reply || !(*reply)["endpoints"].is_array()) throw i18n::Error("srf-engine.topic_detail.the_answer_has_no_endpoints");
         app = (*reply)["app"].as_string();
         for (const auto& entry : (*reply)["endpoints"].as_array()) add(endpoint_from(entry), app, id);
       } catch (const std::exception&) {

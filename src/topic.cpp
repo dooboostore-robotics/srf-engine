@@ -13,13 +13,13 @@
 namespace srf_engine {
 
 std::string to_string(const SubscriptionStats& stats) {
-  std::string out = i18n::text("received %zu · dropped %zu", stats.received, stats.dropped + stats.expired);
-  if (stats.expired > 0) out += i18n::text(" (late %zu)", stats.expired);
-  if (stats.age_unknown) out += i18n::tr(" · age unknown (the clocks could not be compared)");
-  else if (stats.age >= 1.0) out += i18n::text(" · age %.2f s", stats.age);
-  else if (stats.age >= 0.0) out += i18n::text(" · age %.*f ms", stats.age < 0.01 ? 1 : 0, stats.age * 1e3);
-  if (stats.deadline > 0.0) out += i18n::text(" · deadline missed %zu", stats.deadline_missed) + (stats.late ? i18n::tr(" (nothing comes now)") : "");
-  if (stats.incompatible > 0) out += i18n::text(" · not connected, the deadline does not fit: %zu", stats.incompatible);
+  std::string out = i18n::text("srf-engine.topic.received_dropped", stats.received, stats.dropped + stats.expired);
+  if (stats.expired > 0) out += i18n::text("srf-engine.topic.late", stats.expired);
+  if (stats.age_unknown) out += i18n::tr("srf-engine.topic.age_unknown_the_clocks_could");
+  else if (stats.age >= 1.0) out += i18n::text("srf-engine.topic.age_s", stats.age);
+  else if (stats.age >= 0.0) out += i18n::text("srf-engine.topic.age_ms", stats.age < 0.01 ? 1 : 0, stats.age * 1e3);
+  if (stats.deadline > 0.0) out += i18n::text("srf-engine.topic.deadline_missed", stats.deadline_missed) + (stats.late ? i18n::tr("srf-engine.topic.nothing_comes_now") : "");
+  if (stats.incompatible > 0) out += i18n::text("srf-engine.topic.not_connected_the_deadline_does", stats.incompatible);
   return out;
 }
 
@@ -158,7 +158,7 @@ NodeCell SubscriptionBase::node() const {
 }
 
 void SubscriptionBase::on_deadline_missed(DeadlineCallback callback) {
-  if (!watch_) throw i18n::ErrorOf<std::logic_error>("on_deadline_missed: the QoS of '%s' has no deadline", topic_.c_str());
+  if (!watch_) throw i18n::ErrorOf<std::logic_error>("srf-engine.topic.on_deadline_missed_the_qos", topic_.c_str());
   watch_->set_callback(std::move(callback));
 }
 
