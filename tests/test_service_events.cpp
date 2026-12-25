@@ -19,6 +19,7 @@
 #include "srf_engine/node.hpp"
 #include "srf_engine/util/json.hpp"
 #include "test_framework.hpp"
+#include "test_keys.hpp"
 
 namespace {
 
@@ -447,4 +448,35 @@ SRF_TEST(action_results_for_a_slow_listener_are_bounded) {
   recorder.shutdown();
   line.reset();
   CHECK(eventually([&] { return links.load() == 0.0; }));
+}
+
+// 보안을 켠 App: 목록에 있는 열쇠의 App 만 서비스 이벤트를 받는다. 없는 App 은 붙지도 못한다
+SRF_TEST(service_events_go_only_to_apps_on_the_list) {
+  const auto locked = [](const char* name) {
+    auto options = network(name);
+    options.network.security = true;
+    options.network.secret_key = secret_key(name);
+    options.network.rpc_timeout_sec = 5.0;
+    return options;
+  };
+  auto listed = locked("robot");
+  listed.network.clients = {{{"/.*/"}, {public_key("recorder")}}};
+  Context robot(listed);
+  auto echo = robot.services().create_service<String, String>("echo", [](const String& r) { return r; });
+  const auto attached = [&](const char* name) {
+    auto options = locked(name);
+    options.network.host.clear();
+    options.network.trust_known_apps = true;  // 뷰어 · srf 명령처럼: 내가 붙은 App 의 것을 받는다
+    options.network.add_server("127.0.0.1", robot.peer_network()->port(), public_key("robot"));
+    return options;
+  };
+  Context recorder(attached("recorder")), stranger(attached("stranger"));
+  Listener heard(recorder, "echo"), kept_out(stranger, "echo");
+  CHECK(eventually([&] { return robot.topics().subscription_count("echo/_service_event") == 1; }));
+  for (int i = 0; i < 3; ++i) (void)robot.services().call<String, String>("echo", String{"hi"});
+  CHECK_EQ(std::string("hi"), text_of(heard.wait(6)[0]));
+  std::this_thread::sleep_for(std::chrono::milliseconds(1500));  // 다시 붙어 볼 틈
+  CHECK_EQ(std::size_t{0}, kept_out.all().size());
+  CHECK_EQ(1, robot.topics().subscription_count("echo/_service_event"));
+  CHECK(stranger.services().owners("echo").empty() && !recorder.services().owners("echo").empty());
 }
