@@ -1313,7 +1313,8 @@ void json(std::string& o, const msgs::ServiceEvent& e) {
   jstr(j.key("contents"), e.contents < 4 ? kContents[e.contents] : "?");
   if (e.contents == msgs::ServiceEvent::INCLUDED) {
     // 토픽으로도 있는 타입 (String · Bool · Empty …) 은 글로, 나머지는 크기만
-    const TopicType* codec = find_topic_type(std::string_view(e.type));
+    //   이벤트 속의 이벤트는 풀지 않는다: 남이 겹쳐 보낸 0.3 MB 가 메모리 740 MB 를 썼다
+    const TopicType* codec = e.type == "srf_msgs/ServiceEvent" ? nullptr : find_topic_type(std::string_view(e.type));
     const auto value = codec != nullptr && codec->to_json != nullptr ? codec->decode(e.data.data(), e.data.size()) : nullptr;
     if (value) codec->to_json(j.key("data"), value.get());
     else j.key("data") += json_bytes(e.data.size());

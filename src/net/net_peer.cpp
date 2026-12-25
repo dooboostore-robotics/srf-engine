@@ -397,6 +397,8 @@ std::string queue_topic(const std::string& topic) {
 // 머리 (종류 · 토픽 · 낸 App · 순번 · 시각) 만 도장이 덮는 큰 센서 토픽: 3.7 MB 구름 30 Hz 를 지금의 SHA-256 으로 해시하면 코어 하나를 넘는다
 //   shortcut: 남의 이름으로 지어내지는 못해도 길 가운데 App 이 내용은 바꿀 수 있다 — 빠른 해시를 정하면 (libsodium · CPU 의 SHA 명령) 여기를 없앤다
 bool sealed_by_head(const Frame& frame) { return frame.type != kFrameActionEvent && (frame.kind == Kind::Image || frame.kind == Kind::PointCloud); }
+// 서비스 · 액션이 불린 것을 알리는 프레임인가
+bool tells_calls(const Frame& frame) { return frame.type == kFrameActionEvent || queue_topic(frame.topic).ends_with(SERVICE_EVENT_SUFFIX) || queue_topic(frame.topic).find(std::string(SERVICE_EVENT_SUFFIX) + '\0') != std::string::npos; }
 std::string_view view(const std::vector<std::uint8_t>& data) { return {reinterpret_cast<const char*>(data.data()), data.size()}; }
 
 // KEEP_LAST 를 세는 열쇠 = 토픽 + 낸 App (origin, 헤더는 압축해도 그대로): 중계하는 App 이 여러 로봇의 같은 latched 토픽 (slam_status …) 을
@@ -427,7 +429,9 @@ struct Peer : public std::enable_shared_from_this<Peer> {
   void start();
   void join_threads();  // 읽기·쓰기 스레드를 기다린다 (start와 겹쳐도 안전)
   void send(const Frame& frame);
-  void send(std::shared_ptr<const Frame> frame, bool wait = true);  // wait: 큐가 버릴 수 없는 프레임으로 가득일 때 자리를 기다린다 (false 면 버린다)
+  // 큐가 버릴 수 없는 프레임으로 가득일 때: 자리를 기다린다 (2 초까지) · 버리고 센다 · 상한을 넘겨 줄을 세운다 (액션의 결과: 부른 쪽이 기다리는 하나)
+  enum class WhenFull { wait, drop, queue };
+  void send(std::shared_ptr<const Frame> frame, WhenFull when_full = WhenFull::wait);
   void close();
   void stop_sending();  // 더 보내지 않는다. 이미 온 것은 읽기 스레드가 마저 처리하고, 상대가 닫으면 닫는다
   void read_loop();
@@ -467,6 +471,7 @@ struct Peer : public std::enable_shared_from_this<Peer> {
     incoming.reset();
   }
   std::set<std::string> replaced;  // 보내다 새 것으로 갈아탄 토픽 (keep_key): 하나를 끝까지 보낼 때까지 또 갈아타지 않는다 — 느린 연결에서 자주 바뀌는 지도가 영영 안 가지 않게 (queue_mutex)
+  std::uint64_t events_lost = 0;   // lost 가운데 서비스 · 액션이 불린 것을 알리는 것 (queue_mutex): 녹화가 몇 개를 못 받았는지 적는다
   std::uint64_t lost = 0;          // 버리면 안 되는데 못 보낸 것 (queue_mutex): dropped 와 달리 KEEP_LAST 로 새 것에 밀린 것은 세지 않는다
   std::size_t queued_bytes = 0;
   std::size_t queued_control = 0, queued_control_bytes = 0;  // 그중 제어 프레임
@@ -757,6 +762,7 @@ struct PeerNetwork::Impl {
           link["queued_bytes"] = static_cast<double>(peer->queued_bytes);
           link["dropped"] = static_cast<double>(peer->dropped);
           link["lost"] = static_cast<double>(peer->lost);
+          link["events_lost"] = static_cast<double>(peer->events_lost);
         }
         links.push(link);
       }
@@ -1431,7 +1437,7 @@ struct PeerNetwork::Impl {
         requester = relayed->second.requester.lock(), their_id = relayed->second.request_id;
       }
     }
-    if (requester && requester->usable()) requester->send(rpc_progress(their_id), false);
+    if (requester && requester->usable()) requester->send(rpc_progress(their_id), Peer::WhenFull::drop);
   }
 
   // 지금 닿는 App 모두 (직접 붙은 것 + 거쳐 닿는 것 — App 마다 내는 srf/apps/<id> 의 주인)
@@ -1682,7 +1688,7 @@ struct PeerNetwork::Impl {
     writer.u64(to);
     writer.u8(hops);
     writer.bytes(body, size);
-    route.send(std::make_shared<const Frame>(Frame{kFrameSession, {}, Kind::Rpc, std::move(writer.data)}), false);
+    route.send(std::make_shared<const Frame>(Frame{kFrameSession, {}, Kind::Rpc, std::move(writer.data)}), Peer::WhenFull::drop);
   }
 
   struct Attempt {
@@ -1843,7 +1849,7 @@ struct PeerNetwork::Impl {
   }
   void replay(const Replay& entries) {
     for (const auto& [frame, to] : entries)
-      if (!expired(*frame)) deliver(to, frame, true);
+      if (!expired(*frame)) deliver(to, frame, Peer::WhenFull::drop, true);
   }
   // 이 App 들이 세션 안에서 보낸 구독 목록: 토픽 → 그것을 구독한 App 들
   std::map<std::string, std::set<std::uint64_t>> wanted_by(const std::set<std::uint64_t>& apps) {
@@ -1885,7 +1891,7 @@ struct PeerNetwork::Impl {
 
   // 고른 App 들에게만 (frame.topic 은 맨이름). 가는 길이 같은 App 은 한 프레임에 묶는다. 세션이 있으면 App 마다 도장을 찍는다
   //   again: 남긴 값을 다시 준다. 읽기 스레드에서 부르므로 큐가 차도 기다리지 않는다
-  void deliver(const std::set<std::uint64_t>& apps, const std::shared_ptr<const Frame>& frame, bool again = false) {
+  void deliver(const std::set<std::uint64_t>& apps, const std::shared_ptr<const Frame>& frame, Peer::WhenFull when_full = Peer::WhenFull::wait, bool again = false) {
     std::map<std::shared_ptr<Peer>, Address> groups;
     std::optional<srf_engine::hash::Sha256> digest;
     auto lost = apps;
@@ -1914,7 +1920,7 @@ struct PeerNetwork::Impl {
       const auto body = options.compression_level > 0 && route->remote_packs.load() ? packed(frame) : frame;  // 여러 길로 가도 한 번만 누른다
       Frame out = *body;
       out.topic = addressed_topic(frame->topic, to);
-      route->send(std::make_shared<const Frame>(std::move(out)), !again);
+      route->send(std::make_shared<const Frame>(std::move(out)), when_full);
     }
   }
 
@@ -2806,7 +2812,7 @@ struct PeerNetwork::Impl {
       std::copy_if(to.begin(), to.end(), std::back_inserter(part), [&, &chosen = group](const auto& entry) { return chosen.count(entry.first) != 0; });
       Frame out = frame;
       out.topic = addressed_topic(topic, part);
-      route->send(std::make_shared<const Frame>(std::move(out)), false);  // 중계는 기다리지 않는다: 이 peer 가 느려도 받은 쪽 읽기 스레드 (다른 peer 들) 를 막지 않게 — 큐가 가득이면 버린다
+      route->send(std::make_shared<const Frame>(std::move(out)), Peer::WhenFull::drop);  // 중계는 기다리지 않는다: 이 peer 가 느려도 받은 쪽 읽기 스레드 (다른 peer 들) 를 막지 않게 — 큐가 가득이면 버린다
     }
   }
 
@@ -2815,7 +2821,7 @@ struct PeerNetwork::Impl {
     if (!options.relay && !about_topic(frame->topic)) return;  // 중계 안 함: 직접 연결된 쪽끼리만
     const auto origin = read_origin(*frame).first;
     const auto to = receivers(frame->topic, {}, false, &from, [&](std::uint64_t app) { return app != origin && relays_topic(frame->topic, origin, app); });
-    for (const auto& peer : to.peers) peer->send(frame, false);
+    for (const auto& peer : to.peers) peer->send(frame, Peer::WhenFull::drop);
     if (to.apps.empty()) return;
     Address address;
     for (const auto app : to.apps) address.emplace_back(app, Seal{});
@@ -3122,10 +3128,10 @@ struct PeerNetwork::Impl {
       write_qos(writer, QOS_KEEP_ALL, origin_id, next_seq.fetch_add(1), context.now(), node_number(delivery));
       writer.data.insert(writer.data.end(), body.begin(), body.end());
       auto frame = std::make_shared<const Frame>(Frame{kFrameActionEvent, topic, Kind::Rpc, std::move(writer.data)});
-      for (const auto& peer : to.peers) {
-        peer->send(frame);
-      }
-      deliver(to.apps, frame);
+      // 느린 청취자 (녹화) 때문에 액션이 늦어지지 않게 기다리지 않는다. 결과는 부른 쪽이 기다리는 하나라 버리지도 않는다
+      const auto when_full = event->has_result ? Peer::WhenFull::queue : Peer::WhenFull::drop;
+      for (const auto& peer : to.peers) peer->send(frame, when_full);
+      deliver(to.apps, frame, when_full);
       return;
     }
     // 피어가 없거나 아무도 이 토픽을 구독하지 않으면 직렬화/복사를 하지 않는다.
@@ -3185,8 +3191,10 @@ struct PeerNetwork::Impl {
       while (static_cast<std::size_t>(std::count_if(entries.begin(), entries.end(), same)) > keep) entries.erase(std::find_if(entries.begin(), entries.end(), same));
       find_receivers();  // 남기는 것과 받을 App 을 고르는 것을 함께: 그 앞에 구독한 App 은 여기서, 뒤에 구독한 App 은 남긴 것으로 — 한 번씩만 받는다
     }
-    for (const auto& peer : targets.peers) peer->send(shared);
-    if (!targets.apps.empty()) deliver(targets.apps, shared);
+    // 서비스가 불린 것을 알리는 토픽: 듣는 App (녹화) 이 느리다고 처리기와 답이 기다리지 않는다. 못 보낸 것은 센다 (events_lost)
+    const auto when_full = type == std::type_index(typeid(msgs::ServiceEvent)) ? Peer::WhenFull::drop : Peer::WhenFull::wait;
+    for (const auto& peer : targets.peers) peer->send(shared, when_full);
+    if (!targets.apps.empty()) deliver(targets.apps, shared, when_full);
   }
 
   // 받은 토픽 · 액션 이벤트를 넘길 App 들에게 넘기고, 이 App 이 처리할 것이면 돌려준다 (아니면 nullptr).
@@ -3618,7 +3626,7 @@ void Peer::erase_locked(std::deque<std::shared_ptr<const Frame>>& from,
   from.erase(it);
 }
 
-void Peer::send(std::shared_ptr<const Frame> frame, bool wait) {
+void Peer::send(std::shared_ptr<const Frame> frame, WhenFull when_full) {
   if (!frame || !alive.load()) {
     return;
   }
@@ -3646,7 +3654,7 @@ void Peer::send(std::shared_ptr<const Frame> frame, bool wait) {
     }
   } say{*this, {}, {}};
   const auto lose_locked = [&](const Frame& gone, const char* why) {
-    ++dropped, ++lost;
+    ++dropped, ++lost, events_lost += tells_calls(gone) ? 1 : 0;
     say.topic = gone.topic, say.why = why;
   };
   {
@@ -3694,7 +3702,7 @@ void Peer::send(std::shared_ptr<const Frame> frame, bool wait) {
       system_log(LogLevel::Warn, "srf.net", "%s 가 읽지 않아 연결을 끊는다: 알릴 것 (구독 · 서비스 · 이름) 이 너무 많이 밀렸다", endpoint.c_str());
       return;
     }
-    if (full_locked() && !must_arrive(*frame) && frame->type != kPeerControl) {
+    if (full_locked() && !must_arrive(*frame) && frame->type != kPeerControl && when_full != WhenFull::queue) {
       // 버릴 수 있는 프레임(KEEP_LAST 토픽, latched 는 빼고)을 오래된 것부터 버린다.
       const auto droppable = [](const auto& queued) { return queue_keep(*queued) > 0 && !must_arrive(*queued); };
       auto victim = std::find_if(bulk.begin(), bulk.end(), droppable);  // 큰 것부터 버린다
@@ -3706,7 +3714,7 @@ void Peer::send(std::shared_ptr<const Frame> frame, bool wait) {
       if (victim != lane->end()) {
         lose_locked(**victim, "상대가 느려 보내기 큐가 가득하다");
         erase_locked(*lane, victim);
-      } else if (keep > 0 || !wait) {
+      } else if (keep > 0 || when_full == WhenFull::drop) {
         lose_locked(*frame, "상대가 느려 보내기 큐가 가득하다");  // 큐가 버릴 수 없는 프레임으로만 찼다: 새 KEEP_LAST 프레임 · 기다리지 않는 (중계) 프레임을 버린다
         return;
       } else if (!space_cv.wait_for(lock, kBackpressureTimeout, [&] { return !alive.load() || muted || !full_locked(); })) {
@@ -3868,7 +3876,7 @@ void Peer::write_loop() {
     }
     for (const auto& rpc : moving) {
       if (rpc->type == kFrameRpcRequest) owner.rpc_moving(*this, rpc_id(*rpc));
-      else send(rpc_progress(rpc_id(*rpc)), false);
+      else send(rpc_progress(rpc_id(*rpc)), WhenFull::drop);
     }
   }
 }

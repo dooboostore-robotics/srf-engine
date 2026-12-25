@@ -1,4 +1,10 @@
 // 서비스가 불린 것을 <서비스>/_service_event 로 알린다
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <atomic>
 #include <chrono>
 #include <mutex>
 #include <string>
@@ -11,6 +17,7 @@
 #include "srf_engine/net/rpc.hpp"
 #include "srf_engine/net/topic_codec.hpp"
 #include "srf_engine/node.hpp"
+#include "srf_engine/util/json.hpp"
 #include "test_framework.hpp"
 
 namespace {
@@ -71,6 +78,58 @@ Context::Options network(const std::string& name, std::uint16_t server = 0) {
   if (server != 0) options.network.servers = {"127.0.0.1:" + std::to_string(server)};
   return options;
 }
+
+// to_port 로 이어 주는 줄. 거기서 오는 것은 초당 rate 바이트로만 흐른다
+class SlowLine {
+ public:
+  SlowLine(int to_port, double rate) : rate_(rate) {
+    auto address = loopback(0);
+    socklen_t size = sizeof(address);
+    CHECK(::bind(listener_, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0 && ::listen(listener_, 1) == 0 && ::getsockname(listener_, reinterpret_cast<sockaddr*>(&address), &size) == 0);
+    port_ = ntohs(address.sin_port);
+    accept_ = std::thread([this, to_port] {
+      near_ = ::accept(listener_, nullptr, nullptr);
+      if (near_ < 0) return;
+      const int small = 65536;
+      ::setsockopt(far_, SOL_SOCKET, SO_RCVBUF, &small, sizeof(small));
+      const auto to = loopback(to_port);
+      if (::connect(far_, reinterpret_cast<const sockaddr*>(&to), sizeof(to)) != 0) return;
+      up_ = std::thread([this] { copy(near_, far_, 0.0); });
+      copy(far_, near_, rate_);
+    });
+  }
+  ~SlowLine() {
+    quit_ = true;
+    for (const int fd : {listener_, far_, near_.load()}) if (fd >= 0) ::shutdown(fd, SHUT_RDWR);
+    accept_.join();
+    if (up_.joinable()) up_.join();
+    for (const int fd : {listener_, far_, near_.load()}) if (fd >= 0) ::close(fd);
+  }
+  [[nodiscard]] int port() const { return port_; }
+
+ private:
+  static sockaddr_in loopback(int port) {
+    sockaddr_in address{};
+    address.sin_family = AF_INET, address.sin_port = htons(static_cast<std::uint16_t>(port)), address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    return address;
+  }
+  void copy(int from, int to, double rate) {
+    char data[16384];
+    for (ssize_t got; !quit_ && (got = ::read(from, data, sizeof(data))) > 0;) {
+      for (ssize_t sent = 0; sent < got;) {
+        const ssize_t n = ::send(to, data + sent, static_cast<std::size_t>(got - sent), MSG_NOSIGNAL);
+        if (n <= 0) return;
+        sent += n;
+      }
+      if (rate > 0.0) std::this_thread::sleep_for(std::chrono::duration<double>(static_cast<double>(got) / rate));
+    }
+  }
+  const double rate_;
+  int listener_ = ::socket(AF_INET, SOCK_STREAM, 0), far_ = ::socket(AF_INET, SOCK_STREAM, 0), port_ = 0;
+  std::atomic<int> near_{-1};
+  std::atomic<bool> quit_{false};
+  std::thread accept_, up_;
+};
 
 }  // namespace
 
@@ -276,4 +335,84 @@ SRF_TEST(service_event_costs_little_when_nobody_listens) {
   const double each = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() / kCalls;
   std::printf("    a call nobody listens to: %.2f us\n", each);
   CHECK(each < 50.0);
+}
+
+// 이벤트 속의 이벤트는 JSON 으로 풀지 않는다: 겹쳐 보낸 0.3 MB 가 메모리 740 MB 를 썼다
+SRF_TEST(service_event_json_does_not_open_events_inside_events) {
+  const auto* codec = srf_engine::net::find_topic_type(typeid(ServiceEvent));
+  std::vector<std::uint8_t> data;
+  for (int i = 0; i < 5000; ++i) {
+    ServiceEvent event;
+    event.type = "srf_msgs/ServiceEvent";
+    event.contents = ServiceEvent::INCLUDED;
+    event.data = std::move(data);
+    srf_engine::net::RpcWriter writer;
+    codec->encode(writer, &event);
+    data = std::move(writer.data);
+  }
+  const auto message = codec->decode(data.data(), data.size());
+  std::string json;
+  codec->to_json(json, message.get());
+  CHECK(message != nullptr && json.size() < 1000);
+}
+
+// 느린 줄 (5 MB/s) 너머에서 녹화가 듣고 있고 70 MB 답이 그 줄을 채웠다. 그래도 다른 App 이 부른 stop 은 아무도 안 들을 때처럼 바로 시작하고 답한다.
+// 못 보낸 이벤트는 센다. 액션의 결과는 기다리지도 잃지도 않는다
+SRF_TEST(service_events_never_hold_up_a_call) {
+  using Clock = std::chrono::steady_clock;
+  const auto since = [](Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); };
+  const auto put = [](const std::any& value) { const auto& s = std::any_cast<const String&>(value).data; return std::vector<std::uint8_t>(s.begin(), s.end()); };
+  const auto get = [](const std::uint8_t* data, std::size_t size) { return std::any(String{std::string(data, data + size)}); };
+  srf_engine::net::ActionCodec codec;
+  codec.name = "slow_listener_count";
+  codec.encode_goal = codec.encode_feedback = codec.encode_result = put;
+  codec.decode_goal = codec.decode_feedback = codec.decode_result = get;
+  srf_engine::net::register_action_codec(codec);
+  std::string big(70'000'000, 0);
+  std::uint64_t word = 1;
+  for (auto& byte : big) word = word * 6364136223846793005ULL + 1442695040888963407ULL, byte = static_cast<char>(word >> 56);  // 압축되지 않게
+  for (const bool camera : {false, true})
+    for (const bool listens : {false, true}) {
+      const auto named = [](const char* name, int server = 0) { auto options = network(name, static_cast<std::uint16_t>(server)); options.network.rpc_timeout_sec = 5.0; return options; };
+      Context robot(named("robot"));
+      SlowLine line(robot.peer_network()->port(), 5e6);
+      Context recorder(named("recorder", line.port())), viz(named("viz", robot.peer_network()->port()));
+      std::atomic<double> began{0.0};
+      Clock::time_point start;
+      auto map = robot.services().create_service<String, String>("map", [&](const String&) { return String{big}; });
+      auto stop = robot.services().create_service<String, String>("stop", [&](const String&) { began = since(start); return String{"ok"}; });
+      srf_engine::ActionServer<String, String, String> action(robot, "slow_listener_count", [](srf_engine::ServerGoalHandle<String, String>& handle) { handle.publish_feedback(String{"one"}); return handle.goal(); });
+      srf_engine::ActionClient<String, String, String> client(viz, "slow_listener_count");
+      const auto image = recorder.topics().subscribe<String>("image", [](const String&) {});
+      std::vector<std::unique_ptr<Listener>> heard;
+      srf_engine::Subscription<srf_engine::ActionEvent> action_events;
+      if (listens) {
+        for (const char* service : {"map", "stop", "slow_listener_count/send_goal"}) heard.push_back(std::make_unique<Listener>(recorder, service));
+        action_events = recorder.topics().subscribe<srf_engine::ActionEvent>("slow_listener_count/_action/event", [](const srf_engine::ActionEvent&) {}, srf_engine::QOS_KEEP_ALL);
+      }
+      std::atomic<double> events_lost{0.0};
+      const auto card = robot.topics().subscribe<String>("srf/apps", [&](const String& text) {
+        const auto apps = srf_engine::Json::parse(text.data);
+        for (const auto& link : (*apps)["links"].as_array()) if (link["app"].as_string() == "recorder") events_lost = link["events_lost"].as_double();
+      });
+      CHECK(eventually([&] { return robot.topics().subscription_count("image") == 1 && (!listens || robot.topics().subscription_count("stop/_service_event") == 1) && viz.peer_network()->remote_services().size() >= 4; }));
+      std::atomic<bool> quit{false};
+      std::thread frames([&] { while (camera && !quit) robot.topics().publish("image", String{big.substr(0, 200000)}), std::this_thread::sleep_for(std::chrono::milliseconds(33)); });
+      (void)viz.services().call<String, String>("map", {});
+      double latest = 0.0, slowest = 0.0;
+      for (int i = 0; i < 3; ++i) {
+        start = Clock::now();
+        (void)viz.services().call<String, String>("stop", {});
+        latest = std::max(latest, began.load()), slowest = std::max(slowest, since(start));
+      }
+      start = Clock::now();
+      const auto result = client.send_goal(String{"ten"})->result(10.0);
+      const double acted = since(start);
+      CHECK(result.status == srf_engine::GoalStatus::Succeeded);
+      if (listens && !camera) CHECK(eventually([&] { return events_lost.load() >= 6.0; }));  // stop 세 번의 요청 · 답
+      std::printf("    camera %d, slow listener %d: stop began after %.3f s, answered after %.3f s, action %.3f s, events left out %.0f\n", camera, listens, latest, slowest, acted, events_lost.load());
+      CHECK(latest < 0.5 && slowest < 0.5 && acted < 0.5);
+      quit = true;
+      frames.join();
+    }
 }

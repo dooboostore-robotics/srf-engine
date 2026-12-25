@@ -189,7 +189,7 @@ flowchart LR
 - `--server auto` connects to the app it found **if there is exactly one**.
 - To turn it off use `announce = false`; to change the port use `discovery_port`.
 - **Topic discovery after connecting**: each peer's `__discover` (topic name → type) is kept. `srf topic list` and `srf bag record -a`
-  call `request_remote_topics()` to send `__discover_request` and get the latest list again. A topic created after connecting is announced within 2 s, and relay Apps pass on names they had not heard.
+  call `request_remote_topics()` to send `__discover_request` and get the latest list again. A topic is announced when its App first publishes it (new ones are gathered for 20 ms), at the latest 2 s after it was created, and relay Apps pass on names they had not heard.
 
 ## 5. Security
 
@@ -471,7 +471,7 @@ A type without a codec **still works locally**; if a remote peer subscribes to t
 | `__auth` | the three handshake messages ([handshake](#handshake-sequence)) | after hello, when keys are used: connecting side, listening side, connecting side |
 | `__apps` | one `app id TAB name` per line | right after ready (before the lists below), and when a new App is heard of |
 | `__nodes` | one `app id TAB number TAB node TAB class` per line | right before ready (all that are known), and before the first frame with a new number. Passed on when new; a number once known is not changed. At most 16384 are kept, those of an App no longer reachable are dropped |
-| `__discover` | one `topic TAB type name` per line | right after ready, on request, and every 2 s if there are new topics |
+| `__discover` | one `topic TAB type name` per line | right after ready, on request, 20 ms after the first message of a new topic, and every 2 s if there are new topics |
 | `__ping` | sender's steady time (ns) | right after ready, then every 2 s |
 | `__pong` | the ping's text, then the receiver's system time when it arrived and when it answers (`sim` instead when the App runs on simulated time) | answer to `__ping`; gives the round trip and the clock offset |
 | `__clocks` | one `app id, offset, uncertainty, hops` per line | every 2 s: clock offsets of the Apps behind this one ([clock-sync.md](clock-sync.md)) |
@@ -817,6 +817,7 @@ Every service tells what happens to it on the topic `<service>/_service_event` (
 | `RESPONSE_RECEIVED` | the calling App, **only** when no server answered (none there, or `rpc_timeout_sec` passed) | `ok` = false and the reason, never the request |
 
 - **Only when somebody listens**: without a subscription to that topic, and without a recorder in the App, nothing is built or sent.
+- **Nobody waits for a slow listener**: when the send queue to a listening App is full, an event is left out instead of holding up the handler or the answer. How many were left out is counted per connection (`links[].events_lost` in `srf/apps`), and `srf bag` writes the number into the recording.
 - **Not in topic lists** (ROS 2 hides names that start with `_` too): there is one for every service, so listen by name.
 - `data` holds the bytes of the request or answer in the codec named by `type`. `contents` says why it is empty: `WITHHELD` (declared, below), `UNKNOWN_TYPE` (no codec), `NONE` (there was no answer).
 - **Unlike ROS 2**: there introspection is off until a node chooses metadata or contents (`configure_introspection`). Here it is there for every service and carries the contents, also for services the engine knows nothing about (yours), unless `create_service` (or the constructor of an `ActionServer`) says `Metadata`. So the choice to hide is yours.
@@ -827,7 +828,9 @@ create_service<LoginRequest, LoginResponse>("login", handler, srf_engine::Servic
 srf_engine::ActionServer<Goal, Feedback, Result> action(node, "sign_in", execute, {}, 1, srf_engine::ServiceIntrospection::Metadata);  // goal, feedback and result stay out of recordings
 ```
 
-  Its events then tell who called and when, and whether it failed, but neither the request, the answer nor the error text. The engine declares `app/add_server`, `app/remove_server` and `app/move_server` this way, and `get_parameters`, `set_parameters` and `set_parameters_atomically` of every node (what changed is on `parameter_events`).
+  `Metadata` on an action keeps its goal out of service events and all of its contents out of recordings, **not off the network**: `<action>/_action/event` carries feedback and result to every App that subscribes to it (the caller gets its result that way).
+
+  The events of such a service then tell who called and when, and whether it failed, but neither the request, the answer nor the error text. The engine declares `app/add_server`, `app/remove_server` and `app/move_server` this way, and `get_parameters`, `set_parameters` and `set_parameters_atomically` of every node (what changed is on `parameter_events`).
 
 ## 11. Handling by message kind at a glance
 
@@ -838,7 +841,7 @@ srf_engine::ActionServer<Goal, Feedback, Result> action(node, "sign_in", execute
 | Latched topic (map, model, tf_static) | subscribed peers | newest `depth` of each App | only by a newer one | yes | **resent** (depth frames) |
 | Service request/response | the nearest peer advertising the service | never dropped (2 s wait) | timeout (5 s) | routed (up to 8 hops) | — |
 | Action goal/cancel | like services | | | routed | — |
-| Action feedback/result | subscribed peers | never dropped | | yes (once each via origin·seq) | — |
+| Action feedback/result | subscribed peers | nobody waits: a result is always queued, feedback is dropped when full | feedback, if the peer is slow | yes (once each via origin·seq) | — |
 | Control (`__hello` …) | that peer | never dropped | | no | sent again on reconnect |
 | Large frame (`> fragment_threshold`) | | large queue, 64 KiB fragments | if KEEP_LAST, large ones dropped first (latched: never, only replaced) | yes | |
 
