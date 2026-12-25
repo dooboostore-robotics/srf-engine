@@ -47,10 +47,10 @@ def sources(repo):
 
 
 def web(repo, keys, korean):
-    """웹의 글: js 의 tr('…') 과 html 의 data-t (첫 글 · title · aria-label). pin.html 은 표를 못 읽어서 두 언어를 안에 적는다"""
-    for path in sorted(p for kind in ("*.js", "*.html") for p in repo.rglob(kind)):
+    """웹의 글: js · ts 의 tr('…') 과 html 의 data-t (첫 글 · title · aria-label). pin.html 은 표를 못 읽어서 두 언어를 안에 적는다. parts.js 는 web/src 로 만든 것이라 그 소스를 본다"""
+    for path in sorted(p for kind in ("*.js", "*.ts", "*.html") for p in repo.rglob(kind)):
         at = path.relative_to(repo)
-        if path.name in ("i18n.js", "pin.html") or "www" not in at.parts or any(p in ("vendor", "_deps", "node_modules") or p.startswith("build") for p in at.parts):
+        if path.name in ("i18n.js", "pin.html", "parts.js") or "www" not in at.parts and at.parts[:2] != ("web", "src") or any(p in ("vendor", "_deps", "node_modules") or p.startswith("build") for p in at.parts):
             continue
         code = path.read_text(encoding="utf-8")
         if path.suffix == ".html":
