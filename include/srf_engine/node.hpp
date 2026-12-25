@@ -23,11 +23,6 @@
 
 namespace srf_engine {
 
-// ROS 2 callback group. 기본은 MutuallyExclusive: 한 노드의 구독/타이머 콜백은 서로 동시에 돌지 않아
-// 노드 멤버에 락이 필요 없다 (노드끼리는 병렬). Reentrant는 노드 줄을 거치지 않고 바로 Executor로 간다.
-// 서비스 핸들러는 지금도 호출한 쪽 스레드에서 돈다 (동기 호출 데드락을 피하려고 줄에 넣지 않는다).
-enum class CallbackGroup { MutuallyExclusive, Reentrant };
-
 // 노드가 내는 토픽 하나의 스위치 (Node::switch_topic). 모든 노드의 모든 토픽에 있다 — 정하지 않으면 아래 기본값으로 저절로 생긴다.
 struct TopicSwitch {
   std::string parameter{};               // bool 파라미터 이름. 비면 enable_<토픽> (이름 바꾸기 전의 토픽. '/' 는 '_', 자기 노드 이름은 뗀다), tf 는 publish_tf. 같은 이름을 여러 토픽에 줘도 된다
@@ -157,10 +152,11 @@ class Node {
   }
 
   template <class Req, class Res>
-  ServiceServer create_service(const std::string& service_name, std::function<Res(const Req&)> handler, ServiceIntrospection introspection = ServiceIntrospection::Contents) {
+  ServiceServer create_service(const std::string& service_name, std::function<Res(const Req&)> handler, ServiceIntrospection introspection = ServiceIntrospection::Contents,
+                               CallbackGroup group = CallbackGroup::MutuallyExclusive) {
     const std::string& resolved = context_.resolve_name(name_, service_name);
     record_interface("service", resolved, msgs::message_type_name<Req>());
-    ServiceServer server = context_.services().create_service<Req, Res>(resolved, std::move(handler), introspection);
+    ServiceServer server = context_.services().create_service<Req, Res>(resolved, std::move(handler), introspection, group);
     services_.push_back(server);
     return server;
   }

@@ -223,6 +223,12 @@ bool ServiceRegistry::has_service(const std::string& name) const {
   return state_->services.count(name) != 0;
 }
 
+bool ServiceRegistry::reentrant(const std::string& name) const {
+  std::lock_guard<std::mutex> lock(state_->mutex);
+  const auto found = state_->services.find(name);
+  return found != state_->services.end() && found->second->reentrant;
+}
+
 std::vector<std::string> ServiceRegistry::names() const {
   std::lock_guard<std::mutex> lock(state_->mutex);
   std::vector<std::string> result;

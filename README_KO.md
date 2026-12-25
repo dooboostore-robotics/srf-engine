@@ -234,7 +234,7 @@ Node C strand: [c1, c2]     ─┘
   - 대기 중인 작업은 strand에 머물며 워커 스레드를 차지하지 않는다.
 - 병렬 실행이 필요한 callback만 `CallbackGroup::Reentrant`로 strand를 우회한다. `TransformListener`가 이렇게 한다(그래서 callback 안의 `lookup_transform(timeout)`이 자기 자신의 TF 업데이트를 기다리며 막히지 않는다).
 - 인라인 모드: callback 안에서 자기 노드로 publish해도 재진입하지 않고, 현재 callback이 끝난 직후에 실행된다.
-- 서비스 handler와 액션 실행은 strand 밖(호출한 스레드 / 액션 워커)에서 돌아간다. callback과 같은 멤버를 건드린다면 lock이 필요하다.
+- 서비스 handler와 액션 실행은 strand 밖(호출한 스레드 / 액션 워커)에서 돌아간다. callback과 같은 멤버를 건드린다면 lock이 필요하다. 다른 App에서 온 호출은 그 App의 모든 서비스가 한 줄로 차례로 처리한다. `create_service(name, handler, CallbackGroup::Reentrant)`로 만든 서비스는 자기 줄이 따로 있어, 다른 서비스가 오래 걸려도 바로 답한다(비상 정지).
 
 ## 토픽과 QoS
 

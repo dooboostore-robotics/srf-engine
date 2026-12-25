@@ -861,7 +861,7 @@ sequenceDiagram
   Note over PA: 여기에 server가 없다 → 원격으로
   Note over PA: __services로 이 이름을 알린 peer를 고른다<br/>(아직 알림이 오지 않은 peer도)
   PA->>PB: RpcRequest (request_id=42, 타입 이름, payload)
-  PB->>PB: RPC 작업 큐 (많아야 256개, 넘치면 가장 오래된 요청을 버린다)
+  PB->>PB: RPC 작업 큐 (많아야 256개, 넘치면 가장 오래된 요청을 버린다. CallbackGroup::Reentrant 서비스는 자기 큐가 따로 있다)
   PB->>S: 타입을 확인 → 여기서 부른다
   S-->>PB: 응답
   PB-->>PA: RpcResponse (request_id=42, status=ok)

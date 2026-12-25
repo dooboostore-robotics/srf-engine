@@ -234,7 +234,7 @@ Node C strand: [c1, c2]     ─┘
   - Waiting tasks sit in the strand and do not occupy a worker thread.
 - Only callbacks that need parallelism bypass the strand with `CallbackGroup::Reentrant`. `TransformListener` does this (so a `lookup_transform(timeout)` inside a callback doesn't wait on its own TF updates).
 - Inline mode: publishing to your own node from inside a callback does not re-enter; it runs right after the current callback finishes.
-- Service handlers and action execution run outside the strand (on the calling thread / action worker). If they touch the same members as callbacks, you need a lock.
+- Service handlers and action execution run outside the strand (on the calling thread / action worker). If they touch the same members as callbacks, you need a lock. Calls from other Apps are handled one after another, all services of the App in one line. A service made with `create_service(name, handler, CallbackGroup::Reentrant)` has a line of its own: it answers at once while another one takes long (an emergency stop).
 
 ## Topics and QoS
 

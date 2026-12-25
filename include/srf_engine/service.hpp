@@ -23,6 +23,12 @@
 
 namespace srf_engine {
 
+// ROS 2 callback group. 기본은 MutuallyExclusive: 한 노드의 구독/타이머 콜백은 서로 동시에 돌지 않아
+// 노드 멤버에 락이 필요 없다 (노드끼리는 병렬). Reentrant는 노드 줄을 거치지 않고 바로 Executor로 간다.
+// 서비스 핸들러는 노드 줄에 넣지 않는다 (동기 호출 데드락을 피하려고): 이 App 안에서 부르면 부른 스레드에서 돈다.
+// 다른 App 이 부르면 그 App 들의 요청이 한 줄로 차례로 돌고 (MutuallyExclusive), Reentrant 인 서비스만 저마다 자기 줄에서 돈다: 다른 서비스가 오래 걸려도 바로 (비상 정지)
+enum class CallbackGroup { MutuallyExclusive, Reentrant };
+
 class ServiceNotFoundError : public std::runtime_error {
  public:
   using std::runtime_error::runtime_error;
@@ -53,6 +59,7 @@ struct ServiceBase {
   std::type_index response_type{typeid(void)};
   std::string type_name;
   ServiceIntrospection introspection = ServiceIntrospection::Contents;
+  bool reentrant = false;
   // 도는 처리기의 수. ServiceServer::destroy 가 기다린다
   std::mutex calls_mutex;
   std::condition_variable calls_cv;
@@ -185,13 +192,15 @@ class ServiceRegistry {
   ServiceRegistry& operator=(const ServiceRegistry&) = delete;
 
   template <class Req, class Res>
-  ServiceServer create_service(const std::string& name, std::function<Res(const Req&)> handler, ServiceIntrospection introspection = ServiceIntrospection::Contents) {
+  ServiceServer create_service(const std::string& name, std::function<Res(const Req&)> handler, ServiceIntrospection introspection = ServiceIntrospection::Contents,
+                               CallbackGroup group = CallbackGroup::MutuallyExclusive) {
     auto state = state_;
     auto service = std::make_shared<detail::ServiceImpl<Req, Res>>();
     service->name = name;
     service->request_type = std::type_index(typeid(Req));
     service->response_type = std::type_index(typeid(Res));
     service->type_name = std::string(msgs::message_type_name<Req>()) + " -> " + std::string(msgs::message_type_name<Res>());
+    service->reentrant = group == CallbackGroup::Reentrant;
     service->handler = std::move(handler);
     service->state = state;
     service->introspection = introspection;
@@ -277,6 +286,7 @@ class ServiceRegistry {
   }
 
   [[nodiscard]] bool has_service(const std::string& name) const;
+  [[nodiscard]] bool reentrant(const std::string& name) const;  // CallbackGroup::Reentrant 로 만든 이 App 의 서비스인가
   [[nodiscard]] std::vector<std::string> names() const;
   [[nodiscard]] std::optional<std::pair<std::type_index, std::type_index>> service_types(
       const std::string& name) const;

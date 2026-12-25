@@ -861,7 +861,7 @@ sequenceDiagram
   Note over PA: no local server → go remote
   Note over PA: pick a peer that advertises this name in __services<br/>(also peers whose advertisement hasn't arrived yet)
   PA->>PB: RpcRequest (request_id=42, type names, payload)
-  PB->>PB: RPC worker queue (max 256, oldest requests dropped on overflow)
+  PB->>PB: RPC worker queue (max 256, oldest requests dropped on overflow; a CallbackGroup::Reentrant service has its own)
   PB->>S: check types → local call
   S-->>PB: response
   PB-->>PA: RpcResponse (request_id=42, status=ok)

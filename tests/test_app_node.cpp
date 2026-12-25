@@ -4,7 +4,9 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <chrono>
 #include <memory>
 #include <set>
@@ -316,5 +318,67 @@ SRF_TEST(servers_change_while_the_app_is_asked_and_shut_down) {
     done = true;
     for (auto& thread : threads) thread.join();
     robot.reset();
+  }
+}
+
+// 비상 정지 같은 서비스 (CallbackGroup::Reentrant) 는 다른 서비스가 오래 걸려도, 요청이 한 줄에 256 넘게 쌓여 버려져도 바로 답한다: 보안 켬 · 끔, 바로 · 중계를 거쳐
+SRF_TEST(reentrant_service_answers_at_once_while_others_take_long) {
+  for (const bool security : {true, false}) {
+    for (const bool relayed : {true, false}) {
+      const auto set = [&](PeerNetworkOptions out) {
+        out.rpc_timeout_sec = 30.0;
+        if (security) return out;
+        out.security = false, out.secret_key.clear(), out.clients.clear();
+        return out;
+      };
+      const auto known = [&](PeerNetworkOptions out) {
+        if (security) out.trust_known_apps = true, out.add_app("robot", public_key("robot"));
+        return set(out);
+      };
+      const auto at = [&](PeerNetworkOptions out, App& server) {
+        out.add_server("127.0.0.1", port(server), security ? public_key(server.context().name()) : "");
+        return out;
+      };
+      App hub_app(nullptr, set(hub("hub_a")));
+      App robot(nullptr, set(relayed ? at(options("robot", {"pc", "robot2"}), hub_app) : options("robot", {"pc", "robot2"})));
+      App& door = relayed ? hub_app : robot;
+      App pc(nullptr, known(at(options("pc", {}), door))), other(nullptr, known(at(options("robot2", {}), door)));
+      std::atomic<bool> go{false};
+      std::atomic<int> began{0}, pressed{0}, answered{0};
+      auto& services = robot.context().services();
+      auto slow = services.create_service<String, String>("map/save", [&](const String& in) {
+        ++began;
+        while (!go) std::this_thread::sleep_for(5ms);
+        return in;
+      });
+      const auto press = [&](const Empty&) { return ++pressed, TriggerResponse{true, ""}; };
+      auto stop = services.create_service<Empty, TriggerResponse>("stop", press, srf_engine::ServiceIntrospection::Contents, srf_engine::CallbackGroup::Reentrant);
+      CHECK(eventually([&] { return pc.context().services().owners("stop").size() == 1 && other.context().services().owners("map/save").size() == 1; }));
+      std::vector<std::thread> calls;
+      const auto flood = [&](int count) {
+        for (int i = 0; i < count; ++i) calls.emplace_back([&] {
+          try { (void)other.context().services().call<String, String>("map/save", {}); } catch (const std::exception&) {}  // 버려진 요청
+          ++answered;
+        });
+      };
+      flood(1);
+      CHECK(eventually([&] { return began == 1; }));
+      flood(300);
+      std::this_thread::sleep_for(300ms);
+      double worst = 0.0;
+      for (int i = 0; i < 20; ++i) {
+        const auto start = std::chrono::steady_clock::now();
+        CHECK((pc.context().services().call<Empty, TriggerResponse>("stop", {}).success));
+        worst = std::max(worst, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+      }
+      std::printf("  security %d relayed %d: worst answer %.1f ms\n", security, relayed, worst * 1000.0);
+      CHECK_EQ(20, pressed.load());
+      CHECK_EQ(1, began.load());
+      CHECK(worst < 0.1);
+      go = true;
+      robot.shutdown();
+      other.shutdown();
+      for (auto& call : calls) call.join();
+    }
   }
 }

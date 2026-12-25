@@ -879,6 +879,21 @@ struct PeerNetwork::Impl {
   };
   // 서비스는 온 차례로 하나씩. AppNode 의 것은 서버에 붙기를 몇 초 기다리므로 줄을 따로 둔다: 그동안에도 멈추기 · 파라미터가 돈다
   RpcLane rpc_lane, app_lane;
+  std::mutex own_lanes_mutex;
+  std::map<std::string, std::unique_ptr<RpcLane>> own_lanes;  // CallbackGroup::Reentrant 인 서비스마다 하나 (첫 요청에 생긴다)
+  // 끝나는 중이면 nullptr
+  RpcLane* lane_for(const std::string& service) {
+    if (locked() && app_service(service)) return &app_lane;
+    if (!context.services().reentrant(service)) return &rpc_lane;
+    std::lock_guard<std::mutex> lock(own_lanes_mutex);
+    if (stopping.load()) return nullptr;
+    auto& lane = own_lanes[service];
+    if (!lane) {
+      lane = std::make_unique<RpcLane>();
+      lane->worker = std::thread([this, mine = lane.get()] { rpc_loop(*mine); });
+    }
+    return lane.get();
+  }
   static bool app_service(const std::string& name) { return name.rfind("app/", 0) == 0; }
 
   void thread_started() {
@@ -1014,7 +1029,12 @@ struct PeerNetwork::Impl {
       }
     }
     rpc_cv.notify_all();
-    for (RpcLane* lane : {&rpc_lane, &app_lane}) {
+    std::vector<RpcLane*> lanes{&rpc_lane, &app_lane};
+    {
+      std::lock_guard<std::mutex> lock(own_lanes_mutex);  // 이 뒤의 lane_for 는 stopping 을 본다
+      for (auto& [service, lane] : own_lanes) lanes.push_back(lane.get());
+    }
+    for (RpcLane* lane : lanes) {
       {
         std::lock_guard<std::mutex> lock(lane->mutex);
         lane->queue.clear();
@@ -3911,15 +3931,16 @@ struct PeerNetwork::Impl {
       task.payload = std::move(envelope->payload);
       task.caller = envelope->caller;
       if (!envelope->caller_node.empty()) task.caller_node = detail::node_name(envelope->caller_node.substr(0, kMaxNodeText), {}, 4 * kMaxKnownNodes);
-      RpcLane& lane = locked() && app_service(task.service) ? app_lane : rpc_lane;
+      RpcLane* lane = lane_for(task.service);
+      if (lane == nullptr) return;
       {
-        std::lock_guard<std::mutex> lock(lane.mutex);
-        if (lane.queue.size() >= 256) {
-          lane.queue.pop_front();  // RPC 폭주 시 오래된 요청을 버린다
+        std::lock_guard<std::mutex> lock(lane->mutex);
+        if (lane->queue.size() >= 256) {
+          lane->queue.pop_front();  // RPC 폭주 시 오래된 요청을 버린다
         }
-        lane.queue.push_back(std::move(task));
+        lane->queue.push_back(std::move(task));
       }
-      lane.cv.notify_one();
+      lane->cv.notify_one();
       return;
     }
     if (frame.type == kFrameActionEvent) {
