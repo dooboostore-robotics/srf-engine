@@ -298,6 +298,15 @@ std::string shown_url(const std::string& url) {
   return url.substr(0, host) + rest.substr(rest.rfind('@') + 1);
 }
 
+std::string without_query(std::string text, const std::string& url) {
+  const std::size_t mark = url.find('?');
+  const std::string query = mark == std::string::npos ? "" : url.substr(mark + 1, url.find('#', mark) - mark - 1);
+  const std::string hidden = "…";
+  if (query.empty()) return text;
+  for (std::size_t at = text.find(query); at != std::string::npos; at = text.find(query, at + hidden.size())) text.replace(at, query.size(), hidden);
+  return text;
+}
+
 Response post_json(const std::string& url, const std::string& body, double timeout_s) {
   return post(url, "application/json", body, timeout_s);
 }
@@ -369,7 +378,7 @@ Response post(const std::string& url, const std::string& content_type, const std
   response.body = std::move(payload);
   if (response.status < 200 || response.status >= 300) {
     response.error = "HTTP " + std::to_string(response.status) + ": " +
-                     response.body.substr(0, 200);
+                     without_query(response.body, url).substr(0, 200);
     return response;
   }
   response.ok = true;
@@ -415,7 +424,7 @@ Response get(const std::string& url, double timeout_s) {
   response.body = std::move(payload);
   if (response.status < 200 || response.status >= 300) {
     response.error = "HTTP " + std::to_string(response.status) + ": " +
-                     response.body.substr(0, 200);
+                     without_query(response.body, url).substr(0, 200);
     return response;
   }
   response.ok = true;

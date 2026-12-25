@@ -1,5 +1,11 @@
 #include <cmath>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
 #include <functional>
+#include <thread>
 #include <sstream>
 #include <filesystem>
 #include <fstream>
@@ -824,4 +830,36 @@ SRF_TEST(util_http_errors_hide_the_secrets_of_the_address) {
       CHECK(answer.error.find("hunter2") == std::string::npos);
       CHECK(answer.error.find("K3Y") == std::string::npos);
     }
+}
+
+// 주소를 통째로 되풀이해 답하는 서버 (302 · 404 의 글): 오류에도, 앞 200 자에서 잘려도 열쇠가 없다. 받은 글 자체는 그대로 준다
+SRF_TEST(util_http_errors_hide_the_query_that_a_server_repeats) {
+  namespace http = srf_engine::http;
+  CHECK_EQ(std::string("no /a?…, nor …"), http::without_query("no /a?key=K3Y, nor key=K3Y", "http://h/a?key=K3Y#x"));
+  CHECK_EQ(std::string("as it is"), http::without_query("as it is", "http://h/a"));
+  CHECK_EQ(std::string("as it is"), http::without_query("as it is", "http://h/a?"));
+  const int door = socket(AF_INET, SOCK_STREAM, 0);
+  sockaddr_in address{};
+  address.sin_family = AF_INET, address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  socklen_t size = sizeof(address);
+  CHECK(bind(door, reinterpret_cast<sockaddr*>(&address), size) == 0 && listen(door, 4) == 0 && getsockname(door, reinterpret_cast<sockaddr*>(&address), &size) == 0);
+  const std::string text = std::string(190, '.') + "/act?key=K3Y-hunter2";
+  std::thread server([&] {
+    for (int i = 0; i < 2; ++i) {
+      const int guest = accept(door, nullptr, nullptr);
+      char request[4096];
+      (void)recv(guest, request, sizeof(request), 0);
+      const std::string answer = "HTTP/1.1 302 Found\r\nContent-Length: " + std::to_string(text.size()) + "\r\nConnection: close\r\n\r\n" + text;
+      (void)send(guest, answer.data(), answer.size(), MSG_NOSIGNAL);
+      close(guest);
+    }
+  });
+  const std::string url = "http://127.0.0.1:" + std::to_string(ntohs(address.sin_port)) + "/act?key=K3Y-hunter2";
+  for (const auto& answer : {http::get(url, 5.0), http::post_json(url, "{}", 5.0)}) {
+    CHECK_EQ(302, answer.status);
+    CHECK_EQ(text, answer.body);
+    CHECK(answer.error.find("K3") == std::string::npos && answer.error.find("key=") == std::string::npos);
+  }
+  server.join();
+  close(door);
 }
