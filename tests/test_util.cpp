@@ -503,7 +503,7 @@ SRF_TEST(util_config_file_knows_where_values_come_from) {
   CHECK(message("extends: /tmp/can.yaml\n", nothing).find("absolute paths") != std::string::npos);
   CHECK(message("mesh: package://nope/can.stl\n", nothing).find(".yaml:1:") != std::string::npos);
   CHECK(message("mas: 1\n", [](const srf_engine::ConfigNode& node) { node.only({"mass"}); }).find("mas: unknown field, did you mean mass? (known: mass)") != std::string::npos);
-  CHECK(message("mass:3\n", nothing).find("bad.yaml: yaml line 1: write name: value") != std::string::npos);  // 어느 파일인지도
+  CHECK(message("a: 1\nmass:3\n", nothing).find("bad.yaml: yaml line 2: write name: value") != std::string::npos);  // 어느 파일인지도
   CHECK_EQ(std::string("mass"), srf_engine::strings::closest("mas", {"shape", "mass"}));
   CHECK_EQ(std::string(), srf_engine::strings::closest("colour_of_it", {"shape", "mass"}));
   CHECK(message("mass: heavy\n", [](const srf_engine::ConfigNode& node) { (void)node.number("mass"); }).find("takes a number") != std::string::npos);
