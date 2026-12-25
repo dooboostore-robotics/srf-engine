@@ -24,6 +24,10 @@ using ParamValue =
 
 [[nodiscard]] std::string param_type_name(const ParamValue& value);
 [[nodiscard]] std::string param_to_string(const ParamValue& value);
+// 이름에 token · key · password · secret 이 든 글 파라미터: 값은 diagnostics · 오류 글 · 녹화 · 화면에 남기지 않는다 (kHiddenParam 으로)
+[[nodiscard]] bool secret_parameter(const std::string& name, const ParamValue& value);
+inline constexpr const char* kHiddenParam = "<hidden>";
+[[nodiscard]] std::string param_shown(const std::string& name, const ParamValue& value);  // param_to_string, 비밀이면 kHiddenParam
 // 글 파라미터 (wanted) 에 숫자 · 참거짓을 준 타입 오류에 덧붙일 말: yaml 의 0.15 는 숫자라 따옴표로 감싸야 글이다. 다른 경우는 ""
 [[nodiscard]] std::string param_quote_hint(const ParamValue& wanted, const ParamValue& given);
 
@@ -141,11 +145,11 @@ class ParameterManager {
     entry.description = std::move(description);
 
     if (entry.validator && !entry.validator(declared_value)) {
-      throw i18n::ErrorOf<ParameterRejectedError>("%s.%s refused the value %s", node.c_str(), name.c_str(), param_to_string(declared_value).c_str());
+      throw i18n::ErrorOf<ParameterRejectedError>("%s.%s refused the value %s", node.c_str(), name.c_str(), param_shown(name, declared_value).c_str());
     }
     // 기본값 자체가 검증을 못 통과하면 선언이 잘못된 것이다 (덮어쓴 값이 유효해도).
     if (chosen && entry.validator && !entry.validator(default_param)) {
-      throw i18n::ErrorOf<ParameterRejectedError>("%s.%s: its own default %s does not pass its check", node.c_str(), name.c_str(), param_to_string(default_param).c_str());
+      throw i18n::ErrorOf<ParameterRejectedError>("%s.%s: its own default %s does not pass its check", node.c_str(), name.c_str(), param_shown(name, default_param).c_str());
     }
     if (declared_value.index() != default_param.index()) {
       throw i18n::ErrorOf<ParameterTypeError>("%s.%s: the type differs from the default", node.c_str(), name.c_str());

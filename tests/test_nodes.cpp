@@ -246,6 +246,12 @@ SRF_TEST(node_diagnostics_lists_interfaces_and_parameters) {
   CHECK(has_value(status, "action_server/task", "std_msgs/String"));
   CHECK(has_value(status, "param/node_diagnostics_period"));
   CHECK(has_value(status, "param/log_level"));
+  // 비밀은 있다는 것만: diagnostics 는 붙은 App 모두에게 간다. 거절할 때의 글에도 없다
+  node.declare_parameter<std::string>("api_token", "token-7731", [](const std::string& value) { return value != "token-9942"; });
+  CHECK(has_value(node.diagnostic_status(), "param/api_token", "<hidden>"));
+  std::string rejected;
+  try { context.parameters().set("probe", "api_token", std::string("token-9942")); } catch (const std::exception& error) { rejected = error.what(); }
+  CHECK(!rejected.empty() && rejected.find("token-9942") == std::string::npos);
   CHECK_EQ(1, static_cast<int>(std::count_if(status.values.begin(), status.values.end(),
                                              [](const auto& kv) { return kv.key == "publisher/chatter"; })));
 }

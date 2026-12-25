@@ -2,6 +2,8 @@
 #include "srf_engine/util/i18n.hpp"
 
 #include <algorithm>
+#include <cctype>
+#include <initializer_list>
 #include <utility>
 
 namespace srf_engine {
@@ -82,6 +84,15 @@ std::string param_to_string(const ParamValue& value) {
       value);
 }
 
+bool secret_parameter(const std::string& name, const ParamValue& value) {
+  if (!std::holds_alternative<std::string>(value) && !std::holds_alternative<std::vector<std::string>>(value)) return false;
+  std::string upper = name;
+  for (auto& c : upper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+  return std::ranges::any_of(std::initializer_list<const char*>{"TOKEN", "KEY", "PASSWORD", "SECRET"}, [&](const char* word) { return upper.find(word) != std::string::npos; });
+}
+
+std::string param_shown(const std::string& name, const ParamValue& value) { return secret_parameter(name, value) ? kHiddenParam : param_to_string(value); }
+
 std::string param_quote_hint(const ParamValue& wanted, const ParamValue& given) {
   return std::holds_alternative<std::string>(wanted) && given.index() < 3 ? " (it takes a text, put it in quotes: '" + param_to_string(given) + "')" : std::string();
 }
@@ -149,7 +160,7 @@ void ParameterManager::set(const std::string& node, const std::string& name, con
       throw i18n::ErrorOf<ParameterTypeError>("%s.%s is of type %s: %s (%s)%s", node.c_str(), name.c_str(), param_type_name(entry.value).c_str(), param_to_string(value).c_str(), param_type_name(value).c_str(), param_quote_hint(entry.value, value).c_str());
     }
     if (entry.validator && !entry.validator(value)) {
-      throw i18n::ErrorOf<ParameterRejectedError>("%s.%s refused the value %s", node.c_str(), name.c_str(), param_to_string(value).c_str());
+      throw i18n::ErrorOf<ParameterRejectedError>("%s.%s refused the value %s", node.c_str(), name.c_str(), param_shown(name, value).c_str());
     }
     if (entry.value == value) {
       on_change = entry.on_change;  // Python kros처럼 같은 값이어도 on_change는 부른다 (이벤트는 내지 않는다)

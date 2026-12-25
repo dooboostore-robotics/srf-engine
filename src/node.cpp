@@ -170,7 +170,7 @@ msgs::DiagnosticStatus Node::diagnostic_status() const {
     if (watch->late()) warn(topic, "deadline 안에 못 낸다");
   }
   for (const auto& [parameter, value] : context_.parameters().declared(name_)) {
-    status.values.push_back({"param/" + parameter, param_to_string(value)});
+    status.values.push_back({"param/" + parameter, param_shown(parameter, value)});
   }
   return status;
 }
