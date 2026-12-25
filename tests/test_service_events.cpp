@@ -396,8 +396,7 @@ SRF_TEST(service_events_never_hold_up_a_call) {
         for (const auto& link : (*apps)["links"].as_array()) if (link["app"].as_string() == "recorder") events_lost = link["events_lost"].as_double();
       });
       CHECK(eventually([&] { return robot.topics().subscription_count("image") == 1 && (!listens || robot.topics().subscription_count("stop/_service_event") == 1) && viz.peer_network()->remote_services().size() >= 4; }));
-      std::atomic<bool> quit{false};
-      std::thread frames([&] { while (camera && !quit) robot.topics().publish("image", String{big.substr(0, 200000)}), std::this_thread::sleep_for(std::chrono::milliseconds(33)); });
+      std::jthread frames([&](std::stop_token quit) { while (camera && !quit.stop_requested()) robot.topics().publish("image", String{big.substr(0, 200000)}), std::this_thread::sleep_for(std::chrono::milliseconds(33)); });
       (void)viz.services().call<String, String>("map", {});
       double latest = 0.0, slowest = 0.0;
       for (int i = 0; i < 3; ++i) {
@@ -412,8 +411,6 @@ SRF_TEST(service_events_never_hold_up_a_call) {
       if (listens && !camera) CHECK(eventually([&] { return events_lost.load() >= 6.0; }));  // stop 세 번의 요청 · 답
       std::printf("    camera %d, slow listener %d: stop began after %.3f s, answered after %.3f s, action %.3f s, events left out %.0f\n", camera, listens, latest, slowest, acted, events_lost.load());
       CHECK(latest < 0.5 && slowest < 0.5 && acted < 0.5);
-      quit = true;
-      frames.join();
     }
 }
 
