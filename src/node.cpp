@@ -201,7 +201,7 @@ void Node::publish_diagnostics() {
   msgs::DiagnosticArray array;
   array.header.stamp = now();
   array.status.push_back(diagnostic_status());
-  publish(DIAGNOSTICS_TOPIC_NAME, std::move(array));
+  publish(DIAGNOSTICS_TOPIC_NAME, std::move(array), QOS_DIAGNOSTICS);
 }
 
 void Node::create_parameter_services() {

@@ -248,6 +248,7 @@ struct QoS {
 | `QOS_TF` | 100 | | `tf` |
 | `QOS_TF_STATIC` | 100 | ✓ | `tf_static` (100 because several publishers share one history) |
 | `QOS_PARAMETER_EVENTS` | 1000 | | `parameter_events` |
+| `QOS_DIAGNOSTICS` | 1000 | | `diagnostics` |
 | `QOS_KEEP_ALL` | none | | Events that must not be lost (action status and results). Watch memory |
 
 - **Subscriber depth**: when more messages than depth are waiting, **the oldest is dropped** (`dropped()` increments). Counted for each sending App, so one App does not push out the messages of another.

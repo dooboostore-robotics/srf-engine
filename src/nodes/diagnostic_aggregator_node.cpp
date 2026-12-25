@@ -42,7 +42,7 @@ DiagnosticAggregatorNode::DiagnosticAggregatorNode(Context& context, std::string
         });
       });
   subscription_ = subscribe<msgs::DiagnosticArray>(
-      DIAGNOSTICS_TOPIC_NAME, [this](const msgs::DiagnosticArray& array) { on_diagnostics(array); });
+      DIAGNOSTICS_TOPIC_NAME, [this](const msgs::DiagnosticArray& array) { on_diagnostics(array); }, QOS_DIAGNOSTICS);
   timer_ = create_timer(period_.value(), [this] { publish_aggregate(); });
 }
 

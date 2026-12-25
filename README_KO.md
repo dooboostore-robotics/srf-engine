@@ -247,6 +247,7 @@ Node C strand: [c1, c2]     ─┘
 | `QOS_LATCHED` | 마지막 1개 기억 | 지도, 로봇 모델처럼 늦게 구독한 쪽도 받아야 하는 값 |
 | `QOS_TF` / `QOS_TF_STATIC` | 최근 100개 / 마지막 100개 기억 | 좌표 변환 |
 | `QOS_PARAMETER_EVENTS` | 최근 1000개 | 파라미터 변경 이벤트 |
+| `QOS_DIAGNOSTICS` | 최근 1000개 | 모든 노드의 진단 |
 | `QOS_KEEP_ALL` | 버리지 않음 | 잃어버리면 안 되는 이벤트(액션 상태와 결과) |
 
 - 토픽의 타입은 처음 사용한 타입으로 고정된다. 다른 타입으로 publish하거나 subscribe하면 예외가 발생한다.

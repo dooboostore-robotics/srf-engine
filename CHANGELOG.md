@@ -84,6 +84,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- An App with more than ten nodes that left could stay STALE in the diagnostics of the others: `diagnostics` now has a depth of 1000 (`QOS_DIAGNOSTICS`), since the depth counts per topic and App, not per node.
 - Switching a velocity topic off (`enable_cmd_vel`) while another thread was publishing could let that speed out after the final zero, so the robot went on until the next command or its watchdog. In the same way a node that left could stay STALE in `diagnostics_agg`. The switch has the last word now.
 - Destroying a node, a service or an `ActionClient` waits until its running callback has ended (it gave up after 2 s, or did not wait, and the callback then used freed memory). It logs every 2 s which callback it waits for. When an App closes, callbacks that wait for an action result are released first, timer callbacks too.
 - A publisher waiting for space in the queue of an App that has just gone is released at once (it waited up to 2 s per message).

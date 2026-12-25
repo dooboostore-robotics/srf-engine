@@ -2142,6 +2142,28 @@ SRF_TEST(net_clock_offsets_of_direct_and_relayed_apps) {
   CHECK(eventually([&] { return !clock_of(hub, b) && !clock_of(a, b); }, 12000ms));
 }
 
+// 노드가 QoS 의 depth 보다 많아도, 줄이 밀린 채로 나가도 마찬가지다
+SRF_TEST(net_diagnostics_forget_every_node_of_a_big_app_that_left) {
+  srf_engine::Context robot(relay_options("robot"));
+  srf_engine::nodes::DiagnosticAggregatorNode aggregator(robot, "aggregator", {{"period", 0.05}, {"stale_timeout", 0.5}, {"node_diagnostics_period", 0.0}});
+  std::mutex mutex;
+  std::set<std::string> now;
+  auto s = robot.topics().subscribe<srf_engine::msgs::DiagnosticArray>("diagnostics_agg", [&](const srf_engine::msgs::DiagnosticArray& array) {
+    std::lock_guard<std::mutex> lock(mutex);
+    now.clear();
+    for (const auto& status : array.status) if (status.name.rfind("/Nodes/node/viz", 0) == 0) now.insert(status.name);
+  });
+  const auto count = [&] { std::lock_guard<std::mutex> lock(mutex); return now.size(); };
+  auto busy = robot.topics().subscribe<srf_engine::msgs::String>("busy", [](const srf_engine::msgs::String&) {});
+  srf_engine::Context viz(relay_options("viz", {robot.peer_network()->port()}));
+  std::vector<std::unique_ptr<srf_engine::Node>> nodes;
+  for (int n = 0; n < 40; ++n) nodes.push_back(std::make_unique<srf_engine::Node>(viz, "viz" + std::to_string(n), std::map<std::string, srf_engine::ParamValue>{{"node_diagnostics_period", 0.2}}));
+  CHECK(eventually([&] { return count() == 40; }, 20000ms));
+  nodes.front()->publish("busy", srf_engine::msgs::String{std::string(4000000, 'x')});  // 줄에 큰 것이 있는 채로 나간다
+  viz.shutdown();
+  CHECK(eventually([&] { return count() == 0; }, 5000ms));
+}
+
 // 정상으로 나간 App 의 노드는 다른 App 의 진단에 STALE 로 남지 않는다 (노드가 App 의 것이든 · App 보다 먼저 사라지든)
 SRF_TEST(net_diagnostics_forget_an_app_that_left_normally) {
   srf_engine::Context robot(relay_options("robot"));

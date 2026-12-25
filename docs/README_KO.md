@@ -248,6 +248,7 @@ struct QoS {
 | `QOS_TF` | 100 | | `tf` |
 | `QOS_TF_STATIC` | 100 | ✓ | `tf_static` (여러 곳에서 내는 것이 기록 하나를 함께 쓰므로 100) |
 | `QOS_PARAMETER_EVENTS` | 1000 | | `parameter_events` |
+| `QOS_DIAGNOSTICS` | 1000 | | `diagnostics` |
 | `QOS_KEEP_ALL` | 없음 | | 잃으면 안 되는 이벤트 (액션의 상태와 결과). 메모리에 주의한다 |
 
 - **구독자의 depth**: depth보다 많은 메시지가 기다리면 **가장 오래된 것을 버린다**(`dropped()`가 오른다). 보내는 App마다 따로 세므로 한 App이 다른 App의 메시지를 밀어내지 않는다.

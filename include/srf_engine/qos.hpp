@@ -37,6 +37,7 @@ inline constexpr QoS QOS_KEEP_ALL{std::nullopt};                     // KEEP_ALL
 inline constexpr QoS QOS_LATCHED{1, Durability::TransientLocal};     // 마지막 하나를 기억
 inline constexpr QoS QOS_SENSOR_DATA{5, Durability::Volatile};       // rmw_qos_profile_sensor_data: KEEP_LAST 5
 inline constexpr QoS QOS_PARAMETER_EVENTS{1000, Durability::Volatile};  // rmw_qos_profile_parameter_events
+inline constexpr QoS QOS_DIAGNOSTICS{1000, Durability::Volatile};    // diagnostics: 노드마다 내는데 depth 는 토픽 · App 단위로 센다. 10 이면 큰 App 이 나갈 때 "껐다" 가 밀려나 STALE 로 남는다
 inline constexpr QoS QOS_COMMAND{1, Durability::Volatile};           // srf 전용: 명령은 최신만
 // srf 전용: 속도 명령 (cmd_vel · cmd_vel_teleop). 최신만, 0.3 s 넘게 늦은 것은 버린다 — 막혔던 Wi-Fi 가 풀릴 때 옛 명령으로 움직이지 않게.
 //   늦은 "멈춰" 도 버려진다: 받는 쪽의 시간 제한 (twist_mux <입력>.timeout · diff_drive_controller command_timeout) 이 세운다

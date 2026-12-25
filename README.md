@@ -247,6 +247,7 @@ Node C strand: [c1, c2]     ─┘
 | `QOS_LATCHED` | Remembers last 1 | Values late subscribers must still receive, like maps and robot models |
 | `QOS_TF` / `QOS_TF_STATIC` | Last 100 / remembers last 100 | Coordinate transforms |
 | `QOS_PARAMETER_EVENTS` | Last 1000 | Parameter change events |
+| `QOS_DIAGNOSTICS` | Last 1000 | Diagnostics of every node |
 | `QOS_KEEP_ALL` | Never drops | Events that must not be lost (action status and results) |
 
 - A topic's type is fixed to the first type used. Publishing or subscribing with a different type throws.
