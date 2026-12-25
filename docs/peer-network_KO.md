@@ -139,10 +139,10 @@ sequenceDiagram
   participant B as Peer B (듣는 쪽)
   A->>B: TCP 연결
   par 양쪽이 동시에
-    A->>B: __hello  version=17, auth=1, name=pc, id=…, encrypt=1, key=(공개)
-    B->>A: __hello  version=17, auth=1, name=robot, id=…, encrypt=1, key=(공개)
+    A->>B: __hello  version=18, auth=1, name=pc, id=…, encrypt=1, key=(공개)
+    B->>A: __hello  version=18, auth=1, name=robot, id=…, encrypt=1, key=(공개)
   end
-  Note over A,B: 버전이 다르면 → 바로 끊는다<br/>"상대 v16, 이쪽 v17 — 같은 srf 버전으로 빌드하라"
+  Note over A,B: 버전이 다르면 → 바로 끊는다<br/>"상대 v17, 이쪽 v18 — 같은 srf 버전으로 빌드하라"
   A->>B: __auth 1  (Noise IK, B의 열쇠를 가진 쪽만 읽을 수 있다)
   Note over B: 이 이름이 이 열쇠로 목록에 있나? 없으면 답 없이 끊는다
   B->>A: __auth 2  (B의 열쇠를 증명한다)
@@ -189,7 +189,7 @@ flowchart LR
 - `--server auto`는 찾은 앱이 **딱 하나일 때** 거기에 붙는다.
 - 끄려면 `announce = false`, 포트를 바꾸려면 `discovery_port`.
 - **붙은 뒤의 토픽 찾기**: peer마다의 `__discover`(토픽 이름 → 타입)를 갖고 있다. `srf topic list`와 `srf bag record -a`는
-  `request_remote_topics()`로 `__discover_request`를 보내 최신 목록을 다시 받는다. 붙은 뒤에 생긴 토픽은 2초 안에 알려지고, 중앙 서버는 처음 듣는 이름을 넘겨준다.
+  `request_remote_topics()`로 `__discover_request`를 보내 최신 목록을 다시 받는다. 토픽은 그 App이 처음 낼 때 알려지고(새것을 20 ms 모아 한 번에), 만들기만 하고 내지 않은 것도 2초 안에 알려진다. 중앙 서버는 처음 듣는 이름을 넘겨준다.
 
 ## 5. 보안
 
@@ -471,7 +471,7 @@ codec이 없는 타입도 **이 프로세스 안에서는 그대로 된다**. �
 | `__auth` | 악수 메시지 셋 ([악수](#악수-차례)) | hello 뒤, 열쇠를 쓸 때: 붙는 쪽, 듣는 쪽, 붙는 쪽 |
 | `__apps` | 줄마다 `app id TAB name` 하나 | ready 바로 뒤(아래 목록들보다 먼저), 그리고 새 App을 들었을 때 |
 | `__nodes` | 줄마다 `app id TAB number TAB node TAB class` 하나 | ready 바로 전(아는 것 모두), 그리고 새 번호를 쓰는 첫 프레임 전. 새것이면 넘겨준다. 한 번 안 번호는 바뀌지 않는다. 많아야 16384개를 갖고, 더는 닿지 않는 App의 것은 버린다 |
-| `__discover` | 줄마다 `topic TAB type name` 하나 | ready 바로 뒤, 물어볼 때, 새 토픽이 있으면 2초마다 |
+| `__discover` | 줄마다 `topic TAB type name` 하나 | ready 바로 뒤, 물어볼 때, 새 토픽의 첫 메시지 20 ms 뒤, 새 토픽이 있으면 2초마다 |
 | `__ping` | 보낸 쪽의 steady 시각 (ns) | ready 바로 뒤, 그다음 2초마다 |
 | `__pong` | ping의 글, 그다음 그것이 온 때와 답할 때의 받는 쪽 시스템 시각 (App이 시뮬레이션 시간이면 대신 `sim`) | `__ping`의 답. 왕복 시간과 시계 차이를 준다 |
 | `__clocks` | 줄마다 `app id, offset, uncertainty, hops` 하나 | 2초마다: 이 App 뒤에 있는 App들의 시계 차이 ([clock-sync.md](clock-sync_KO.md)) |
@@ -484,7 +484,7 @@ codec이 없는 타입도 **이 프로세스 안에서는 그대로 된다**. �
 ```
 u32 request_id · u8 status (0 request · 1 ok · 2 error · 3 still moving) · u8 packed · str request_type · str response_type ·
 u32 payload_len · payload (request/response message) · str error ·            (str = u32 length + bytes)
-u8 hops · u64 target App (0 = any owner) · u64 calling App · u8 tag length (0 or 28) · tag
+u8 hops · u64 target App (0 = any owner) · u64 calling App · str calling node ("" = 노드 없이) · u8 tag length (0 or 28) · tag
 ```
 
 `packed` = 1: payload가 zstd 프레임이다. 토픽과 같은 두 설정([6.2b](#62b-압축한-peer-토픽-type-9))을 쓰지만 다시 늘어놓지는 않는다. 1 MiB 이상이면 가운데 64 KiB로 먼저 해 보고, 3 %보다 덜 줄면(PNG, 압축 파일) 그대로 보낸다. `max_message_size`는 양쪽에서 압축을 푼 크기를 제한하고, 도장은 압축을 푼 payload를 지키며, 중앙 서버는 풀지 않고 넘긴다(압축을 끈 peer에게 갈 때만 푼다).
@@ -794,7 +794,8 @@ sequenceDiagram
 - **액션**: 같은 `ActionServer` / `ActionClient` API다. 네트워크에서는 `<action>/send_goal`, `<action>/cancel_goal` **서비스** +
   `<action>/_action/event` **이벤트 프레임**(feedback, result)으로 간다. 원격으로 가려면 액션 이름마다 codec(goal · feedback · result)을 등록해야 한다.
 - **파라미터**: `<node>/get_parameters`, `set_parameters` 같은 표준 파라미터 서비스가 같은 길로 간다(웹 뷰어의 파라미터 패널).
-- **누가 불렀나**: 요청에 부른 App의 id가 실리므로, 중앙 서버를 거쳐도 처리 함수의 `message_origin()`이 그 App을 가리킨다.
+- **누가 불렀나**: 요청에 부른 App의 id와 노드가 실리므로, 중앙 서버를 거쳐도 처리 함수의 `message_origin()`이 그 둘을 가리킨다.
+- **무엇이 불렸나**: [서비스 이벤트](#서비스-이벤트).
 - **중앙 서버를 거쳐 간다**: `__services`에는 App 자신의 서비스(hop 0) **더하기 다른 이웃들이 알린 모든 서비스**
   (hop + 1)가 주인 App의 id와 함께 들어 있다. 호출은 hop이 가장 적은 이웃으로 간다. hop 0이라고 말할 수 있는 것은 App 자신의 서비스와 구독뿐이고, hop이 0–8 밖인 줄은 무시한다. 그래서 바로 붙은 App은 늘 자기에게 가는 가장 가까운 길이다. 자기에게 없는 서비스의 요청을 받은 peer는
   새 request id로 주인 쪽에 넘기고, 응답을 부른 쪽에 맞춰 돌려준다. 그래서 `A ← B ← C`에서 C는 A의
@@ -805,6 +806,32 @@ sequenceDiagram
 - 테스트: [`net_peer_relays_subscriptions_services_and_actions_through_a_middle_peer`](../tests/test_net.cpp) (줄 `A ← B ← C`)와
   [`net_peer_relay_ring_calls_service_once_and_late_subscriber_gets_latched`](../tests/test_net.cpp).
 
+### 서비스 이벤트
+
+서비스마다 자기에게 일어난 일을 `<service>/_service_event` 토픽으로 알린다(이름과 `event_type` 값은 ROS 2 service introspection의 것, 메시지 타입은 모든 서비스에 `srf_msgs/ServiceEvent` 하나). `srf bag`이 이것을 녹화한다. 액션의 goal과 취소도 서비스다: `<action>/send_goal/_service_event`.
+
+| `event_type` | 내는 쪽 | 담는 것 |
+|---|---|---|
+| `REQUEST_RECEIVED` | 서버가 있는 App | 부른 App과 노드, 요청 |
+| `RESPONSE_SENT` | 서버가 있는 App | 같은 `sequence_number`, 답, 또는 `ok` = false와 오류 |
+| `RESPONSE_RECEIVED` | 부른 App. 아무 서버도 답하지 않았을 때(없거나 `rpc_timeout_sec`이 지났다) **만** | `ok` = false와 까닭. 요청은 담지 않는다 |
+
+- **누가 들을 때만**: 그 토픽을 구독한 곳도, App 안에 녹화기도 없으면 만들지도 보내지도 않는다.
+- **느린 청취자를 아무도 기다리지 않는다**: 듣는 App으로 가는 보내기 큐가 차 있으면, 처리 함수나 답을 세워 두지 않고 이벤트를 뺀다. 몇 개를 뺐는지는 연결마다 세고(`srf/apps`의 `links[].events_lost`), `srf bag`이 그 수를 녹화에 적는다.
+- **토픽 목록에는 없다**(ROS 2도 `_`로 시작하는 이름은 숨긴다): 서비스마다 하나씩 있으니 이름으로 듣는다.
+- `data`는 요청이나 답의 바이트이고 codec 이름이 `type`이다. 비어 있으면 까닭이 `contents`에 있다: `WITHHELD`(아래처럼 빼라고 했다), `UNKNOWN_TYPE`(codec이 없다), `NONE`(답이 없었다).
+- **ROS 2와 다른 점**: ROS 2에서는 노드가 켜기 전에는(`configure_introspection`) 꺼져 있다. 여기서는 모든 서비스에 있고 내용도 담는다. 엔진이 모르는 (당신의) 서비스도 그렇다. `create_service`(또는 `ActionServer`의 생성자)에 `Metadata`라고 적은 것만 뺀다. 그러니 숨기는 것은 만드는 사람이 정한다.
+- **누가 읽을 수 있나**: 다른 토픽처럼, 서버가 있는 App의 토픽을 구독할 수 있는 모든 App이다. 전에는 요청을 부른 쪽 · 서버 · 그 사이의 App만 보았다. 이벤트 토픽을 구독하면 다른 App도 본다. 그래서 **비밀번호, 열쇠, 사람이 친 글을 싣는 서비스는 만들 때 그렇다고 적어야 한다**:
+
+```cpp
+create_service<LoginRequest, LoginResponse>("login", handler, srf_engine::ServiceIntrospection::Metadata);
+srf_engine::ActionServer<Goal, Feedback, Result> action(node, "sign_in", execute, {}, 1, srf_engine::ServiceIntrospection::Metadata);  // goal, feedback, result가 녹화에 남지 않는다
+```
+
+  액션의 `Metadata`는 goal을 서비스 이벤트에서, 내용 모두를 녹화에서 뺄 뿐이다. **네트워크에서 빼는 것이 아니다**: `<action>/_action/event`는 구독한 모든 App에 feedback과 result를 싣고 간다(부른 쪽도 그 길로 결과를 받는다).
+
+  그런 서비스의 이벤트는 누가 언제 불렀고 실패했는지만 말한다. 요청도 답도 오류 글도 없다. 엔진은 `app/add_server`, `app/remove_server`, `app/move_server`와 모든 노드의 `get_parameters`, `set_parameters`, `set_parameters_atomically`를 이렇게 만든다(무엇이 바뀌었는지는 `parameter_events`에 있다).
+
 ## 11. 메시지 종류마다의 처리 한눈에
 
 | 종류 | 누구에게 | 큐 | 잃을 수 있나? | 넘겨주나 | 늦게 온 쪽 |
@@ -814,7 +841,7 @@ sequenceDiagram
 | latched 토픽 (지도, 모델, tf_static) | 구독한 peer | App마다 가장 새것 `depth`개 | 더 새것에만 밀린다 | 예 | **다시 보낸다** (depth개) |
 | 서비스 요청/응답 | 그 서비스를 알린 가장 가까운 peer | 버리지 않는다 (2초 기다림) | 제한 시간 (5초) | 길을 찾아 (많아야 8 hop) | — |
 | 액션 goal/취소 | 서비스와 같다 | | | 길을 찾아 | — |
-| 액션 feedback/result | 구독한 peer | 버리지 않는다 | | 예 (origin·seq로 저마다 한 번) | — |
+| 액션 feedback/result | 구독한 peer | 기다리지 않는다: result는 늘 줄에 세우고, feedback은 차면 버린다 | 상대가 느리면 feedback | 예 (origin·seq로 저마다 한 번) | — |
 | 제어 (`__hello` …) | 그 peer | 버리지 않는다 | | 아니오 | 다시 붙으면 다시 보낸다 |
 | 큰 프레임 (`> fragment_threshold`) | | 큰 큐, 64 KiB 조각 | KEEP_LAST면 큰 것부터 버린다 (latched: 버리지 않고 바뀌기만) | 예 | |
 
