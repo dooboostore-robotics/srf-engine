@@ -108,7 +108,7 @@ struct PeerNetworkOptions {
   //   시계를 고치지는 않는다 — PC 들의 시계는 chrony 로 맞춘다 (docs/clock-sync.md)
   double clock_warn_sec = 0.05;
 
-  // 자동 발견: 대기 중(host 지정)이면 1초마다 UDP로 이름·포트를 알린다 (srf app list, --robot auto).
+  // 자동 발견: 대기 중(host 지정)이면 1초마다 UDP로 이름·포트를 알린다 (srf app list, --server auto).
   bool announce = true;
   std::uint16_t discovery_port = 9099;
 

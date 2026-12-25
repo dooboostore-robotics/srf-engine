@@ -57,8 +57,8 @@ When it fails, `success` is false and `message` says why. The log of the App has
 ## Usage
 
 ```bash
-srf app server move pak 192.168.0.20:9000 srf-key:… --robot 192.168.0.10:9000 --config pc.yaml
-srf app server remove pak 192.168.0.20:9000 --robot … --config pc.yaml
+srf app server move pak 192.168.0.20:9000 srf-key:… --server 192.168.0.10:9000 --config pc.yaml
+srf app server remove pak 192.168.0.20:9000 --server … --config pc.yaml
 ```
 
 ```cpp

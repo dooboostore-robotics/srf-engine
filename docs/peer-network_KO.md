@@ -104,10 +104,10 @@ srf_engine::App app(create_nodes, network);
 
 ```bash
 srf app list                                 # SRF apps on the same network (UDP beacon) and behind them
-srf topic list --robot auto                  # auto-connect to the only robot and list topics
-srf topic echo scan --robot 192.168.0.12:9000
-srf service call prompt/submit "put the can in" --robot 192.168.0.12:9000 --timeout 60
-srf topic hz odom --robot auto --key-file secrets/pc.key --server-key srf-key:…  # a robot that lists its clients
+srf topic list --server auto                  # auto-connect to the only App and list topics
+srf topic echo scan --server 192.168.0.12:9000
+srf service call prompt/submit "put the can in" --server 192.168.0.12:9000 --timeout 60
+srf topic hz odom --server auto --key-file secrets/pc.key --server-key srf-key:…  # an App that lists its clients
 ```
 
 명령 전부는 [srf 명령 문서](https://github.com/dooboostore-robotics/srf/blob/main/docs/srf-cli_KO.md)에 있다.
@@ -179,14 +179,14 @@ auth=1
 
 ```mermaid
 flowchart LR
-  R["로봇: announce_loop<br/>1초마다"] -- "UDP broadcast :9099" --> L["srf app list / --robot auto<br/>2초 동안 듣는다"]
+  R["로봇: announce_loop<br/>1초마다"] -- "UDP broadcast :9099" --> L["srf app list / --server auto<br/>2초 동안 듣는다"]
   R -- "UDP 127.0.0.1:9099" --> L
   L --> D["App id로 겹친 것을 합친다<br/>(loopback보다 진짜 주소를 남긴다)"]
   D --> C["TCP로 붙는다"]
 ```
 
 - `srf app list`는 알림을 2초 모으고, 붙을 수 있는 App에 붙어서 그 뒤의 App까지 더한다. 붙지 못하는 App(열쇠, 프로토콜 버전)도 까닭과 함께 한 줄 나온다.
-- `--robot auto`는 찾은 앱이 **딱 하나일 때** 거기에 붙는다.
+- `--server auto`는 찾은 앱이 **딱 하나일 때** 거기에 붙는다.
 - 끄려면 `announce = false`, 포트를 바꾸려면 `discovery_port`.
 - **붙은 뒤의 토픽 찾기**: peer마다의 `__discover`(토픽 이름 → 타입)를 갖고 있다. `srf topic list`와 `srf bag record -a`는
   `request_remote_topics()`로 `__discover_request`를 보내 최신 목록을 다시 받는다. 붙은 뒤에 생긴 토픽은 2초 안에 알려지고, 중앙 서버는 처음 듣는 이름을 넘겨준다.
@@ -888,7 +888,7 @@ flowchart TB
 
 | 증상 | 볼 것 |
 |---|---|
-| 로봇이 보이지 않는다 | `srf app list` — 알림이 오나? broadcast는 서브넷을 넘지 못한다 → `--robot host:port`로 주소를 바로 준다 |
+| 로봇이 보이지 않는다 | `srf app list` — 알림이 오나? broadcast는 서브넷을 넘지 못한다 → `--server host:port`로 주소를 바로 준다 |
 | "프로토콜 버전이 다르다" | 양쪽을 같은 srf 커밋으로 빌드한다 |
 | "… 은 network.clients 에 없는 이름이다" | 이 App에: 메시지에 나온 공개 열쇠를 그 컴퓨터에서 확인한 뒤 줄을 더한다 |
 | "… 의 키가 network.clients 의 N 째 줄과 다르다" | 이름이 맞는 첫 줄의 열쇠가 다르다: 고치거나, 정확한 이름을 넓은 식보다 위로 옮긴다 |
@@ -898,7 +898,7 @@ flowchart TB
 | "보안이 켜져 있고 clients 가 비어 아무도 붙을 수 없다" | App들을 `network.clients`에 적거나 `network.security: false` |
 | "암호화 설정이 다르다" | 양쪽의 `network.encrypt`를 같게 |
 | "이쪽은 그 App 의 공개키를 모른다" / "… 의 공개키를 모른다: … 를 부르지 않았다", 또는 그 App의 토픽이 오지 않는다 | 바로 붙을 때는 `--server-key` / `servers`, 다른 App 뒤에 있으면 `network.apps` |
-| 토픽이 오지 않는다 | `srf topic info -v <topic>`: 누가 내고, 누가 구독하고, QoS는 무엇이고, 구독자가 무엇을 버렸나. `srf topic list --robot …`에 있나? 내 프로세스가 **구독**하나? 사용자 타입이면 양쪽에서 `register_topic_type`을 불렀나(같은 kind)? 로그에 "토픽 코덱이 없어" 경고가 있나 |
+| 토픽이 오지 않는다 | `srf topic info -v <topic>`: 누가 내고, 누가 구독하고, QoS는 무엇이고, 구독자가 무엇을 버렸나. `srf topic list --server …`에 있나? 내 프로세스가 **구독**하나? 사용자 타입이면 양쪽에서 `register_topic_type`을 불렀나(같은 kind)? 로그에 "토픽 코덱이 없어" 경고가 있나 |
 | 시각이 옛날이나 미래로 보이고, PC 둘 사이의 TF가 실패한다 | 시계가 다르다: 뷰어 Apps 화면의 `시계`와 [clock-sync.md](clock-sync_KO.md)를 본다 |
 | 바로 붙으면 되는데 중앙 서버를 거치면 안 된다 | 그 App의 `relay` / `relay_filter` (`srf app info <app>`) |
 | 서비스 제한 시간 초과 | 이어진 App들이 서버가 있는 프로세스까지 닿나(`srf app graph`가 연결을 보여 준다)? 느린 서비스면 `rpc_timeout_sec` / `--timeout` |
@@ -934,7 +934,7 @@ flowchart TB
 - **IPv4로 듣는다** (듣는 소켓은 AF_INET). 붙는 쪽은 `getaddrinfo`로 IPv6 주소에도 닿을 수 있다.
 - **알림은 broadcast다** — 같은 서브넷에서만 보인다. 다른 네트워크면 주소를 바로 준다.
 - 구독, 서비스, 넘겨주는 요청은 **많아야 8 hop** (`kMaxHops`).
-- **연결 모양을 저절로 정하지 않는다** — App은 시킨 곳에 붙는다(`servers`. `--robot auto`는 로봇 자체를 고른다). 느린 연결에 토픽마다 한 벌만 흐르게 하는 것은 App을 어떻게 잇느냐에 달렸다([9절](#구독도-퍼진다--로봇은-한-번만-보낸다)).
+- **연결 모양을 저절로 정하지 않는다** — App은 시킨 곳에 붙는다(`servers`. `--server auto`는 App 을 스스로 고른다). 느린 연결에 토픽마다 한 벌만 흐르게 하는 것은 App을 어떻게 잇느냐에 달렸다([9절](#구독도-퍼진다--로봇은-한-번만-보낸다)).
 - **중앙 서버의 목록에 있는 App은 다른 App들로 가는 길이라고 나설 수 있다.** 지나가는 것을 지어내거나 바꾸지는 못하지만(이미지와 point cloud는 빼고), 읽거나 사라지게 할 수는 있다. 바로 붙은 App에는 늘 바로 간다. 그 연결이 3초 동안 조용하고 다른 길이 있을 때만 예외다.
 - **중앙 서버 뒤에서 모르게 끊긴 연결**: 중앙 서버가 옛 연결이 죽은 것을 보기 전에(1–2초) 구독자가 다시 붙으면, 그 사이에 낸 latched 값이 다음 값이 나올 때까지 닿지 않을 수 있다. 두 중앙 서버 사이가 끊기고 길이가 같은 다른 길이 이어받을 때도 같다: 내는 쪽에는 달라진 것이 보이지 않는다.
 - **이름은 남는다**: App은 들은 App 가운데 마지막 4096개의 이름을 다시 시작할 때까지 기억한다(시작할 때마다 하나로 센다). 그 뒤의 App은 id만 나온다.

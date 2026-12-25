@@ -104,10 +104,10 @@ srf_engine::App app(create_nodes, network);
 
 ```bash
 srf app list                                 # SRF apps on the same network (UDP beacon) and behind them
-srf topic list --robot auto                  # auto-connect to the only robot and list topics
-srf topic echo scan --robot 192.168.0.12:9000
-srf service call prompt/submit "put the can in" --robot 192.168.0.12:9000 --timeout 60
-srf topic hz odom --robot auto --key-file secrets/pc.key --server-key srf-key:…  # a robot that lists its clients
+srf topic list --server auto                  # auto-connect to the only App and list topics
+srf topic echo scan --server 192.168.0.12:9000
+srf service call prompt/submit "put the can in" --server 192.168.0.12:9000 --timeout 60
+srf topic hz odom --server auto --key-file secrets/pc.key --server-key srf-key:…  # an App that lists its clients
 ```
 
 See the [srf command docs](https://github.com/dooboostore-robotics/srf/blob/main/docs/srf-cli.md) for all commands.
@@ -179,14 +179,14 @@ auth=1
 
 ```mermaid
 flowchart LR
-  R["robot: announce_loop<br/>every 1 s"] -- "UDP broadcast :9099" --> L["srf app list / --robot auto<br/>listen for 2 s"]
+  R["robot: announce_loop<br/>every 1 s"] -- "UDP broadcast :9099" --> L["srf app list / --server auto<br/>listen for 2 s"]
   R -- "UDP 127.0.0.1:9099" --> L
   L --> D["merge duplicates by App id<br/>(keep the real address over loopback)"]
   D --> C["connect over TCP"]
 ```
 
 - `srf app list` collects beacons for 2 s, attaches to the Apps it can and adds the Apps behind them. An App it cannot attach to (keys, protocol version) still gets a line with the reason.
-- `--robot auto` connects to the app it found **if there is exactly one**.
+- `--server auto` connects to the app it found **if there is exactly one**.
 - To turn it off use `announce = false`; to change the port use `discovery_port`.
 - **Topic discovery after connecting**: each peer's `__discover` (topic name → type) is kept. `srf topic list` and `srf bag record -a`
   call `request_remote_topics()` to send `__discover_request` and get the latest list again. A topic created after connecting is announced within 2 s, and relay Apps pass on names they had not heard.
@@ -888,7 +888,7 @@ flowchart TB
 
 | Symptom | Check |
 |---|---|
-| Robot doesn't show up | `srf app list` — are beacons arriving? Broadcasts don't cross subnets → give the address directly with `--robot host:port` |
+| Robot doesn't show up | `srf app list` — are beacons arriving? Broadcasts don't cross subnets → give the address directly with `--server host:port` |
 | "프로토콜 버전이 다르다" (protocol version differs) | build both sides from the same srf commit |
 | "… 은 network.clients 에 없는 이름이다" (that name is not in network.clients) | on this App: add a line for it, after checking the public key in the message on that machine |
 | "… 의 키가 network.clients 의 N 째 줄과 다르다" (its key differs from line N) | the first line that fits the name has another key: correct it, or move an exact name above a wide expression |
@@ -898,7 +898,7 @@ flowchart TB
 | "보안이 켜져 있고 clients 가 비어 아무도 붙을 수 없다" (security is on and clients is empty: nobody can attach) | write the Apps into `network.clients`, or `network.security: false` |
 | "암호화 설정이 다르다" (encryption settings differ) | the same `network.encrypt` on both sides |
 | "이쪽은 그 App 의 공개키를 모른다" / "… 의 공개키를 모른다: … 를 부르지 않았다" (this side does not know that App's public key; the call was not made), or its topics never arrive | `--server-key` / `servers` when connecting to it directly, `network.apps` when it is behind another App |
-| Topic doesn't arrive | `srf topic info -v <topic>`: who publishes, who subscribes, with which QoS, and what the subscriber dropped. Is it in `srf topic list --robot …`? Does my process **subscribe** to it? For a user type, is `register_topic_type` called on both sides (same kind)? Look for the "토픽 코덱이 없어" (no topic codec) warning in the log |
+| Topic doesn't arrive | `srf topic info -v <topic>`: who publishes, who subscribes, with which QoS, and what the subscriber dropped. Is it in `srf topic list --server …`? Does my process **subscribe** to it? For a user type, is `register_topic_type` called on both sides (same kind)? Look for the "토픽 코덱이 없어" (no topic codec) warning in the log |
 | Stamps look old or from the future, TF between two PCs fails | the clocks differ: see `시계` on the viewer's Apps screen and [clock-sync.md](clock-sync.md) |
 | Works directly but not through a relay App | that App's `relay` / `relay_filter` (`srf app info <app>`) |
 | Service timeout | Does a chain of connected Apps reach the process hosting the server (`srf app graph` shows the links)? For slow services, `rpc_timeout_sec` / `--timeout` |
@@ -934,7 +934,7 @@ Inter-process round-trip (64 B) measured on the same machine in the same contain
 - **Listens on IPv4** (listen socket is AF_INET). The connecting side can reach IPv6 addresses via `getaddrinfo`.
 - **Beacons are broadcast** — visible only on the same subnet. For other networks, give the address directly.
 - **At most 8 hops** (`kMaxHops`) for subscriptions, services and relayed requests.
-- **No automatic topology** — each App connects where it is told (`servers`, `--robot auto` picks the robot itself). Keeping a slow link to one copy per topic is up to how Apps are connected ([section 9](#subscriptions-propagate--the-robot-sends-once)).
+- **No automatic topology** — each App connects where it is told (`servers`, `--server auto` picks the App itself). Keeping a slow link to one copy per topic is up to how Apps are connected ([section 9](#subscriptions-propagate--the-robot-sends-once)).
 - **An App on the list of a relay can offer itself as a way to others.** It cannot forge or change what passes (except images and point clouds), but it can read it or let it disappear. A directly connected App is always reached directly, unless its link has been silent for 3 s and another way is offered.
 - **A connection that breaks unnoticed behind a relay**: when a subscriber comes back to the relay before the relay has seen the old connection die (1–2 s), a latched value published in that time may not reach it until the next one. The same goes for a break between two relays when another way of the same length takes over: the publisher sees no difference.
 - **Names are kept**: an App remembers the names of the last 4096 Apps it heard of (each start counts) until it is restarted; later ones show their id only.
