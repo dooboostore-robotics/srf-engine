@@ -69,7 +69,7 @@ The files are the same; the viewers bring the texts of all repositories together
 
 | Viewer | Text | Title of a tab or panel |
 |---|---|---|
-| Web | `import { tr } from '../i18n.js'`, then `tr('my_repo.files.found', count)` (`%s` and `%d`). In the components of the web viewer (`artifacts/web/src`): `t('srf-viz.…')`, which writes every language and shows one | `tr('…')`; give `addView` an `id`, which stays the same in every language |
+| Web | `import { say, t, tr } from '../i18n.js'`. `t('my_repo.files.found', count)` (`%s` and `%d`) is the text in every language; the helpers (`row`, `button`, `setLevel`, `host.toast` …) take it, `say(node, t('…'))` writes it on an element and `say(node, t('…'), 'title')` as its title. The page shows one language and changes it at once. Put together: ``t((tr) => `${name}: ${tr('…')}`)``. `tr('…')` alone is one string in the language of now: only for a canvas and `confirm()` | `t('…')`; give `addView` an `id`, which stays the same in every language |
 | Qt | `QObject::tr("my_repo.files.found").arg(count)`, with `%1` in the text | `english("…")`: the title is also a name (`--tab`). The viewer translates it |
 | Terminal | `tr("…")`, `text("…", …)` | `tr("…")` |
 

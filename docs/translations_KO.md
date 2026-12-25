@@ -69,7 +69,7 @@ translation:
 
 | 뷰어 | 글 | 탭 · 패널의 제목 |
 |---|---|---|
-| 웹 | `import { tr } from '../i18n.js'` 뒤에 `tr('my_repo.files.found', count)`(`%s`와 `%d`). 웹 뷰어의 컴포넌트(`artifacts/web/src`)에서는 `t('srf-viz.…')`: 모든 언어를 적고 하나만 보인다 | `tr('…')`. `addView`에는 언어가 바뀌어도 같은 `id`를 준다 |
+| 웹 | `import { say, t, tr } from '../i18n.js'`. `t('my_repo.files.found', count)`(`%s`와 `%d`)는 모든 언어의 글이다. 도우미(`row`, `button`, `setLevel`, `host.toast` …)가 그대로 받고, `say(node, t('…'))`는 요소에, `say(node, t('…'), 'title')`은 풍선 도움말에 적는다. 화면은 하나만 보이고 바로 바뀐다. 이어 붙일 때: ``t((tr) => `${name}: ${tr('…')}`)``. `tr('…')`만 쓰면 지금 언어의 글 하나다: 캔버스와 `confirm()`에만 | `t('…')`. `addView`에는 언어가 바뀌어도 같은 `id`를 준다 |
 | Qt | `QObject::tr("my_repo.files.found").arg(count)`, 글에는 `%1` | `english("…")`: 제목은 이름(`--tab`)이기도 하다. 뷰어가 옮긴다 |
 | 터미널 | `tr("…")`, `text("…", …)` | `tr("…")` |
 
