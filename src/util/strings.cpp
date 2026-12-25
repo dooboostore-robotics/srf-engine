@@ -1,6 +1,7 @@
 #include "srf_engine/util/strings.hpp"
 
 #include <algorithm>
+#include <numeric>
 #include <cctype>
 #include <cerrno>
 #include <cmath>
@@ -66,6 +67,25 @@ std::optional<double> to_double(std::string_view text) {
   const double value = std::strtod(t.c_str(), &end);
   if (*end != '\0' || !std::isfinite(value)) return std::nullopt;
   return value;
+}
+
+std::string closest(const std::string& word, const std::vector<std::string>& names) {
+  std::string best;
+  std::size_t least = std::max<std::size_t>(1, word.size() / 3) + 1;
+  for (const auto& name : names) {
+    std::vector<std::size_t> row(name.size() + 1);  // 고칠 글자 수 (넣기 · 빼기 · 바꾸기)
+    std::iota(row.begin(), row.end(), std::size_t{0});
+    for (std::size_t i = 1; i <= word.size(); ++i) {
+      std::size_t before = row[0]++;
+      for (std::size_t j = 1; j <= name.size(); ++j) {
+        const std::size_t change = before + (word[i - 1] == name[j - 1] ? 0 : 1);
+        before = row[j];
+        row[j] = std::min({row[j] + 1, row[j - 1] + 1, change});
+      }
+    }
+    if (row.back() < least) least = row.back(), best = name;
+  }
+  return best;
 }
 
 }  // namespace srf_engine::strings

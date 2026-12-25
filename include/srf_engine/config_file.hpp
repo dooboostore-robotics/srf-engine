@@ -27,7 +27,8 @@ class ConfigNode {
   [[nodiscard]] std::string file(const std::string& key = {}) const;           // 이 칸을 마지막으로 적은 파일 (비우면 이 맵의 아무 칸). 모르면 ""
   [[nodiscard]] std::vector<std::string> inherited() const;                    // 이 맵이 extends 로 물려받은 파일들 (먼 것부터)
   [[nodiscard]] const Json& value() const { return value_; }
-  [[noreturn]] void fail(const std::string& key, const std::string& why) const;
+  [[noreturn, gnu::format(printf, 3, 4)]] void fail(const std::string& key, const char* format, ...) const;  // i18n::Error: 까닭은 영어로 쓰고 lang/ko.json 에 옮긴다
+  [[noreturn]] void fail(const std::string& key, const std::exception& error) const;  // 다른 곳이 말한 까닭 (번역도 그대로)
 
  private:
   Json value_, origin_;
