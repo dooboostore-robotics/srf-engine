@@ -157,7 +157,8 @@ void ParameterManager::set(const std::string& node, const std::string& name, con
       throw i18n::ErrorOf<ParameterRejectedError>("%s.%s is read-only: it is set when the App starts, restart to change it", node.c_str(), name.c_str());
     }
     if (entry.value.index() != value.index()) {
-      throw i18n::ErrorOf<ParameterTypeError>("%s.%s is of type %s: %s (%s)%s", node.c_str(), name.c_str(), param_type_name(entry.value).c_str(), param_to_string(value).c_str(), param_type_name(value).c_str(), param_quote_hint(entry.value, value).c_str());
+      const ParamValue shown = secret_parameter(name, entry.value) ? ParamValue(std::string(kHiddenParam)) : value;
+      throw i18n::ErrorOf<ParameterTypeError>("%s.%s is of type %s: %s (%s)%s", node.c_str(), name.c_str(), param_type_name(entry.value).c_str(), param_to_string(shown).c_str(), param_type_name(value).c_str(), param_quote_hint(entry.value, shown).c_str());
     }
     if (entry.validator && !entry.validator(value)) {
       throw i18n::ErrorOf<ParameterRejectedError>("%s.%s refused the value %s", node.c_str(), name.c_str(), param_shown(name, value).c_str());

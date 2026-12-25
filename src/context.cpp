@@ -91,7 +91,12 @@ Context::Context(Options options, std::uint64_t id)
   }
   if (options.publish_parameter_events) {
     parameters_->set_event_callback([this](const ParameterEvent& event) {
-      topics_->publish(resolve_name(event.node, "parameter_events"), event, QOS_PARAMETER_EVENTS, event.node);
+      ParameterEvent told = event;
+      if (secret_parameter(event.name, event.new_value)) {  // 붙은 App 모두에게 간다: 바뀌었다는 것만
+        told.new_value = std::string(kHiddenParam);
+        if (told.old_value) told.old_value = std::string(kHiddenParam);
+      }
+      topics_->publish(resolve_name(event.node, "parameter_events"), told, QOS_PARAMETER_EVENTS, event.node);
     });
   }
 }

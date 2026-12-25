@@ -608,7 +608,7 @@ auto response = call_service<SetParametersRequest, SetParametersResponse>("colli
 
 ### parameter_events and log_level
 
-- Every declaration and change publishes `ParameterEvent{node, name, declared, old_value, new_value}` on the `parameter_events` topic (`QOS_PARAMETER_EVENTS`) (disabled with `publish_parameter_events=false`).
+- Every declaration and change publishes `ParameterEvent{node, name, declared, old_value, new_value}` on the `parameter_events` topic (`QOS_PARAMETER_EVENTS`) (disabled with `publish_parameter_events=false`). The value of a text parameter whose name contains `token`, `key`, `password` or `secret` is `<hidden>` there and in `diagnostics`: both go to every connected App.
 - Every node has a `log_level` parameter (string, default `"INFO"`; `DEBUG`, `INFO`, `WARN`, `ERROR`, `FATAL`), so the log level can be changed at runtime.
 
 ---

@@ -24,7 +24,7 @@ using ParamValue =
 
 [[nodiscard]] std::string param_type_name(const ParamValue& value);
 [[nodiscard]] std::string param_to_string(const ParamValue& value);
-// 이름에 token · key · password · secret 이 든 글 파라미터: 값은 diagnostics · 오류 글 · 녹화 · 화면에 남기지 않는다 (kHiddenParam 으로)
+// 이름에 token · key · password · secret 이 든 글 파라미터: 값은 토픽 (diagnostics · parameter_events) · 오류 글 · 녹화 · 화면에 남기지 않는다 (kHiddenParam 으로)
 [[nodiscard]] bool secret_parameter(const std::string& name, const ParamValue& value);
 inline constexpr const char* kHiddenParam = "<hidden>";
 [[nodiscard]] std::string param_shown(const std::string& name, const ParamValue& value);  // param_to_string, 비밀이면 kHiddenParam
@@ -132,7 +132,8 @@ class ParameterManager {
         chosen = std::vector<double>(ints.begin(), ints.end());
       }
       if (chosen->index() != default_param.index()) {
-        throw i18n::ErrorOf<ParameterTypeError>("%s.%s is of type %s: %s (%s)%s", node.c_str(), name.c_str(), param_type_name(default_param).c_str(), param_to_string(*chosen).c_str(), param_type_name(*chosen).c_str(), param_quote_hint(default_param, *chosen).c_str());
+        const ParamValue shown = secret_parameter(name, default_param) ? ParamValue(std::string(kHiddenParam)) : *chosen;
+        throw i18n::ErrorOf<ParameterTypeError>("%s.%s is of type %s: %s (%s)%s", node.c_str(), name.c_str(), param_type_name(default_param).c_str(), param_to_string(shown).c_str(), param_type_name(*chosen).c_str(), param_quote_hint(default_param, shown).c_str());
       }
       declared_value = *chosen;
     }
@@ -172,6 +173,7 @@ class ParameterManager {
   [[nodiscard]] T get_as(const std::string& node, const std::string& name) const {
     const ParamValue value = get(node, name);
     if (!std::holds_alternative<T>(value)) {
+      const ParamValue shown = secret_parameter(name, default_param) ? ParamValue(std::string(kHiddenParam)) : *chosen;
       throw i18n::ErrorOf<ParameterTypeError>("%s.%s is of type %s", node.c_str(), name.c_str(), param_type_name(value).c_str());
     }
     return std::get<T>(value);

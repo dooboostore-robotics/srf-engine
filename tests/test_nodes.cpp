@@ -22,6 +22,7 @@
 #include "srf_engine/time/time.hpp"
 #include "srf_engine/util/json.hpp"
 
+#include "srf_engine/net/topic_codec.hpp"
 #include "test_framework.hpp"
 
 #include <unistd.h>
@@ -246,14 +247,33 @@ SRF_TEST(node_diagnostics_lists_interfaces_and_parameters) {
   CHECK(has_value(status, "action_server/task", "std_msgs/String"));
   CHECK(has_value(status, "param/node_diagnostics_period"));
   CHECK(has_value(status, "param/log_level"));
-  // 비밀은 있다는 것만: diagnostics 는 붙은 App 모두에게 간다. 거절할 때의 글에도 없다
-  node.declare_parameter<std::string>("api_token", "token-7731", [](const std::string& value) { return value != "token-9942"; });
-  CHECK(has_value(node.diagnostic_status(), "param/api_token", "<hidden>"));
-  std::string rejected;
-  try { context.parameters().set("probe", "api_token", std::string("token-9942")); } catch (const std::exception& error) { rejected = error.what(); }
-  CHECK(!rejected.empty() && rejected.find("token-9942") == std::string::npos);
   CHECK_EQ(1, static_cast<int>(std::count_if(status.values.begin(), status.values.end(),
                                              [](const auto& kv) { return kv.key == "publisher/chatter"; })));
+}
+
+// 비밀 파라미터의 값은 어느 토픽에도, 오류 글에도 없다: 토픽은 붙은 App 모두에게 간다
+SRF_TEST(node_secret_parameters_are_on_no_topic) {
+  srf_engine::Context context;
+  std::mutex mutex;
+  std::map<std::string, std::string> seen;  // 토픽 → 낸 것 모두의 JSON
+  const auto hook = context.topics().add_publish_hook([&](const std::string& topic, std::type_index type, const std::shared_ptr<const void>& message, srf_engine::QoS, const srf_engine::detail::Delivery&) {
+    const auto* codec = srf_engine::net::find_topic_type(type);
+    std::lock_guard<std::mutex> lock(mutex);
+    if (codec != nullptr) codec->to_json(seen[topic], message.get());
+  });
+  srf_engine::Node node(context, "probe", {{"node_diagnostics_period", 0.05}});
+  node.declare_parameter<std::string>("api_token", "token-7731", [](const std::string& value) { return value != "token-9942"; });
+  context.parameters().set("probe", "api_token", std::string("token-5512"));
+  std::string errors;
+  for (const srf_engine::ParamValue& wrong : {srf_engine::ParamValue(std::string("token-9942")), srf_engine::ParamValue(std::int64_t{8812345670912})})
+    try { context.parameters().set("probe", "api_token", wrong); } catch (const std::exception& error) { errors += error.what(); }
+  CHECK(!errors.empty() && errors.find("token-9942") == std::string::npos && errors.find("8812345670912") == std::string::npos);
+  const auto told = [&](const char* topic) { std::lock_guard<std::mutex> lock(mutex); return seen[topic].find("api_token") != std::string::npos; };
+  for (int i = 0; i < 200 && !(told("parameter_events") && told("diagnostics")); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  CHECK(told("parameter_events") && told("diagnostics"));
+  context.topics().remove_publish_hook(hook);
+  for (const auto& [topic, json] : seen)
+    for (const char* secret : {"token-7731", "token-5512", "token-9942", "8812345670912"}) if (json.find(secret) != std::string::npos) srftest::fail(__FILE__, __LINE__, "a secret in " + topic);
 }
 
 SRF_TEST(node_diagnostics_published_on_period) {

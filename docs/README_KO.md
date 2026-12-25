@@ -590,7 +590,7 @@ auto response = call_service<SetParametersRequest, SetParametersResponse>("colli
 
 ### parameter_events와 log_level
 
-- 선언하고 바꿀 때마다 `parameter_events` 토픽(`QOS_PARAMETER_EVENTS`)에 `ParameterEvent{node, name, declared, old_value, new_value}`를 낸다(`publish_parameter_events=false`로 끈다).
+- 선언하고 바꿀 때마다 `parameter_events` 토픽(`QOS_PARAMETER_EVENTS`)에 `ParameterEvent{node, name, declared, old_value, new_value}`를 낸다(`publish_parameter_events=false`로 끈다). 이름에 `token`, `key`, `password`, `secret`이 든 글 파라미터의 값은 여기와 `diagnostics`에서 `<hidden>`이다: 둘 다 붙은 App 모두에게 간다.
 - 모든 노드에 `log_level` 파라미터(string, 기본 `"INFO"`. `DEBUG`, `INFO`, `WARN`, `ERROR`, `FATAL`)가 있어서 실행 중에 로그 수준을 바꿀 수 있다.
 
 ---
