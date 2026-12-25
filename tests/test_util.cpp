@@ -17,6 +17,7 @@
 #include "srf_engine/util/args.hpp"
 #include "srf_engine/util/base64.hpp"
 #include "srf_engine/util/hash.hpp"
+#include "srf_engine/util/http.hpp"
 #include "srf_engine/util/json.hpp"
 #include "srf_engine/util/strings.hpp"
 #include "srf_engine/util/yaml.hpp"
@@ -752,4 +753,21 @@ SRF_TEST(util_resolve_package_uri) {
   options.packages = packages;
   srf_engine::Context context(options);
   CHECK_EQ(std::string("/opt/demo"), context.packages().at("demo"));
+}
+
+// 주소 속 열쇠는 보이는 글에 없다: 오류는 서비스 · 액션의 답과 상태 토픽에 실려 붙은 App 모두에게 간다
+SRF_TEST(util_http_errors_hide_the_secrets_of_the_address) {
+  namespace http = srf_engine::http;
+  CHECK_EQ(std::string("http://host:8766/act/m"), http::shown_url("http://user:hunter2@host:8766/act/m?key=K3Y#x"));
+  CHECK_EQ(std::string("http://host"), http::shown_url("http://host?key=K3Y"));
+  CHECK_EQ(std::string("http://127.0.0.1:8768/detect"), http::shown_url("http://127.0.0.1:8768/detect"));
+  CHECK_EQ(std::string("host:1/a"), http::shown_url("user:hunter2@host:1/a?key=K3Y"));
+  CHECK_EQ(std::string(), http::shown_url(""));
+  for (const char* url : {"https://user:hunter2@host/act?key=K3Y", "user:hunter2@host/act?key=K3Y", "http://user:hunter2@127.0.0.1:1/act?key=K3Y", "http://user:hunter2@127.0.0.1", "http://127.0.0.1:x?key=K3Y", "http://user:hunter2@?key=K3Y"})
+    for (const auto& answer : {http::post_json(url, "{}", 1.0), http::get(url, 1.0)}) {
+      CHECK(!answer.ok);
+      CHECK(!answer.error.empty());
+      CHECK(answer.error.find("hunter2") == std::string::npos);
+      CHECK(answer.error.find("K3Y") == std::string::npos);
+    }
 }

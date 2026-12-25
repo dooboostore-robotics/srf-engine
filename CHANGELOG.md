@@ -86,6 +86,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- An error of `srf_engine::http` no longer shows the user, password and query of the address: it goes into service answers, action results and status topics. `http::shown_url` gives the address to show or log.
 - An App with more than ten nodes that left could stay STALE in the diagnostics of the others: `diagnostics` now has a depth of 1000 (`QOS_DIAGNOSTICS`), since the depth counts per topic and App, not per node.
 - The value of a text parameter whose name contains token, key, password or secret is `<hidden>` in `diagnostics`, in `parameter_events` and in error texts. Both topics go to every connected App.
 - A slow App that listens to service or action events (a recorder behind bad Wi-Fi) no longer delays the handler, the answer or the action by up to 2 s each: events that do not fit in the send queue are left out and counted (`links[].events_lost` in `srf/apps`). The result of an action is left out only when the queue is twice as full.

@@ -36,13 +36,15 @@ Endpoint parse_endpoint(const std::string& url) {
   constexpr std::string_view kScheme = "http://";
   Endpoint endpoint;
   if (url.rfind(kScheme, 0) != 0) {
-    endpoint.error = "only http:// URLs work: " + url;
+    endpoint.error = "only http:// URLs work: " + shown_url(url);
     return endpoint;
   }
   std::string rest = url.substr(kScheme.size());
-  const std::size_t slash = rest.find('/');
-  std::string authority = slash == std::string::npos ? rest : rest.substr(0, slash);
-  endpoint.path = slash == std::string::npos ? "/" : rest.substr(slash);
+  const std::size_t end_of_host = std::min(rest.find_first_of("/?#"), rest.size());
+  std::string authority = rest.substr(0, end_of_host);
+  authority.erase(0, authority.rfind('@') + 1);  // "사용자:비밀번호@" 는 보내지 않는다. 남겨 두면 아래 오류 글에 실린다
+  endpoint.path = rest.substr(end_of_host);
+  if (endpoint.path.empty() || endpoint.path[0] != '/') endpoint.path.insert(0, "/");
   const std::size_t colon = authority.rfind(':');
   if (colon != std::string::npos) {
     endpoint.host = authority.substr(0, colon);
@@ -289,6 +291,12 @@ bool receive_response(int fd, std::string& out, bool& reusable, std::string& err
 }
 
 }  // namespace
+
+std::string shown_url(const std::string& url) {
+  const std::size_t scheme = url.find("://"), host = scheme == std::string::npos ? 0 : scheme + 3;
+  std::string rest = url.substr(host, std::min(url.find_first_of("?#", host), url.size()) - host);
+  return url.substr(0, host) + rest.substr(rest.rfind('@') + 1);
+}
 
 Response post_json(const std::string& url, const std::string& body, double timeout_s) {
   return post(url, "application/json", body, timeout_s);
