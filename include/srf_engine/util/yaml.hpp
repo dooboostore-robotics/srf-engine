@@ -20,6 +20,7 @@ class Error : public i18n::Error {
  public:
   Error(int line, const i18n::Error& why)
       : i18n::Error(i18n::Both{"yaml line " + std::to_string(line) + ": " + why.what(), i18n::text("yaml line %d: %s", line, why.local().c_str())}), line_(line) {}
+  Error(const std::string& file, const Error& error) : i18n::Error(i18n::Both{file + ": " + error.what(), file + ": " + error.local()}), line_(error.line_) {}
   [[nodiscard]] int line() const { return line_; }
 
  private:

@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - Texts in English or Korean by the language of the system: `srf_engine/util/i18n.hpp` (`tr`, `text`, `Error`), one `lang/ko.json` per repository (`srf_engine_translations()`), and `tools/check_translations.py`. The console follows it, `rosout` stays English ([docs](docs/translations.md)).
+- Mistakes in configuration files are told in English or Korean, with the file, the value and the nearest known name ("mas: unknown field, did you mean mass?"). `ConfigNode::fail` takes a printf format, or an error of another place.
 - `yaml::save_update` / `yaml::update` change only the lines whose value differs: comments, blank lines and one-line `{…}` notation stay. `yaml::move` puts an entry elsewhere with its comments. `yaml::load` and `load_config_file` can read documents that are not saved yet (`texts`).
 - YAML list items may start with a quoted key (`- "a b": 1`), and `yaml::dump` quotes keys such as `1` or `true`. Both came back wrong or were refused.
 - A topic that an App publishes for the first time is told to the connected Apps at once (new topics are gathered for 20 ms and sent as one list), instead of with the list sent every 2 seconds.

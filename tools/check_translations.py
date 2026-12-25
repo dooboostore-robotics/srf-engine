@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """한 레포의 번역 검사: check_translations.py 레포 [다른 레포 ...]   (첫 레포만 검사하고, 나머지와는 같은 영어의 번역이 같은지만 본다)
-소스에서 옮길 글 (tr · tr_later · text · Error · system_log · 로거) 을 뽑아 lang/ko.json 과 맞춰 본다: 빠진 번역, 안 쓰는 번역, 다른 자리표, 소스에 남은 한국어 글."""
+소스에서 옮길 글 (tr · tr_later · text · Error · fail · system_log · 로거) 을 뽑아 lang/ko.json 과 맞춰 본다: 빠진 번역, 안 쓰는 번역, 다른 자리표, 소스에 남은 한국어 글."""
 import json
 import pathlib
 import re
 import sys
 
 STRING = r'(?:"(?:[^"\\]|\\.)*"\s*)+'
-CALL = re.compile(r'\b(?:tr|tr_later|text|Error(?:Of<[^()]*?>)?(?:\s+\w+)?)\(\s*(' + STRING + r')(?:,\s*("(?:[^"\\]|\\.)*")\s*\))?'
+CALL = re.compile(r'(?<!\.)\b(?:tr|tr_later|text|Error(?:Of<[^()]*?>)?(?:\s+\w+)?)\(\s*(' + STRING + r')(?:,\s*("(?:[^"\\]|\\.)*")\s*\))?'
                   r'|\bsystem_log\([^"]*?"[^"]*"[^"]*?,\s*(' + STRING + r')'
+                  r'|\bfail\((?:[^"();,]*|"[^"]*"),\s*(' + STRING + r')'  # ConfigNode::fail(칸, "…", …)
                   r'|\b(?:debug|info|warn|error|fatal)(?:_once|_throttle)?\((?:[^"();]*,)?\s*(' + STRING + r')')
-CHOICE = re.compile(r'\btext\([^"?;]*\?\s*("(?:[^"\\]|\\.)*")\s*:\s*("(?:[^"\\]|\\.)*")')  # text(n == 1 ? "…" : "…", …)
+CHOICE = re.compile(r'\b(?:text\(|fail\((?:[^"();,]*(?:\(\))?|"[^"]*"),)[^"?;]*\?\s*("(?:[^"\\]|\\.)*")\s*:\s*("(?:[^"\\]|\\.)*")')  # text(n == 1 ? "…" : "…", …)
 COMMENT = re.compile(r'"(?:[^"\\\n]|\\.)*"|//[^\n]*|/\*.*?\*/', re.S)
 SPEC = re.compile(r"%(?:(\d+)\$)?[-+ #0-9.*']*((?:hh|h|ll|l|j|z|t|L)?[diouxXeEfFgGaAcsp%])")
 QT = re.compile(r"%([1-9]\d?)(?!\.[\d*]|[\d$hljztLdiouxXeEfFgGaAcsp])")  # QString 의 %1
@@ -41,7 +42,7 @@ def specs(text):
 def sources(repo):
     for path in sorted(repo.rglob("*")):
         parts = path.relative_to(repo).parts
-        if path.suffix in (".cpp", ".hpp", ".mm") and parts[0] not in ("tools", "bench") and not any(p in ("tests", "vendor", "_deps") or p.startswith("build") for p in parts):
+        if path.suffix in (".cpp", ".hpp", ".mm") and not any(p in ("tests", "vendor", "_deps") or p.startswith("build") for p in parts):
             yield path
 
 
@@ -67,12 +68,12 @@ def used(repo):
             continue
         code = COMMENT.sub(lambda m: m[0] if m[0][0] == '"' else " ", path.read_text(encoding="utf-8")).replace(WIRE, "")
         for m in re.finditer(r'"(?:[^"\\\n]|\\.)*"', code):
-            if re.search("[가-힣]", m[0]):
+            if re.search("[가-힣]", m[0]) and path.relative_to(repo).parts[0] not in ("tools", "bench"):
                 korean.append(f"{path.relative_to(repo)}: {m[0][:80]}")
         if "ftxui" in code:  # 그쪽의 text("…") 은 그리는 것이다
             code = re.sub(r"(?<!i18n::)\btext\(", "ftxui_text(", code)
         for m in CALL.finditer(code):
-            text = value(m[1] or m[3] or m[4])
+            text = value(m[1] or m[3] or m[4] or m[5])
             if m[2] and m[0].startswith("tr("):
                 text = value(m[2]) + "|" + text
             if text in known or re.search("[A-Za-z]{2}", SPEC.sub("", text)) and text[0] != "#":  # "#rrggbb" = 색

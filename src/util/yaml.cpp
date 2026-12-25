@@ -263,7 +263,7 @@ class Parser {
     while (i_ < lines_.size() && lines_[i_].indent == indent && !is_item(lines_[i_].content)) {
       const Line line = lines_[i_];
       const auto colon = key_colon(line.content);
-      if (colon == std::string::npos) throw Error(line.number, i18n::Error("not in the form key: value: %s", line.content.c_str()));
+      if (colon == std::string::npos) throw Error(line.number, i18n::Error("write name: value, with a space after the colon: %s", line.content.c_str()));
       const std::string key = scalar(line.content.substr(0, colon), line.number).as_string();
       if (out.contains(key)) throw Error(line.number, i18n::Error("the same key twice: %s", key.c_str()));
       const std::string rest = srf_engine::strings::trim(line.content.substr(colon + 1));
@@ -355,7 +355,9 @@ std::string resolve_path(const std::string& value, const std::string& file, cons
     if (++number; line.find(value) != std::string::npos) found = number;
   std::string known;
   for (const auto& [name, folder] : packages) known += " " + name;
-  throw std::runtime_error(file + (found ? " " + std::to_string(found) + "번째 줄" : std::string()) + ": package 를 못 푼다: " + value + " (표에 있는 이름:" + (known.empty() ? " 없음" : known) + ")");
+  const std::string at = file + (found ? ":" + std::to_string(found) : std::string());
+  if (known.empty()) throw i18n::Error("%s: unknown package: %s (the App gives no packages)", at.c_str(), value.c_str());
+  throw i18n::Error("%s: unknown package: %s (known:%s)", at.c_str(), value.c_str(), known.c_str());
 }
 
 namespace {
@@ -366,14 +368,22 @@ std::string chain(const std::vector<std::string>& stack) {
   return out;
 }
 
+Json parse_file(const std::string& path, const std::string& text) {
+  try {
+    return parse(text);
+  } catch (const Error& error) {
+    throw Error(path, error);
+  }
+}
+
 Json read_file(const std::string& path, const std::string& canonical, const std::vector<std::string>& stack, const Texts& texts) {
   for (const auto& [name, text] : texts)
-    if (std::filesystem::weakly_canonical(name).string() == canonical) return parse(text);
+    if (std::filesystem::weakly_canonical(name).string() == canonical) return parse_file(path, text);
   std::ifstream file(path);
   if (!file) throw i18n::Error("cannot open the yaml: %s", (chain(stack) + path).c_str());
   std::stringstream text;
   text << file.rdbuf();
-  return parse(text.str());
+  return parse_file(path, text.str());
 }
 
 // 맵은 키마다 합치고, 값 · 목록은 자식 것으로 바꾼다
@@ -746,7 +756,7 @@ std::string update(const std::string& text, const Json& value) {
     for (const char c : out) lines += c == '\n' && (lines.empty() || lines.back() != '\r') ? "\r\n" : std::string(1, c);
     out = lines;
   }
-  if (!same(parse(out), value)) throw std::runtime_error("yaml: 고친 글을 다시 읽으면 값이 다르다 (파일은 안 건드렸다)");
+  if (!same(parse(out), value)) throw i18n::Error("yaml: the edited text reads back with other values (the file was not touched)");
   return out;
 }
 
@@ -778,10 +788,10 @@ Json moved(const Json& document, const std::vector<std::string>& from, const std
     for (const auto& key : path) out += (out.empty() ? "" : ".") + key;
     return out;
   };
-  if (from.empty() || to.empty()) throw std::runtime_error("yaml: 옮길 칸이 비었다");
-  if (to.size() >= from.size() && std::equal(from.begin(), from.end(), to.begin())) throw std::runtime_error("yaml: 제 자리나 제 안으로 못 옮긴다: " + words(from) + " → " + words(to));
+  if (from.empty() || to.empty()) throw i18n::Error("yaml: the field to move is empty");
+  if (to.size() >= from.size() && std::equal(from.begin(), from.end(), to.begin())) throw i18n::Error("yaml: a field cannot move onto or into itself: %s → %s", words(from).c_str(), words(to).c_str());
   const std::function<Json(const Json&, std::size_t)> cut = [&](const Json& node, std::size_t depth) {
-    if (!node.is_object() || !node.contains(from[depth])) throw std::runtime_error("yaml: 옮길 칸이 없다: " + words(from));
+    if (!node.is_object() || !node.contains(from[depth])) throw i18n::Error("yaml: no such field to move: %s", words(from).c_str());
     Json out = Json::object();
     for (const auto& [key, item] : node.as_object())
       if (key != from[depth]) out[key] = item;
@@ -794,9 +804,9 @@ Json moved(const Json& document, const std::vector<std::string>& from, const std
   for (std::size_t i = 0; i + 1 < to.size(); ++i) {
     at = &(*at)[to[i]];
     if (at->is_null()) *at = Json::object();
-    if (!at->is_object()) throw std::runtime_error("yaml: 맵이 아닌 곳으로 못 옮긴다: " + words(to));
+    if (!at->is_object()) throw i18n::Error("yaml: a field moves only into a map: %s", words(to).c_str());
   }
-  if (at->contains(to.back())) throw std::runtime_error("yaml: 같은 이름이 이미 있다: " + words(to));
+  if (at->contains(to.back())) throw i18n::Error("yaml: the name is taken: %s", words(to).c_str());
   (*at)[to.back()] = value;
   return out;
 }

@@ -450,12 +450,12 @@ SRF_TEST(util_yaml_extends_inside_a_map) {
   put(dir / "p.yaml", "a: {extends: package://things/can.yaml}\nb: {extends: [package://things/crushed.yaml]}\n");
   const std::map<std::string, std::string> packages{{"things", (dir / "objects").string()}};
   CHECK(srf_engine::yaml::load((dir / "p.yaml").string(), packages)["b"]["crushed"].as_bool());
-  CHECK(message("q.yaml", "x: 1\na: {extends: package://nope/can.yaml}\n").find("q.yaml 2번째 줄") != std::string::npos);
+  CHECK(message("q.yaml", "x: 1\na: {extends: package://nope/can.yaml}\n").find("q.yaml:2:") != std::string::npos);
   try {
     (void)srf_engine::yaml::load((dir / "q.yaml").string(), packages);
     CHECK(false);
   } catch (const std::runtime_error& error) {
-    CHECK(std::string(error.what()).find("이름: things") != std::string::npos);
+    CHECK(std::string(error.what()).find("known: things") != std::string::npos);
   }
   // 스키마가 설명하는 extends 항목 (맵) 은 보통 칸이다
   put(dir / "schema.yaml", "properties:\n  extends:\n    type: string\n");
@@ -499,11 +499,14 @@ SRF_TEST(util_config_file_knows_where_values_come_from) {
   put(dir / "desk.yaml", "objects:\n  drawer: {mass: 1}\n");
   CHECK(message("objects:\n  a: {extends: desk.yaml, objects: {drawr: null}}\n", nothing).find("objects.a.objects.drawr") != std::string::npos);  // 안쪽도
   CHECK_EQ(std::string(), message("objects:\n  a: {extends: desk.yaml, objects: {drawer: null}}\n", nothing));
-  CHECK(message("mesh: /tmp/can.stl\n", nothing).find("절대 경로") != std::string::npos);
-  CHECK(message("extends: /tmp/can.yaml\n", nothing).find("절대 경로") != std::string::npos);
-  CHECK(message("mesh: package://nope/can.stl\n", nothing).find("1번째 줄") != std::string::npos);
-  CHECK(message("mas: 1\n", [](const srf_engine::ConfigNode& node) { node.only({"mass"}); }).find("mas: 모르는 칸이다 (있는 칸: mass)") != std::string::npos);
-  CHECK(message("mass: heavy\n", [](const srf_engine::ConfigNode& node) { (void)node.number("mass"); }).find("숫자여야") != std::string::npos);
+  CHECK(message("mesh: /tmp/can.stl\n", nothing).find("absolute paths") != std::string::npos);
+  CHECK(message("extends: /tmp/can.yaml\n", nothing).find("absolute paths") != std::string::npos);
+  CHECK(message("mesh: package://nope/can.stl\n", nothing).find(".yaml:1:") != std::string::npos);
+  CHECK(message("mas: 1\n", [](const srf_engine::ConfigNode& node) { node.only({"mass"}); }).find("mas: unknown field, did you mean mass? (known: mass)") != std::string::npos);
+  CHECK(message("a: 1\nmass:3\n", nothing).find("bad.yaml: yaml line 2: write name: value") != std::string::npos);  // 어느 파일인지도
+  CHECK_EQ(std::string("mass"), srf_engine::strings::closest("mas", {"shape", "mass"}));
+  CHECK_EQ(std::string(), srf_engine::strings::closest("colour_of_it", {"shape", "mass"}));
+  CHECK(message("mass: heavy\n", [](const srf_engine::ConfigNode& node) { (void)node.number("mass"); }).find("takes a number") != std::string::npos);
   CHECK_EQ(std::string("package://things/can.stl"), srf_engine::portable_path((dir / "objects" / "can.stl").string(), (dir / "far" / "b.yaml").string(), options.packages));
   CHECK_EQ(std::string("../a.yaml"), srf_engine::portable_path((dir / "a.yaml").string(), (dir / "far" / "b.yaml").string(), options.packages));
   // 차이를 밑 위에 합치면 지금 것이 된다
