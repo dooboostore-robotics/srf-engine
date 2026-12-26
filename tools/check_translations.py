@@ -9,7 +9,7 @@ import sys
 STRING = r'"(?:[^"\\\n]|\\.)*"'
 COMMENT = re.compile(STRING + r"|'(?:[^'\\\n]|\\.)'|//[^\n]*|/\*.*?\*/", re.S)
 JS_COMMENT = re.compile(r"'(?:[^'\\\n]|\\.)*'|" + STRING + r"|`(?:[^`\\]|\\.)*`|//[^\n]*|/\*.*?\*/", re.S)
-CALL = re.compile(r"(?<![.\w])(?:i18n::|srf_engine::i18n::)?(tr_later|english|tr|text|both|Error(?:Of<[^()]*?>)?(?:\s+\w+)?)\(|\b(fail)\(")
+CALL = re.compile(r"(?<![.\w])(?:i18n::|srf_engine::i18n::)?(tr_later|english|tr|text|both|Error(?:Of<[^()]*?>)?(?:\s+\w+)?)\(|\b(fail|say)\(")
 PRINTF = re.compile(r"\b(?:f|sn)?printf\([^;]*$")
 SPEC = re.compile(r"%(?:(\d+)\$)?([-+ #0-9.*']*)((?:hh|h|ll|l|j|z|t|L)?[diouxXeEfFgGaAcsp%])")
 QT = re.compile(r"%([1-9]\d?)(?!\.[\d*]|[\d$hljztLdiouxXeEfFgGaAcsp])")  # QString 의 %1
@@ -98,10 +98,10 @@ def main():
             function = m[1] or m[2]
             if function == "text" and (web or "ftxui" in code and "i18n::" not in m[0]):  # 그쪽의 text("…") 은 그리는 것이다
                 continue
-            if web and function != "tr" or function == "fail" and web:
+            if web and function != "tr" or function in ("fail", "say") and web:
                 continue
             args = arguments(code, m.end())
-            place = 1 if function == "fail" else 0
+            place = 1 if function in ("fail", "say") else 0
             if len(args) <= place or not re.search(r"[\"'`]", args[place]) or CALL.search(args[place]):  # 안의 부름은 따로 본다
                 continue
             if not any_key.search(args[place]):
@@ -112,7 +112,7 @@ def main():
             for key in key_form.findall(args[place]):
                 if key not in original:
                     problems.append(f"no such key: {key} ({at})")
-                wants, gives = specs(original.get(key, "")), len(args) - place - 1
+                wants, gives = specs(original.get(key, "")), 0 if function == "say" else len(args) - place - 1
                 if "qt" in wants.values() or key not in original:
                     continue
                 if function in ("tr", "tr_later", "english") and not web:

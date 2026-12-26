@@ -2,7 +2,7 @@
 
 # 읽는 사람의 언어로 보이는 글
 
-소스에는 키를 쓴다. 글은 저장소마다 `artifacts/lang/`에 언어 하나에 YAML 파일 하나로 두고, 터미널 · Qt 뷰어 · 웹 뷰어가 모두 그것을 읽는다. 프로그램은 켜질 때 언어를 고른다. systemd가 켠 로봇에는 `LANG`이 없어서 영어로 찍는다.
+소스에는 키를 쓴다. 글은 저장소마다 `artifacts/lang/`에 언어 하나에 YAML 파일 하나로 두고, 터미널 · Qt 뷰어 · 웹 뷰어가 모두 그것을 읽는다. 프로그램은 켜질 때 언어를 고르고, 도중에 바꿀 수도 있다. systemd가 켠 로봇에는 `LANG`이 없어서 영어로 찍는다.
 
 ```mermaid
 flowchart LR
@@ -19,7 +19,7 @@ flowchart LR
 using namespace srf_engine::i18n;
 
 int main(int argc, char** argv) {
-  set_language(choose_language());                       // 처음에 한 번. 부르지 않으면 모두 영어다
+  set_language(choose_language());                       // 처음에. 부르지 않으면 모두 영어다. 나중에 또 부르면 그 뒤의 tr()부터 그 언어다
 
   std::string line = text("my_repo.files.found", count); // 값까지 넣은 글
   button.setText(tr("my_repo.player.resume"));           // 값이 없는 글
@@ -70,8 +70,8 @@ translation:
 | 뷰어 | 글 | 탭 · 패널의 제목 |
 |---|---|---|
 | 웹 | `import { say, t, tr } from '../i18n.js'`. `t('my_repo.files.found', count)`(`%s`와 `%d`)는 모든 언어의 글이다. 도우미(`row`, `button`, `setLevel`, `host.toast` …)가 그대로 받고, `say(node, t('…'))`는 요소에, `say(node, t('…'), 'title')`은 풍선 도움말에 적는다. 화면은 하나만 보이고 바로 바뀐다. 이어 붙일 때: ``t((tr) => `${name}: ${tr('…')}`)``. `tr('…')`만 쓰면 지금 언어의 글 하나다: 캔버스와 `confirm()`에만 | `t('…')`. `addView`에는 언어가 바뀌어도 같은 `id`를 준다 |
-| Qt | `QObject::tr("my_repo.files.found").arg(count)`, 글에는 `%1` | `english("…")`: 제목은 이름(`--tab`)이기도 하다. 뷰어가 옮긴다 |
-| 터미널 | `tr("…")`, `text("…", …)` | `tr("…")` |
+| Qt | `QObject::tr("my_repo.files.found").arg(count)`, 글에는 `%1`. 거듭 다시 쓰는 글은 이렇게 한다. 한 번만 쓰는 글은 `say(new QLabel(panel), "my_repo.player.resume")`, `say(button, "…", "toolTip")`(Qt property의 이름), 나머지(표의 머리, 고르는 칸의 줄, 값이 든 글)는 `on_language(owner, [=] { … })`. 언어가 바뀌면 다시 쓴다(`srf_viz/qt/translator.hpp`) | `english("…")`: 제목은 이름(`--tab`)이기도 하다. 뷰어가 옮긴다 |
+| 터미널 | 그리면서 부르는 `tr("…")`, `text("…", …)`. 한 번만 주는 것(메뉴 항목, 묶음, 지도 겹침, 도구)에는 키 `tr_later("…")`나 함수를 준다 | `tr_later("…")` |
 
 웹 화면의 언어는 `?lang=`이 먼저이고, 없으면 브라우저의 언어다.
 

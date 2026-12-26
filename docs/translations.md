@@ -2,7 +2,7 @@ English · [한국어](translations_KO.md)
 
 # Texts in the language of the reader
 
-The source holds keys. The texts are in `artifacts/lang/` of each repository, one YAML file per language, and the terminal, the Qt viewer and the web viewer all read them. A program picks the language when it starts; robots started by systemd have no `LANG`, so they print English.
+The source holds keys. The texts are in `artifacts/lang/` of each repository, one YAML file per language, and the terminal, the Qt viewer and the web viewer all read them. A program picks the language when it starts, and may change it later; robots started by systemd have no `LANG`, so they print English.
 
 ```mermaid
 flowchart LR
@@ -19,7 +19,7 @@ flowchart LR
 using namespace srf_engine::i18n;
 
 int main(int argc, char** argv) {
-  set_language(choose_language());                       // once, first; without it everything is English
+  set_language(choose_language());                       // first; without it everything is English. A later call changes the language of every tr() after it
 
   std::string line = text("my_repo.files.found", count); // the finished text
   button.setText(tr("my_repo.player.resume"));           // a text without values
@@ -70,8 +70,8 @@ The files are the same; the viewers bring the texts of all repositories together
 | Viewer | Text | Title of a tab or panel |
 |---|---|---|
 | Web | `import { say, t, tr } from '../i18n.js'`. `t('my_repo.files.found', count)` (`%s` and `%d`) is the text in every language; the helpers (`row`, `button`, `setLevel`, `host.toast` …) take it, `say(node, t('…'))` writes it on an element and `say(node, t('…'), 'title')` as its title. The page shows one language and changes it at once. Put together: ``t((tr) => `${name}: ${tr('…')}`)``. `tr('…')` alone is one string in the language of now: only for a canvas and `confirm()` | `t('…')`; give `addView` an `id`, which stays the same in every language |
-| Qt | `QObject::tr("my_repo.files.found").arg(count)`, with `%1` in the text | `english("…")`: the title is also a name (`--tab`). The viewer translates it |
-| Terminal | `tr("…")`, `text("…", …)` | `tr("…")` |
+| Qt | `QObject::tr("my_repo.files.found").arg(count)`, with `%1` in the text. That is for a text that is written again and again. One that is written once: `say(new QLabel(panel), "my_repo.player.resume")`, `say(button, "…", "toolTip")` (the name of the Qt property), and `on_language(owner, [=] { … })` for the rest (header of a table, items of a box, a text with values). They write it again when the language changes (`srf_viz/qt/translator.hpp`) | `english("…")`: the title is also a name (`--tab`). The viewer translates it |
+| Terminal | `tr("…")`, `text("…", …)` while drawing. What is given once (menu items, sections, map layers, tools) takes the key, `tr_later("…")`, or a function | `tr_later("…")` |
 
 The web page takes its language from `?lang=`, else from the browser.
 
