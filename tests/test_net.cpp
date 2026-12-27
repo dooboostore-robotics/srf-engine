@@ -2159,6 +2159,11 @@ SRF_TEST(net_diagnostics_forget_every_node_of_a_big_app_that_left) {
   std::vector<std::unique_ptr<srf_engine::Node>> nodes;
   for (int n = 0; n < 40; ++n) nodes.push_back(std::make_unique<srf_engine::Node>(viz, "viz" + std::to_string(n), std::map<std::string, srf_engine::ParamValue>{{"node_diagnostics_period", 0.2}}));
   CHECK(eventually([&] { return count() == 40; }, 20000ms));
+  for (std::size_t n = 0; n < nodes.size(); ++n) {  // 노드가 직접 내는 것은 기본 depth (10) 다
+    srf_engine::msgs::DiagnosticArray array;
+    array.status.push_back({0, "node/viz" + std::to_string(n), "ok", "", {}});
+    nodes[n]->publish("diagnostics", std::move(array));
+  }
   nodes.front()->publish("busy", srf_engine::msgs::String{std::string(4000000, 'x')});  // 줄에 큰 것이 있는 채로 나간다
   viz.shutdown();
   CHECK(eventually([&] { return count() == 0; }, 5000ms));

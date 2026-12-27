@@ -119,6 +119,7 @@ if(SRF_BUILD_TESTS)
     tests/test_fallback.cpp
     tests/test_topic_detail.cpp
     tests/test_origin.cpp
+    tests/test_node_select.cpp
     tests/test_app_select.cpp
     tests/test_topic_switch.cpp
     tests/test_cloud_io.cpp

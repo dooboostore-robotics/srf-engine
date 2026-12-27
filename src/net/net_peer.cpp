@@ -370,7 +370,7 @@ std::size_t queue_keep(const Frame& frame) {
 }
 
 // 기다리는 latched (KEEP_LAST): 새 것이 옛 것을 대신할 때만 버린다. 한 번 놓치면 다시 오지 않는다 (지도 · 면 · robot_description).
-//   큐의 바이트 상한에 넣지 않는다 — 토픽 · 낸 App 마다 depth 개까지라 느린 상대에게도 그만큼만 쌓이고, 본문은 latched 에 둔 것을 같이 가리킨다
+//   큐의 바이트 상한에 넣지 않는다 — 토픽 · 낸 노드마다 depth 개까지라 느린 상대에게도 그만큼만 쌓이고, 본문은 latched 에 둔 것을 같이 가리킨다
 bool must_arrive(const Frame& frame) { return queue_keep(frame) > 0 && frame.payload[2] != 0; }
 
 bool is_rpc(const Frame& frame) { return frame.type == kFrameRpcRequest || frame.type == kFrameRpcResponse; }
@@ -417,7 +417,11 @@ std::string_view view(const std::vector<std::uint8_t>& data) { return {reinterpr
 
 // KEEP_LAST 를 세는 열쇠 = 토픽 + 낸 App (origin, 헤더는 압축해도 그대로): 중계하는 App 이 여러 로봇의 같은 latched 토픽 (slam_status …) 을
 //   한 큐에 넣어도 서로 밀어내지 않게 — 토픽만 보면 나중에 붙은 App 이 로봇 하나 것만 받았다
-std::string keep_key(const Frame& frame) { return queue_topic(frame.topic) + '\0' + std::to_string(read_origin(frame).first); }
+//   그 App 의 노드마다 센다 (ROS 의 depth 는 발행자마다): 한 App 의 노드가 모두 내는 토픽 (diagnostics · latched) 에서 서로 밀어내지 않게. counts_by_node 와 같은 규칙 —
+//   depth 1 인 명령만 App 마다다. 노드 이름 대신 프레임의 번호로 가린다: 이름표가 늦게 와도 넣을 때와 뺄 때의 열쇠가 같다
+std::string keep_key(const Frame& frame) {
+  return queue_topic(frame.topic) + '\0' + std::to_string(read_origin(frame).first) + (must_arrive(frame) || queue_keep(frame) > 1 ? ":" + std::to_string(read_node(frame)) : "");
+}
 bool newer(std::uint32_t a, std::uint32_t b) { return static_cast<std::int32_t>(a - b) > 0; }  // 순번이 한 바퀴 돌아도
 
 }  // namespace
@@ -571,7 +575,10 @@ struct PeerNetwork::Impl {
       if (!server.public_key.empty()) (void)parse_public_key(server.public_key, "서버 " + server.address);
       else if (options.security_on()) throw std::invalid_argument("서버 " + server.address + " 의 공개키가 없다: 보안이 켜져 있으면 (network.security) 누구인지 확인하고 붙는다 — network.servers 의 public_key · --server-key. 확인 없이 붙으려면 양쪽 모두 끈다 (network.security: false)");
     }
-    for (const auto& entry : options.apps) app_keys.emplace_back(parse_app(entry.app), parse_public_key(entry.public_key, "App '" + entry.app + "'"));
+    for (const auto& entry : options.apps) {
+      app_keys.emplace_back(parse_app(entry.app), parse_public_key(entry.public_key, "App '" + entry.app + "'"));
+      refuse_nodes(app_keys.back().first, "network.apps");  // 열쇠는 App 의 것이다
+    }
     for (auto& server : options.servers) {
       if (server.name.empty()) server.name = server.address;
       if (std::none_of(known.begin(), known.end(), [&](const PeerServer& other) { return other.name == server.name; })) known.push_back(server);
@@ -636,6 +643,7 @@ struct PeerNetwork::Impl {
   struct Kept {
     std::shared_ptr<const Frame> frame;
     AppFilter to;  // publish(..., to) 로 고른 App 에게만
+    std::string node;  // 낸 노드 ("" = 모른다): depth 는 노드마다다
   };
   std::map<std::string, std::deque<Kept>> latched;
   std::set<std::string> missing_codecs;  // 코덱 없는 타입 경고는 한 번만
@@ -1953,6 +1961,7 @@ struct PeerNetwork::Impl {
     auto rules = std::make_shared<RelayRules>();
     rules->given = given;
     rules->apps = AppFilter(given.filter.apps);
+    refuse_nodes(rules->apps, "relay.filter.apps");  // 서비스 · 구독 광고에는 노드가 없어 "그 노드 것만" 을 지킬 수 없고, 노드 이름은 확인된 것이 아니다
     std::lock_guard<std::mutex> lock(peers_mutex);
     for (const auto& peer : peers)
       if (peer && !peer->inbound && peer->connected() && !peer->retired.load() && (given.filter.all_servers || std::count(given.filter.servers.begin(), given.filter.servers.end(), peer->place) != 0)) rules->places.insert(peer->remote_id);
@@ -3695,11 +3704,12 @@ struct PeerNetwork::Impl {
     if (is_latched) {
       if (options.compression_level > 0) shared = pack_frame(shared, options.compression_level, options.compression_min_size);  // 눌린 채 든다: 늦은 구독자마다 다시 누르지 않고, 읽기 스레드를 붙잡지 않는다
       const std::size_t keep = qos.depth.value_or(kMaxQueue);
-      const std::string chosen = to_string(to);  // depth 는 고른 대상마다: 다른 App 에게 남긴 값을 밀어내지 않는다
-      const auto same = [&](const Kept& entry) { return to_string(entry.to) == chosen; };
+      const std::string chosen = to_string(to);  // depth 는 낸 노드와 고른 대상마다: 다른 노드 · 다른 App 에게 남긴 값을 밀어내지 않는다
+      const std::string node = delivery.node ? delivery.node->node : std::string();
+      const auto same = [&](const Kept& entry) { return entry.node == node && to_string(entry.to) == chosen; };
       std::lock_guard<std::mutex> lock(latched_mutex);
       auto& entries = latched[topic];
-      entries.push_back({shared, to});
+      entries.push_back({shared, to, node});
       while (static_cast<std::size_t>(std::count_if(entries.begin(), entries.end(), same)) > keep) entries.erase(std::find_if(entries.begin(), entries.end(), same));
       find_receivers();  // 남기는 것과 받을 App 을 고르는 것을 함께: 그 앞에 구독한 App 은 여기서, 뒤에 구독한 App 은 남긴 것으로 — 한 번씩만 받는다
     }
@@ -4198,12 +4208,14 @@ void Peer::send(std::shared_ptr<const Frame> frame, WhenFull when_full) {
       const auto key = keep_key(*frame);
       const auto count = queued_per_topic.find(key);
       if (count != queued_per_topic.end() && count->second >= keep) {
-        auto& lane = bulk_per_topic.count(queue_topic(frame->topic)) != 0 ? bulk : queue;
-        const auto oldest = std::find_if(lane.begin(), lane.end(), [&](const auto& queued) {
+        const auto same = [&](const auto& queued) {
           return (queued->type == kPeerTopic || queued->type == kPeerTopicPacked) && keep_key(*queued) == key;
-        });
-        if (oldest != lane.end() && (!passed(**oldest) || count->second >= 2 * keep)) {
-          erase_locked(lane, oldest);
+        };
+        auto* lane = &queue;  // 한 토픽이 두 줄에 있으면 (다른 노드가 큰 것을 냈다) 앞 줄의 것이 더 오래됐다
+        auto oldest = std::find_if(queue.begin(), queue.end(), same);
+        if (oldest == queue.end()) lane = &bulk, oldest = std::find_if(bulk.begin(), bulk.end(), same);
+        if (oldest != lane->end() && (!passed(**oldest) || count->second >= 2 * keep)) {
+          erase_locked(*lane, oldest);
           ++dropped;
         }
       }

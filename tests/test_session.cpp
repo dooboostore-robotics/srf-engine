@@ -1359,6 +1359,79 @@ SRF_TEST(an_older_latched_value_does_not_replace_a_newer_one) {
   }
 }
 
+// 느린 상대의 줄: depth 는 낸 노드마다 (다른 App 의 같은 번호 노드와도 따로), 명령 (depth 1) 은 App 의 최신 하나만, 큰 것은 노드가 많아도 바이트 상한까지
+SRF_TEST(the_queue_to_a_slow_app_counts_the_depth_per_node) {
+  Context hub(unlocked("hub"));
+  std::atomic<bool> stall{false};
+  Relay slow(port(hub), [&](const Frame& frame, bool from_client) -> std::vector<Frame> {
+    while (stall && !from_client) std::this_thread::sleep_for(5ms);
+    return {frame};
+  });
+  Context one(unlocked("one", {port(hub)})), two(unlocked("two", {port(hub)})), viz(unlocked("viz", {slow.port}));
+  Texts log(viz, "log", srf_engine::QOS_KEEP_ALL), command(viz, "command", srf_engine::QOS_KEEP_ALL), fill(viz, "fill", srf_engine::QOS_KEEP_ALL), big(viz, "big", srf_engine::QOS_DEFAULT);
+  for (Context* robot : {&one, &two})
+    for (const char* topic : {"log", "command", "fill", "big"}) CHECK(eventually([&] { return robot->topics().create_publisher<String>(topic).get_subscription_count() > 0; }));
+  srf_engine::Node a(one, "a"), b(one, "b"), other(two, "a");
+  std::string noise(1 << 20, 'x');
+  for (std::uint32_t i = 0, x = 1; i < noise.size(); ++i) x = x * 1103515245 + 12345, noise[i] = static_cast<char>(x >> 16);
+  stall = true;
+  for (int i = 0; i < 24; ++i) one.topics().publish("fill", String{noise}, srf_engine::QOS_KEEP_ALL);
+  std::this_thread::sleep_for(500ms);
+  for (const char* text : {"a1", "a2", "a3"}) a.publish("log", String{text}, srf_engine::QoS{2});
+  b.publish("log", String{"b1"}, srf_engine::QoS{2});
+  for (const char* text : {"c1", "c2", "c3"}) other.publish("log", String{text}, srf_engine::QoS{2});
+  a.publish("command", String{"go"}, srf_engine::QOS_COMMAND), b.publish("command", String{"faster"}, srf_engine::QOS_COMMAND);
+  a.publish("command", String{"go"}, srf_engine::QOS_COMMAND), b.publish("command", String{"stop"}, srf_engine::QOS_COMMAND);
+  std::this_thread::sleep_for(500ms);  // 모두 가운데 App 의 줄에
+  std::vector<std::unique_ptr<srf_engine::Node>> cameras;
+  for (int n = 0; n < 12; ++n) cameras.push_back(std::make_unique<srf_engine::Node>(one, "camera" + std::to_string(n)));
+  const auto links = [&] { return srf_engine::Json::parse(hub.services().call<srf_engine::msgs::Empty, String>("srf/apps/" + hex(hub.id()), {}).data).value()["links"].as_array(); };
+  double most = 0.0;
+  for (int i = 0; i < 10; ++i)
+    for (auto& camera : cameras) {
+      camera->publish("big", String{noise});
+      for (const auto& link : links()) most = std::max(most, link["queued_bytes"].as_double());
+    }
+  std::printf("  가장 많이 밀린 것 %.0f MB\n", most / (1 << 20));
+  CHECK(most > 40.0 * (1 << 20) && most < 66.0 * (1 << 20));
+  stall = false;
+  CHECK(eventually([&] { return !command.all().empty() && log.all().size() >= 15; }));
+  std::this_thread::sleep_for(500ms);
+  CHECK_EQ(std::string("stop "), command.all());
+  {
+    std::lock_guard<std::mutex> lock(log.mutex);
+    std::sort(log.got.begin(), log.got.end());  // 두 App 의 차례는 정해져 있지 않다
+  }
+  CHECK_EQ(std::string("a2 a3 b1 c2 c3 "), log.all());
+}
+
+// 한 토픽에 작은 것을 내는 노드와 큰 것을 내는 노드가 있어도, 느린 상대에게는 노드마다 새것이 남는다
+SRF_TEST(a_big_message_of_another_node_does_not_keep_the_old_small_ones) {
+  Context hub(unlocked("hub"));
+  std::atomic<bool> stall{false};
+  Relay slow(port(hub), [&](const Frame& frame, bool from_client) -> std::vector<Frame> {
+    while (stall && !from_client) std::this_thread::sleep_for(5ms);
+    return {frame};
+  });
+  Context robot(unlocked("robot", {port(hub)})), viz(unlocked("viz", {slow.port}));
+  Texts mixed(viz, "mixed", srf_engine::QOS_KEEP_ALL), fill(viz, "fill", srf_engine::QOS_KEEP_ALL);
+  for (const char* topic : {"mixed", "fill"}) CHECK(eventually([&] { return robot.topics().create_publisher<String>(topic).get_subscription_count() > 0; }));
+  srf_engine::Node a(robot, "a"), b(robot, "b");
+  std::string noise(1 << 20, 'x');
+  for (std::uint32_t i = 0, x = 1; i < noise.size(); ++i) x = x * 1103515245 + 12345, noise[i] = static_cast<char>(x >> 16);
+  stall = true;
+  for (int i = 0; i < 24; ++i) robot.topics().publish("fill", String{noise}, srf_engine::QOS_KEEP_ALL);
+  std::this_thread::sleep_for(500ms);
+  for (int i = 0; i < 5; ++i) a.publish("mixed", String{"s" + std::to_string(i)}, srf_engine::QoS{5});
+  b.publish("mixed", String{"bigbytes" + noise}, srf_engine::QoS{5});
+  for (int i = 5; i < 10; ++i) a.publish("mixed", String{"s" + std::to_string(i)}, srf_engine::QoS{5});
+  std::this_thread::sleep_for(500ms);  // 모두 가운데 App 의 줄에
+  stall = false;
+  CHECK(eventually([&] { return mixed.all().find("s9") != std::string::npos; }));
+  std::this_thread::sleep_for(300ms);
+  CHECK_EQ("bigbytes s5 s6 s7 s8 s9 ", mixed.all());
+}
+
 // 느린 App 의 보내기 큐에서도: 나중에 줄을 선 옛것이 기다리던 새것을 밀어내지 않는다
 SRF_TEST(an_older_latched_value_does_not_push_a_newer_one_out_of_the_queue) {
   Context hub(unlocked("hub"));
