@@ -246,13 +246,13 @@ struct QoS {
 | `QOS_CMD_VEL` | 1 | | Velocity commands (`cmd_vel`, `cmd_vel_teleop`): only the latest, and dropped once older than 0.3 s (`lifespan`). A late stop is dropped too, so the receiver needs its own timeout: `<input>.timeout` of the twist_mux, `command_timeout` of the diff_drive_controller (SRF-specific) |
 | `QOS_LATCHED` | 1 | ✓ | Values late subscribers must still get, like maps and robot models |
 | `QOS_TF` | 100 | | `tf` |
-| `QOS_TF_STATIC` | 100 | ✓ | `tf_static` (100 because several publishers share one history) |
+| `QOS_TF_STATIC` | 100 | ✓ | `tf_static` (100 because one node may publish many) |
 | `QOS_PARAMETER_EVENTS` | 1000 | | `parameter_events` |
 | `QOS_DIAGNOSTICS` | 1000 | | `diagnostics` |
 | `QOS_KEEP_ALL` | none | | Events that must not be lost (action status and results). Watch memory |
 
-- **Subscriber depth**: when more messages than depth are waiting, **the oldest is dropped** (`dropped()` increments). Counted for each sending App, so one App does not push out the messages of another.
-- **Publisher latch**: publishing with `TransientLocal` makes the channel remember the last depth messages of each App.
+- **Subscriber depth**: when more messages than depth are waiting, **the oldest is dropped** (`dropped()` increments). Counted for each publishing node, so one does not push out the messages of another; with depth 1 (commands) for each sending App.
+- **Publisher latch**: publishing with `TransientLocal` makes the channel remember the last depth messages of each node.
 - **For a late subscriber to receive the remembered values, the subscription must also use a latched QoS.** The code hands over the history at subscribe time only if the subscriber's QoS is latched.
 
 ```mermaid

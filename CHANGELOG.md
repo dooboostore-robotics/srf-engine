@@ -9,12 +9,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Breaking
 
+- A latched value and a depth over 1 are counted for each publishing node, not for each App: a late subscriber gets the last value of **every** node of an App that publishes the latched topic, in the order of publishing (was: only the last of the App). Commands (depth 1) stay one per App.
+- App and node names cannot contain `:`, and node names not `#` or a leading `/`.
 - `network.servers` in app.yaml is a map now, name → server, and only those with `connect: true` are attached at start (was: a list, all attached). In code `PeerNetworkOptions::relay` is a struct: `relay.enabled`, `relay.filter.apps` (was `relay`, `relay_filter`). In the `srf/apps` text `relay` and the entries of `servers` are objects. `srf_msgs/Server_Request` got `name` and `connect`.
 - Paths in settings files: `./x` and `../x` start at the file, a bare `x/y` starts at the base folder. The base folder is given to `AppConfig::load(path, base)`, or written as `base:` in `app.yaml`, or else is the folder that holds `configs/`. Before, a bare path started at the file: write `./` in front of it. `AppConfig::paths()` / `yaml::Paths` carry `packages` and `base`; `yaml::load`, `yaml::resolve_path`, `load_config_file` (`ConfigFileOptions::paths`, the field names moved to `path_fields`) and `portable_path` take it.
 
 ### Added
 
 - `srf_engine/plugin.hpp`: `Plugin`, `PluginRegistry<T>` and `PluginSlot<T>` (list and switch plugins while a node runs), the common base of the plugins of srf-nav, srf-manipulation, srf-control and srf-cartographer ([docs/plugins.md](docs/plugins.md)).
+- Choosing a node: `subscribe(…, from)` takes `"pak:lidar_front"`, `"pak:/lidar_.*/"`, `":lidar_front"` ([Apps and nodes](docs/peer-network.md#choosing-apps-and-nodes)). Where only Apps can be chosen, a node is refused with the reason.
 - `fallback`: servers that take the place of one that is silent or slow, per server in app.yaml, and going back when the first one is up again (`return`). A server can hand its own list to the Apps attached to it (`network.fallback`, only with security on). `network.relay` in app.yaml, with a filter for "my servers" that still fits after a fallback. All of it changes while running: `connect_server`, `disconnect_server`, `return_server`, `set_fallback`, `set_relay` of `PeerNetwork` and the services `app/…` ([docs](docs/peer-network.md#when-a-server-fails--fallback)).
 - Texts in the language of the system: `srf_engine/util/i18n.hpp` (`tr`, `text`, `Error`), keys in the source and one YAML file per language in `artifacts/lang/` of each repository (`srf_engine_translations()`), and `tools/check_translations.py`. Logs and `rosout` are English ([docs](docs/translations.md)).
 - Mistakes in configuration files are told in English or Korean, with the file, the value and the nearest known name ("mas: unknown field, did you mean mass?"). `ConfigNode::fail` takes a printf format, or an error of another place.
@@ -94,6 +97,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `message_origin().node` in a service handler names the calling node also when it is in the same App (was empty).
 - A callback may publish on the topic that it just received from another App. Without executor threads (`executor_threads: 0`) such a message stayed inside the App: it was taken for the received one.
 - macOS: publishing waited for a peer that read slowly. The system ignores `MSG_DONTWAIT` when sending; such a frame now goes to the queue at once, as on Linux.
 - macOS: of several programs looking for apps at once, one alone found an app open only to this PC (`host: 127.0.0.1`).

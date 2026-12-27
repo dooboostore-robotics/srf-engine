@@ -250,7 +250,7 @@ network:
     pak: "srf-key:…"
 ```
 
-- **이름이 맞는 첫 줄이 정한다.** `name`은 글 하나 또는 목록이다: `["viz", "/srf_.*/"]`. 빗금 사이의 이름은 이름 전체에 대한 [정규식](#app-고르기--목록-하나)이다. 열쇠가 그 줄의 열쇠가 아니면 App은 거절되고 아래 줄은 보지 않는다. 정확한 이름을 넓은 식보다 위에 적는다. 위의 줄에 가려진 정확한 이름은 시작할 때 오류가 난다.
+- **이름이 맞는 첫 줄이 정한다.** `name`은 글 하나 또는 목록이다: `["viz", "/srf_.*/"]`. 빗금 사이의 이름은 이름 전체에 대한 [정규식](#app--노드-고르기)이다. 열쇠가 그 줄의 열쇠가 아니면 App은 거절되고 아래 줄은 보지 않는다. 정확한 이름을 넓은 식보다 위에 적는다. 위의 줄에 가려진 정확한 이름은 시작할 때 오류가 난다.
 - `{name: "/.*/", public_key: …}` 하나만 적으면: 이름이 무엇이든 이 열쇠를 가진 모든 App이라는 뜻이다. 컴퓨터 하나에 열쇠 하나, yaml 한 줄이다.
 - **App을 내보내려면** 그 줄을 지우고 듣는 App을 다시 시작한다. 다른 App은 영향받지 않고, 여기저기 복사할 것도 없다.
 - 모르는 이름과 틀린 열쇠는 밖에서 보면 똑같다. 까닭은 듣는 App의 로그에, 상대가 쓴 공개 열쇠와 함께 있다. 더하기 전에 그 컴퓨터에서 `srf key show`와 견줘 본다. 로그에서 그냥 베끼지 않는다.
@@ -389,7 +389,7 @@ sequenceDiagram
 - **depth · durability = 내는 쪽의 QoS 그대로**. 받는 쪽은 토픽 이름으로 QoS를 짐작하지 않고 이 값으로 다시 낸다.
   보내기 큐도 같은 토픽을 많아야 이 depth만큼 갖는다([8절](#8-보내는-차례--peer마다-큐-둘)).
 - seq 뒤에 f64 셋이 온다: **sent**(낸 쪽이 낼 때의 시스템 시각), **lifespan**, **deadline**(초, 0 = 없음. [QoS](README_KO.md#lifespan과-deadline)). 받는 쪽은 낸 App과의 시계 차이로 `sent`를 나이로 바꾼다.
-- 마지막 칸은 **u32 노드**: 그 App의 어느 노드가 냈는지다. 0 = 없음(`context().topics()`, 또는 다른 App의 메시지를 다시 내는 App). App은 자기의 (노드, 클래스) 짝에 1부터 번호를 매기고 번호를 다시 쓰지 않는다. `__nodes`([6.4](#64-제어-메시지))가 그 번호를 쓰는 첫 프레임보다 먼저 뜻을 알려 준다. App, 노드, 토픽을 합치면 ROS 2의 publisher GID가 하는 일을 한다.
+- 마지막 칸은 **u32 노드**: 그 App의 어느 노드가 냈는지다. 0 = 없음(`context().topics()`, 또는 받은 메시지를 스스로 다시 내는 App). 중앙 서버로서 넘겨주기만 하면 번호는 그대로다. App은 자기의 (노드, 클래스) 짝에 1부터 번호를 매기고 번호를 다시 쓰지 않는다. `__nodes`([6.4](#64-제어-메시지))가 그 번호를 쓰는 첫 프레임보다 먼저 뜻을 알려 준다. App, 노드, 토픽을 합치면 ROS 2의 publisher GID가 하는 일을 한다.
 - **origin · seq** = 처음 낸 프로세스의 무작위 64비트 id와, 그 프로세스 안의 차례 번호. 넘겨줄 때 절대 바뀌지 않는다([9절](#9-무리-전체로-퍼지기--넘겨주기와-고리-막기)).
 
 ### 6.2b 압축한 peer 토픽 (type 9)
@@ -544,6 +544,7 @@ flowchart TD
 - **latched (TransientLocal)**: 지도, 로봇 모델, `tf_static`처럼 늦게 온 쪽에도 닿아야 하는 값. 마지막 프레임을 내는 쪽의 depth까지
   기억했다가 peer가 그 토픽을 **새로 구독하는 순간** 다시 보낸다. `tf_static`처럼 내는 쪽마다 다른 메시지를 보내는 토픽은 depth 안에 모두 남는다.
   latched 값은 그것을 낸 App만 갖고 있고, 중앙 서버를 거치는 경우에도 그 App이 새 구독자마다 보낸다. 늦게 온 구독자가 이미 사라진 로봇의 값을 받는 일은 없다. 이미 받은 것은 보낸 App이 떠난 뒤에도 콜백까지 간다. 막 떠난 App의 명령도 그렇다(DDS처럼). 떠난 App들이 큐에 남긴 것은 모두 합쳐 큐 깊이 하나까지만 남는다. `KEEP_ALL`이면 아무것도 버리지 않는다.
+  depth는 노드마다 따로 센다: 한 App의 두 노드가 같은 latched 토픽에 내면 늦게 온 구독자는 **둘 다**의 마지막 값을 낸 차례대로 받는다(ROS 2처럼). 사라진 노드의 값은 그 App이 떠날 때까지 남는다. 노드 없이 낸 것은 하나로 센다.
   구독자로 가는 길의 연결이 끊기면 내는 쪽이 latched 값을 다시 보낸다: 다른 연결이 있으면 그리로 바로, 없으면 구독자가 돌아왔을 때(보안을 켰으면 2초 안에). 이웃 하나를 거쳐 닿던 구독자에게 더는 닿지 않거나 더 먼 길로만 닿을 때 그것을 알아챈다. 이미 가진 App은 버린다.
   고른 App(`to`)에게 낸 latched 메시지는 그 App들을 기다린다. depth는 고른 것마다 따로 센다. 여러 선택에 맞는 App은 그 가운데 가장 새것만 받을 수 있다.
 - **receive_remap**: 원격의 `cmd_vel`을 여기서는 `cmd_vel_teleop`으로 받는다(구독할 때는 원래 이름으로 달라고 한다).
@@ -583,13 +584,13 @@ flowchart LR
 | 규칙 | 왜 |
 |---|---|
 | **KEEP_LAST 토픽은 내는 쪽의 depth까지만 기다린다** — 넘으면 가장 오래된 것을 버린다 | 속도 명령(`QOS_COMMAND`, depth 1)은 **가장 최근 것만** 보낸다. 느린 연결에 옛 명령이 쌓이지 않는다 |
-| **토픽과 보낸 App마다 따로 센다** | 중앙 서버에서 한 로봇의 `tf`가 다른 로봇의 것을 밀어내지 않는다 |
+| **토픽과 보낸 App마다 따로 센다**. depth가 1보다 크거나 latched면 노드마다 | 중앙 서버에서 한 로봇의 `tf`가 다른 로봇의 것을 밀어내지 않고, 많이 보내는 노드가 다른 노드의 것을 밀어내지 않는다. 명령(depth 1)은 App마다 하나다: 그 App의 가장 새것만 로봇을 움직여야 한다 |
 | **큐 전체의 한도는 4096 프레임 · 64 MiB** — 차면 버려도 되는 프레임(KEEP_LAST)부터, 큰 큐부터 버린다 | 상대가 느려도 메모리가 끝없이 늘지 않는다 |
 | **제어 프레임(이름, 구독, 서비스)은 늘 자리를 얻는다** | 무언가 바뀔 때 한 번만 나간다. 하나를 잃으면 서비스나 구독이 영영 보이지 않는다. 4096개(또는 16 MiB)가 기다리면 상대가 읽지 않는 것이다: 연결을 끊고, 새 연결은 전체 목록으로 시작한다 |
 | **버릴 수 없는 프레임(KEEP_ALL 토픽, RPC)은 내는 쪽을 많아야 2초 기다리게 한다** — 그래도 자리가 없으면 버리고 경고한다 | ROS의 reliable KEEP_ALL처럼 잃지 않으려 하지만, 죽은 상대가 내는 쪽을 끝없이 막지는 못한다 |
 | **작은 프레임은 `sendmsg` 한 번으로 묶는다** (헤더만 모으고 payload는 복사하지 않는다) | 시스템 호출이 준다 |
 | **빠른 길**: 큐가 비었으면 내는 스레드가 기다리지 않고 바로 쓴다. 마지막 직접 쓰기에서 20 µs 안이면 큐로 간다(몰아치는 중이다) | 메시지 하나일 때는 가장 빠르게, 몰아칠 때는 묶어서 |
-| **나가기를 기다리는 latched 메시지는 자리가 없다고 버리지 않는다**. 같은 토픽, 같은 App의 새것으로 바뀔 뿐이다(반쯤 보낸 것도). 저마다 많아야 `depth`개만 기다리므로 바이트는 한도에 넣지 않는다 | 한 번 놓친 지도, 메시, `robot_description`은 다시 오지 않는다 |
+| **나가기를 기다리는 latched 메시지는 자리가 없다고 버리지 않는다**. 같은 토픽, 같은 노드의 새것으로 바뀔 뿐이다(반쯤 보낸 것도). 저마다 많아야 `depth`개만 기다리므로 바이트는 한도에 넣지 않는다 | 한 번 놓친 지도, 메시, `robot_description`은 다시 오지 않는다 |
 | **큰 프레임 나누기**: `fragment_threshold`를 넘으면 64 KiB 조각으로 나눈다. 루프마다 "작은 프레임 전부 → 조각 하나"를 하고, 커널은 보내지 않은 것을 많아야 128 KiB 갖는다(`TCP_NOTSENT_LOWAT`, Linux) | 1 MiB 카메라 이미지를 보내는 동안에도 `cmd_vel`은 이미지 전체가 아니라 연결의 약 200 KiB만 기다린다: 1 MB/s 연결에서 4 MB 메시지일 때 0.24초, 전에는 1.6초 (중간값) |
 | 같은 토픽이 이미 큰 큐에 있으면 그 뒤에 선다 | 한 토픽 안의 차례가 지켜진다 |
 | `TCP_NODELAY` · 보내기 제한 시간 1초 · `socket_send_buffer` (선택) | Nagle이 작은 명령을 붙잡지 않는다. 커널 버퍼가 작으면 큰 데이터 뒤에서 덜 기다린다 |
@@ -707,7 +708,7 @@ network:
 - 토픽, latched 값, 구독, 서비스, 파라미터, 액션에 똑같이 듣는다.
 - **App을 알아보게 하는 것은 늘 지나간다**, 옵션이 무엇이든: 이름과 id, `srf/apps` 토픽과 `srf/apps/<id>` 서비스(토픽 목록, 내고 받는 쪽, 연결), 시계 차이. 옵션은 명령이 섞이지 않게 할 뿐, 누가 있는지 숨기지 않는다.
 - 바로 옆 이웃이 아니라, 처음 내거나 부른 App과 마지막에 받는 App을 보고 정한다. 그래서 이런 App이 줄지어 있어도(viz – router – router – 로봇) 똑같이 된다. 줄의 모든 App에 그 짝을 지나가게 하는 옵션이 있어야 한다.
-- 목록은 모든 [App 고르기](#app-고르기--목록-하나)와 같게 쓴다. id를 적은 항목은 그 App이 다시 시작하면 맞지 않는다. 닿을 수 있는 App이 하나도 맞지 않으면 로그가 말해 준다.
+- 목록은 모든 [App 고르기](#app--노드-고르기)와 같게 쓴다. id를 적은 항목은 그 App이 다시 시작하면 맞지 않는다. 닿을 수 있는 App이 하나도 맞지 않으면 로그가 말해 준다.
 - **켜진 채로**: `PeerNetwork::set_relay`, 서비스 `app/set_relay`([`app` 노드](nodes/app_KO.md)), `srf app relay APP on|off`.
 - 길을 고르는 것이지 보안이 아니다: 이름은 App이 스스로 말하는 것이다.
 - 노드도 화면도 없이 이런 중앙 서버만 돌리려면: `srf app run router --relay-filter viz` ([srf 명령](https://github.com/dooboostore-robotics/srf/blob/main/docs/srf-cli_KO.md)).
@@ -768,9 +769,9 @@ flowchart LR
 - 서버 둘이 서로 붙어 있고 `relay`를 켰으면, 로봇들이 다른 서버로 갈라져도 계속 이어진다.
 - 테스트: [`tests/test_fallback.cpp`](../tests/test_fallback.cpp).
 
-### App 고르기 — 목록 하나
+### App · 노드 고르기
 
-App을 고르는 자리는 어디나 **목록**이고, 항목 가운데 **하나라도** 맞으면 그 App이 골라진다. 빈 목록은 모든 App이다.
+App을 고르는 자리는 어디나 **목록**이고, 항목 가운데 **하나라도** 맞으면 골라진다. 빈 목록은 모든 App이다. 항목에서 `:` 앞이 App, 뒤가 노드다. `:`이 없으면 App 전체다.
 
 | 항목 | 뜻 |
 |---|---|
@@ -778,11 +779,25 @@ App을 고르는 자리는 어디나 **목록**이고, 항목 가운데 **하나
 | `pak#e2a643` | 이름이 `pak`이고 id가 `e2a643`으로 시작하는 App |
 | `#e2a643` | id가 `e2a643`으로 시작하는 App |
 | `/pa.*/` | 이름 **전체**가 정규식에 맞는 모든 App (`std::regex_match`, ECMAScript): `robot1`은 `/robot.*/`에 맞고 `my-robot1`은 아니다. 이름의 일부를 찾으려면 `/.*viz.*/`로 쓴다 |
+| `pak:lidar_front` | `pak`의 노드 `lidar_front` |
+| `pak:/lidar_.*/` | `pak`에서 이름 전체가 맞는 모든 노드 |
+| `:lidar_front` | 모든 App의 노드 `lidar_front`. 이 App의 것도 |
+| `/pa.*/:lidar_front`, `/pa.*/:/lidar_.*/`, `pak#e2a643:lidar_front` | App을 어떻게 적든 마찬가지다 |
 
 ```cpp
 node.publish("cmd_vel_teleop", twist, srf_engine::QOS_KEEP_ALL, srf_engine::net::AppFilter{"pa23", "/pa.*/"});   // pa23 fits twice and still gets it once
 node.subscribe<srf_engine::msgs::LaserScan>("scan", on_scan, srf_engine::QOS_SENSOR_DATA, srf_engine::net::AppFilter{"pak", "cam"});
+node.subscribe<srf_engine::msgs::LaserScan>("scan", on_front, srf_engine::QOS_SENSOR_DATA, srf_engine::net::AppFilter{"pak:lidar_front"});   // not the scans of pak's lidar_rear
 ```
+
+노드를 적을 수 있는 자리. 다른 자리에 적으면 켤 때나 부를 때 까닭을 말하는 오류가 난다. App 전체로 읽고 넘어가지 않는다.
+
+| 어디서 | 노드 |
+|---|---|
+| `subscribe(…, from)` | 된다: 그 노드가 낸 것만 받는다. `:lidar_front`와 `pak:lidar_front`는 이 App의 노드에도 맞고, `pak`만 적으면 다른 App을 뜻한다 |
+| `srf topic echo`, `hz`, `relay`, `srf bag record` (`--app`) | 된다: 그 노드가 낸 것만 |
+| `publish(…, to)`, `services().call(…, to)`, `send_goal(…, to)`, `cancel_all_goals(to)` | 안 된다: App에게 간다 |
+| `network.clients`, `network.apps`, `network.servers`, `fallback`, `relay.filter.apps` | 안 된다: 열쇠, 연결, 넘겨주기는 App의 것이다 |
 
 | 어디서 | 맞는 App이 둘 이상이면 |
 |---|---|
@@ -799,8 +814,9 @@ node.subscribe<srf_engine::msgs::LaserScan>("scan", on_scan, srf_engine::QOS_SEN
 - App의 전원이 나갔다 다시 켜지면 옛 연결 때문에 같은 이름의 App이 둘로 보일 수 있다. 듣는 App은 이름과 열쇠가 같은(보안을 껐으면 주소가 같은) 새 연결이 오면 옛 연결에 물어보고, 1–2초 조용하면 닫는다. 답하는 App은 남는다.
 - id는 적어도 16진수 6자리다. 보여 주는 id는 6자리이고, 아는 App 둘이 똑같아 보이면 더 길게 보여 준다. id가 두 App에 맞는 명령은 후보와 함께 거절한다.
 - id는 App이 시작할 때마다 새로 생기므로, 적어 둔 `name#id`는 다시 시작하면 맞지 않는다. 파일에는 이름을 쓴다.
-- App 이름에는 `#`을 쓸 수 없고 `/`로 시작할 수 없다: 그런 Context를 만들면 예외가 난다.
-- 셸과 YAML에서 낱말 맨 앞의 `#`은 주석이 된다: 따옴표로 감싼다(`'#e2a643'`).
+- **노드는 스스로 밝힌 이름으로 고른다.** 실수를 막는 것이지 보안이 아니다. 열쇠를 켜도 그렇다.
+- App 이름과 노드 이름에는 `#`과 `:`을 쓸 수 없고 `/`로 시작할 수 없다: 그런 Context나 노드를 만들면 예외가 난다. 정규식 안에는 `/:`를 쓸 수 없다. 거기서 App이 끝나기 때문이다.
+- 셸과 YAML에서 낱말 맨 앞의 `#`은 주석이 된다: 따옴표로 감싼다(`'#e2a643'`). 한 줄 YAML 목록에서는 `:`로 시작하는 것과 `,` `[` `]` `{` `}`가 든 것도 감싼다: `[pak:lidar_front, ":lidar_front"]`.
 - `node.publish(topic, message, qos, to)`와 `services().call<Req, Res>(name, request, to)`는 중앙 서버 뒤의 App에도 닿는다: 프레임에 받는 쪽의 id가 실리고, 중앙 서버는 그 App 쪽으로만 넘긴다.
 
 ### 어느 App과 노드가 보냈나
@@ -815,7 +831,7 @@ App에는 이름과 id가 있다:
 - **구독 콜백, 서비스 처리 함수, 액션의 execute 안에서** `srf_engine::net::message_origin()`(`srf_engine/net/origin.hpp`)이 보낸 쪽을 `{id, name, node, node_class}`로 준다:
   - `id == 0` (`!remote()`): 이 App 안에서 냈거나 불렀다.
   - 중앙 서버를 거쳐 닿는 App의 이름도 안다(`__apps`). 한 번도 들은 적 없는 App이면 비어 있다.
-  - `node`와 `node_class`: 토픽 메시지를 낸 노드와 namespace까지 붙은 C++ 클래스(`srf_mux::TwistMuxNode`, ROS 2 `plugin_name`의 모양). 이 App의 메시지든, 중앙 서버를 거쳐 온 것이든 같다. 서비스 처리 함수와 액션에서는 비어 있고, 노드 없이 낸 메시지에서도 비어 있다.
+  - `node`와 `node_class`: 토픽 메시지를 낸 노드와 namespace까지 붙은 C++ 클래스(`srf_mux::TwistMuxNode`, ROS 2 `plugin_name`의 모양). 이 App의 메시지든, 중앙 서버를 거쳐 온 것이든 같다. 서비스 처리 함수에서 `node`는 부른 노드이고(이 App의 것이든 다른 App의 것이든) `node_class`는 비어 있다. 액션의 execute에서, 그리고 노드 없이 낸 메시지와 노드 없이 부른 호출에서는 둘 다 비어 있다.
   - 콜백이 내는 것은 처리 중인 메시지를 보낸 쪽이 아니라 자기 App과 노드의 것이다.
   - 클래스는 생성자가 끝나야 안다. `App` 밖에서 만든 노드의 바탕 클래스가 생성자에서 내면, 다음에 `Node`로 낼 때까지(진단이 5초마다 낸다) 그 바탕 클래스로 나온다.
   - 서비스에서 보낸 쪽은, 중앙 서버를 거쳤어도 호출한 App이다.
@@ -904,7 +920,7 @@ srf_engine::ActionServer<Goal, Feedback, Result> action(node, "sign_in", execute
 |---|---|---|---|---|---|
 | 토픽 KEEP_LAST (센서, 명령) | 구독한 peer | 토픽마다 depth, 넘치면 가장 오래된 것부터 | 예 (최신이 이긴다) | 예 (origin·seq로 저마다 한 번) | 받지 못한다 |
 | 토픽 KEEP_ALL | 구독한 peer | 버리지 않는다. 차면 내는 쪽이 많아야 2초 기다린다 | 상대가 2초 넘게 막혀 있으면 | 예 | 받지 못한다 |
-| latched 토픽 (지도, 모델, tf_static) | 구독한 peer | App마다 가장 새것 `depth`개 | 더 새것에만 밀린다 | 예 | **다시 보낸다** (depth개) |
+| latched 토픽 (지도, 모델, tf_static) | 구독한 peer | 노드마다 가장 새것 `depth`개 | 더 새것에만 밀린다 | 예 | **다시 보낸다** (depth개) |
 | 서비스 요청/응답 | 그 서비스를 알린 가장 가까운 peer | 버리지 않는다 (2초 기다림) | 제한 시간 (5초) | 길을 찾아 (많아야 8 hop) | — |
 | 액션 goal/취소 | 서비스와 같다 | | | 길을 찾아 | — |
 | 액션 feedback/result | 구독한 peer | 기다리지 않는다: feedback은 줄이 차면, result는 그 두 배(8192개나 128 MB)가 차야 버린다. 상대가 떠나면 줄도 없어진다 | 상대가 느리면 | 예 (origin·seq로 저마다 한 번) | — |
@@ -960,7 +976,7 @@ flowchart TB
 | `servers` | `[]` | 붙을 서버들, 저마다 공개 열쇠와 함께: `add_server(host, port, public_key)`, 또는 그냥 `"host:port"` |
 | `receive_remap` | `{}` | 원격 토픽 이름 → 여기서의 이름 |
 | `relay.enabled` | `false` | 이 App에 붙은 App들을 잇는다: 토픽, 구독, 서비스, 액션을 서로 넘겨준다. 끄면 바로 이어진 peer하고만 말한다. `srf app run router`와 `--peer-port`를 쓴 뷰어가 켠다 ([9절](#누가-누구와-말할-수-있나--relay)) |
-| `relay.filter.apps` | `[]` | `relay.enabled`와 함께: 보내는 App이나 받는 App이 이 목록에 있을 때만 넘긴다 ([쓰는 법](#app-고르기--목록-하나)). 두 거르기를 다 비우면 모두 |
+| `relay.filter.apps` | `[]` | `relay.enabled`와 함께: 보내는 App이나 받는 App이 이 목록에 있을 때만 넘긴다 ([쓰는 법](#app--노드-고르기)). 두 거르기를 다 비우면 모두 |
 | `relay.filter.servers`, `all_servers` | `[]`, `false` | 같은 것을 `servers`의 이 자리들, 또는 모든 자리에 있는 App으로 |
 | `fallback` | 없음 | 이 App이 안 되면 여기 붙은 App들이 갈 곳 ([9절](#서버가-안-될-때--fallback)) |
 | `rpc_timeout_sec` | `5.0` | 소식 없는 원격 서비스를 기다리는 시간. 큰 요청이나 답이 움직이는 동안은 세지 않는다 |

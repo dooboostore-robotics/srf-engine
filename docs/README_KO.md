@@ -246,13 +246,13 @@ struct QoS {
 | `QOS_CMD_VEL` | 1 | | 속도 명령(`cmd_vel`, `cmd_vel_teleop`): 가장 최근 것만, 그리고 0.3초보다 오래되면 버린다(`lifespan`). 늦게 온 멈춤도 버려지므로 받는 쪽에 자기 제한 시간이 있어야 한다: twist_mux의 `<input>.timeout`, diff_drive_controller의 `command_timeout` (SRF 전용) |
 | `QOS_LATCHED` | 1 | ✓ | 지도나 로봇 모델처럼 늦게 온 구독자도 받아야 하는 값 |
 | `QOS_TF` | 100 | | `tf` |
-| `QOS_TF_STATIC` | 100 | ✓ | `tf_static` (여러 곳에서 내는 것이 기록 하나를 함께 쓰므로 100) |
+| `QOS_TF_STATIC` | 100 | ✓ | `tf_static` (한 노드가 여럿을 낼 수 있으므로 100) |
 | `QOS_PARAMETER_EVENTS` | 1000 | | `parameter_events` |
 | `QOS_DIAGNOSTICS` | 1000 | | `diagnostics` |
 | `QOS_KEEP_ALL` | 없음 | | 잃으면 안 되는 이벤트 (액션의 상태와 결과). 메모리에 주의한다 |
 
-- **구독자의 depth**: depth보다 많은 메시지가 기다리면 **가장 오래된 것을 버린다**(`dropped()`가 오른다). 보내는 App마다 따로 세므로 한 App이 다른 App의 메시지를 밀어내지 않는다.
-- **내는 쪽의 latch**: `TransientLocal`로 내면 채널이 App마다 마지막 depth개를 기억한다.
+- **구독자의 depth**: depth보다 많은 메시지가 기다리면 **가장 오래된 것을 버린다**(`dropped()`가 오른다). 내는 노드마다 따로 세므로 한 노드가 다른 노드의 메시지를 밀어내지 않는다. depth가 1이면(명령) 보내는 App마다 센다.
+- **내는 쪽의 latch**: `TransientLocal`로 내면 채널이 노드마다 마지막 depth개를 기억한다.
 - **늦게 온 구독자가 기억된 값을 받으려면 구독도 latched QoS여야 한다.** 코드는 구독자의 QoS가 latched일 때만 구독하는 순간 기록을 건네준다.
 
 ```mermaid

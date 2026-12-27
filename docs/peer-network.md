@@ -250,7 +250,7 @@ network:
     pak: "srf-key:…"
 ```
 
-- **The first line whose name fits decides.** `name` is one text or a list: `["viz", "/srf_.*/"]`. A name between slashes is a [regular expression](#choosing-apps--one-list) for the whole name. When the key is not one of that line's keys the App is refused, and lines further down are not tried. Put exact names above wide expressions; an exact name hidden by a line above it is an error at start.
+- **The first line whose name fits decides.** `name` is one text or a list: `["viz", "/srf_.*/"]`. A name between slashes is a [regular expression](#choosing-apps-and-nodes) for the whole name. When the key is not one of that line's keys the App is refused, and lines further down are not tried. Put exact names above wide expressions; an exact name hidden by a line above it is an error at start.
 - `{name: "/.*/", public_key: …}` alone means: every App that has this key, whatever its name. That is one key for one machine, and one line of yaml.
 - **To throw an App out**, delete its line and restart the listening App. The others are not affected and nothing has to be copied around.
 - An unknown name and a wrong key look the same from outside. The reason is in the log of the listening App, with the public key the other side used. Compare that with `srf key show` on that machine before adding it; do not copy it from the log blindly.
@@ -389,7 +389,7 @@ so they never collide.
 - **depth · durability = the publisher's QoS as is**. The receiver does not guess QoS from the topic name; it republishes with these values.
   The send queue also holds at most this depth of the same topic ([section 8](#8-send-scheduling--two-queues-per-peer)).
 - After seq come three f64: **sent** (the publisher's system time when it published), **lifespan** and **deadline** (seconds, 0 = none; [QoS](README.md#lifespan-and-deadline)). The receiver turns `sent` into an age with the clock offset of the App that published it.
-- The last field is **u32 node**: which node of that App published it. 0 = none (`context().topics()`, or an App that republishes another App's message). The App numbers its (node, class) pairs from 1 and never reuses a number; `__nodes` ([6.4](#64-control-messages)) tells what a number means, before the first frame that uses it. App, node and topic together do the work of the publisher GID of ROS 2.
+- The last field is **u32 node**: which node of that App published it. 0 = none (`context().topics()`, or an App that receives a message and publishes it again itself). A relay passes the number on unchanged. The App numbers its (node, class) pairs from 1 and never reuses a number; `__nodes` ([6.4](#64-control-messages)) tells what a number means, before the first frame that uses it. App, node and topic together do the work of the publisher GID of ROS 2.
 - **origin · seq** = a random 64-bit ID of the process that first published it, and a sequence number within that process. Relaying never changes them ([section 9](#9-spreading-across-the-fleet--relaying-and-loop-prevention)).
 
 ### 6.2b Compressed peer topic (type 9)
@@ -544,6 +544,7 @@ flowchart TD
 - **Latched (TransientLocal)**: values that must reach late joiners, like the map, robot model and `tf_static`. The last frames, up to the publisher's depth,
   are remembered and resent **the moment a peer newly subscribes** to that topic. Topics where each publisher sends a different message, like `tf_static`, all stay within the depth.
   Only the App that published a latched value keeps it, and sends it to each new subscriber, also through relay Apps. A late subscriber never receives values of a robot that is gone. What had already arrived is still delivered to the callback, also a command of an App that has just left (as in DDS); what gone Apps left waiting is limited to one queue depth for all of them together. With `KEEP_ALL` nothing is dropped.
+  The depth counts for each node by itself: when two nodes of one App publish the same latched topic, a late subscriber gets the last value of **both**, in the order they were published, as in ROS 2. The value of a node that is gone stays until its App leaves. What is published without a node counts as one.
   When a link on the way to a subscriber breaks, the publisher sends its latched values again: over another link at once, otherwise when the subscriber is back (with security on within 2 s). It notices when the subscriber can no longer be reached over a neighbour, or only over more hops. An App that has them already drops them.
   A latched message published `to` chosen Apps waits for those Apps; the depth counts for each choice by itself. An App that fits several choices may get only the newest of them.
 - **receive_remap**: the remote `cmd_vel` is received locally as `cmd_vel_teleop` (when subscribing, it asks for the original name).
@@ -583,13 +584,13 @@ The rules, one by one:
 | Rule | Why |
 |---|---|
 | **KEEP_LAST topics wait only up to the publisher's depth** — beyond that the oldest is dropped | Velocity commands (`QOS_COMMAND`, depth 1) send **only the latest**. Stale commands don't pile up on a slow link |
-| **Counted per topic and sending App** | On a relay, `tf` of one robot doesn't push out that of another |
+| **Counted per topic and sending App**, and per node when the depth is over 1 or the topic is latched | On a relay, `tf` of one robot doesn't push out that of another, and a node that sends much doesn't push out another node. A command (depth 1) stays one per App: only the latest of that App may move a robot |
 | **Whole-queue cap of 4096 frames · 64 MiB** — when full, droppable frames (KEEP_LAST) go first, large queue first | Memory doesn't grow without bound when the peer is slow |
 | **Control frames (names, subscriptions, services) always get a place** | They go out once, when something changes. One that is lost would hide a service or a subscription for good. When 4096 of them (or 16 MiB) wait, the other side does not read: the connection is closed, and a new one starts with the full lists |
 | **Frames that can't be dropped (KEEP_ALL topics, RPC) make the publisher wait up to 2 s** — if there's still no room, drop and warn | Tries not to lose data, like ROS reliable KEEP_ALL, but a dead peer never blocks the publisher forever |
 | **Small frames are batched into one `sendmsg`** (only headers are gathered; payloads aren't copied) | Fewer system calls |
 | **Fast path**: if the queue is empty, the publishing thread writes directly, non-blocking. But within 20 µs of the last direct write, it goes to the queue (a burst is in progress) | Minimal latency for a single message, batching during bursts |
-| **Latched messages waiting to go out are never dropped for lack of room**, only replaced by a newer one of the same topic and App (also half sent); their bytes are not counted in the cap, since at most `depth` of each wait | A map, mesh or `robot_description` missed once does not come again |
+| **Latched messages waiting to go out are never dropped for lack of room**, only replaced by a newer one of the same topic and node (also half sent); their bytes are not counted in the cap, since at most `depth` of each wait | A map, mesh or `robot_description` missed once does not come again |
 | **Fragmenting large frames**: anything over `fragment_threshold` is split into 64 KiB fragments; each loop does "all small frames → one fragment", and the kernel keeps at most 128 KiB unsent (`TCP_NOTSENT_LOWAT`, Linux) | Even while a 1 MiB camera image is being sent, `cmd_vel` waits for about 200 KiB of the link instead of the whole image: with a 4 MB message on a 1 MB/s link 0.24 s, before 1.6 s (median) |
 | If the same topic is already in the large queue, it lines up behind it | Order within a topic is preserved |
 | `TCP_NODELAY` · 1 s send timeout · `socket_send_buffer` (optional) | Nagle doesn't hold back small commands. A smaller kernel buffer means less waiting behind large data |
@@ -707,7 +708,7 @@ network:
 - It covers topics, latched values, subscriptions, services, parameters and actions alike.
 - **What tells Apps apart always passes**, whatever the options say: names and ids, the `srf/apps` topic and `srf/apps/<id>` service (topic lists, endpoints, links) and clock offsets. The options keep commands from mixing; they do not hide who is there.
 - The decision looks at the App that first published or called and the App that finally receives, not at the direct neighbours. So a chain of such Apps (viz – router – router – robot) works the same; every App in the chain needs the option that lets the pair through.
-- The list is written like every [choice of Apps](#choosing-apps--one-list). An entry with an id stops matching when that App restarts; the log says so when no reachable App matches it.
+- The list is written like every [choice of Apps](#choosing-apps-and-nodes). An entry with an id stops matching when that App restarts; the log says so when no reachable App matches it.
 - **While running**: `PeerNetwork::set_relay`, the service `app/set_relay` ([the `app` node](nodes/app.md)), `srf app relay APP on|off`.
 - It chooses routes, it is not security: names are what each App says about itself.
 - To run only such a relay App, without nodes or a screen: `srf app run router --relay-filter viz` ([srf command](https://github.com/dooboostore-robotics/srf/blob/main/docs/srf-cli.md)).
@@ -768,9 +769,9 @@ flowchart LR
 - Two servers that are attached to each other with `relay` keep robots together that ended up on different ones.
 - Tests: [`tests/test_fallback.cpp`](../tests/test_fallback.cpp).
 
-### Choosing Apps — one list
+### Choosing Apps and nodes
 
-Wherever Apps are chosen, the choice is a **list**, and an App is chosen when **any** entry fits it. An empty list means all Apps.
+Wherever Apps are chosen, the choice is a **list**, and one is chosen when **any** entry fits it. An empty list means all Apps. In an entry, what stands before the `:` is the App and what stands after it the node; without a `:` it is the whole App.
 
 | Entry | Means |
 |---|---|
@@ -778,11 +779,25 @@ Wherever Apps are chosen, the choice is a **list**, and an App is chosen when **
 | `pak#e2a643` | the App named `pak` whose id starts with `e2a643` |
 | `#e2a643` | the App whose id starts with `e2a643` |
 | `/pa.*/` | every App whose **whole** name fits the regular expression (`std::regex_match`, ECMAScript): `robot1` fits `/robot.*/`, `my-robot1` does not; for a part of a name write `/.*viz.*/` |
+| `pak:lidar_front` | the node `lidar_front` of `pak` |
+| `pak:/lidar_.*/` | every node of `pak` whose whole name fits |
+| `:lidar_front` | the node `lidar_front` of every App, this one too |
+| `/pa.*/:lidar_front`, `/pa.*/:/lidar_.*/`, `pak#e2a643:lidar_front` | the same with any way to write the App |
 
 ```cpp
 node.publish("cmd_vel_teleop", twist, srf_engine::QOS_KEEP_ALL, srf_engine::net::AppFilter{"pa23", "/pa.*/"});   // pa23 fits twice and still gets it once
 node.subscribe<srf_engine::msgs::LaserScan>("scan", on_scan, srf_engine::QOS_SENSOR_DATA, srf_engine::net::AppFilter{"pak", "cam"});
+node.subscribe<srf_engine::msgs::LaserScan>("scan", on_front, srf_engine::QOS_SENSOR_DATA, srf_engine::net::AppFilter{"pak:lidar_front"});   // not the scans of pak's lidar_rear
 ```
+
+Where a node may stand. Everywhere else it is an error that says so, at start or at the call; it is never read as the whole App.
+
+| Where | A node |
+|---|---|
+| `subscribe(…, from)` | yes: only what that node published. `:lidar_front` and `pak:lidar_front` fit nodes of this App too; `pak` alone means another App |
+| `srf topic echo`, `hz`, `relay` and `srf bag record` (`--app`) | yes: only what that node published |
+| `publish(…, to)`, `services().call(…, to)`, `send_goal(…, to)`, `cancel_all_goals(to)` | no: they reach an App |
+| `network.clients`, `network.apps`, `network.servers`, `fallback`, `relay.filter.apps` | no: keys, connections and relaying belong to an App |
 
 | Where | More than one App fits |
 |---|---|
@@ -799,8 +814,9 @@ node.subscribe<srf_engine::msgs::LaserScan>("scan", on_scan, srf_engine::QOS_SEN
 - When an App loses power and starts again, its old connection would make two Apps of one name. The listening App asks the old connection when a new one with the same name and key (security off: same address) arrives, and closes it after 1–2 s of silence. An App that answers stays.
 - The id is at least 6 hexadecimal digits. Shown ids have 6, more when two known Apps would look the same. A command whose id fits two Apps is refused with the candidates.
 - The id is new every time an App starts, so a written `name#id` stops matching after a restart. Use the name in files.
-- An App name cannot contain `#` or begin with `/`: creating such a Context throws.
-- In a shell and in YAML a `#` at the start of a word begins a comment: quote it (`'#e2a643'`).
+- **A node is chosen by the name it gives itself.** That guards against mistakes; it is not security, also with keys on.
+- An App name cannot contain `#` or `:`, and neither can a node name; neither begins with `/`. Creating such a Context or node throws. A regular expression cannot contain `/:`, because the App ends there.
+- In a shell and in YAML a `#` at the start of a word begins a comment: quote it (`'#e2a643'`). In a one-line YAML list also quote what starts with `:` or holds `,`, `[`, `]`, `{` or `}`: `[pak:lidar_front, ":lidar_front"]`.
 - `node.publish(topic, message, qos, to)` and `services().call<Req, Res>(name, request, to)` reach Apps behind a relay too: the frame carries the id of the receiver, and relay Apps pass it only towards that App.
 
 ### Which App and node sent it
@@ -815,7 +831,7 @@ Every hello carries `name=` and `id=`; a hello without a non-zero `id=` is rejec
 - **Inside a subscription callback, a service handler or an action's execute**, `srf_engine::net::message_origin()` (`srf_engine/net/origin.hpp`) returns the sender as `{id, name, node, node_class}`:
   - `id == 0` (`!remote()`): the message was published or the call was made inside this App.
   - The name is known for Apps reached through a relay too (`__apps`). It is empty for an App never heard of.
-  - `node` and `node_class`: the node that published the topic message and its C++ class with namespaces (`srf_mux::TwistMuxNode`, the form of `plugin_name` in ROS 2), also for messages of this App and through relays. In a service handler `node` is the node that called, and `node_class` is empty. Both are empty in an action's execute, and for messages published or calls made without a node.
+  - `node` and `node_class`: the node that published the topic message and its C++ class with namespaces (`srf_mux::TwistMuxNode`, the form of `plugin_name` in ROS 2), also for messages of this App and through relays. In a service handler `node` is the node that called, of this App or another, and `node_class` is empty. Both are empty in an action's execute, and for messages published or calls made without a node.
   - What a callback publishes is its own App's and node's, not the sender's of the message it handles.
   - A class is known once the constructor has finished. A node created outside `App` whose base class publishes in its constructor shows that base until it next publishes through `Node` (its diagnostics do, every 5 s).
   - For services, the sender is the App that made the call, also through relays.
@@ -904,7 +920,7 @@ srf_engine::ActionServer<Goal, Feedback, Result> action(node, "sign_in", execute
 |---|---|---|---|---|---|
 | Topic KEEP_LAST (sensors, commands) | subscribed peers | depth per topic, oldest dropped on overflow | yes (latest wins) | yes (once each via origin·seq) | don't get it |
 | Topic KEEP_ALL | subscribed peers | never dropped; when full, publisher waits up to 2 s | if the peer is blocked for over 2 s | yes | don't get it |
-| Latched topic (map, model, tf_static) | subscribed peers | newest `depth` of each App | only by a newer one | yes | **resent** (depth frames) |
+| Latched topic (map, model, tf_static) | subscribed peers | newest `depth` of each node | only by a newer one | yes | **resent** (depth frames) |
 | Service request/response | the nearest peer advertising the service | never dropped (2 s wait) | timeout (5 s) | routed (up to 8 hops) | — |
 | Action goal/cancel | like services | | | routed | — |
 | Action feedback/result | subscribed peers | nobody waits: feedback is dropped when the queue is full, a result only when it is twice as full (8192 frames or 128 MB). The queue goes when the peer does | if the peer is slow | yes (once each via origin·seq) | — |
@@ -960,7 +976,7 @@ flowchart TB
 | `servers` | `[]` | servers to connect to, each with its public key: `add_server(host, port, public_key)`, or just `"host:port"` |
 | `receive_remap` | `{}` | remote topic name → local name |
 | `relay.enabled` | `false` | join the Apps connected to this one: pass on topics, subscriptions, services and actions between them. Off, this App talks only to its direct peers. `srf app run router` and a viewer with `--peer-port` turn it on ([section 9](#who-may-talk-to-whom--relay)) |
-| `relay.filter.apps` | `[]` | with `relay.enabled`: pass on only when the sending or the receiving App is in this list ([how to write it](#choosing-apps--one-list)). Both filters empty = all |
+| `relay.filter.apps` | `[]` | with `relay.enabled`: pass on only when the sending or the receiving App is in this list ([how to write it](#choosing-apps-and-nodes)). Both filters empty = all |
 | `relay.filter.servers`, `all_servers` | `[]`, `false` | the same for the Apps at these places of `servers`, or at all of them |
 | `fallback` | none | where the Apps attached to this one go when it fails ([section 9](#when-a-server-fails--fallback)) |
 | `rpc_timeout_sec` | `5.0` | how long to wait for a remote service without a sign of life; time in which a large request or answer is moving does not count |
