@@ -40,6 +40,12 @@ Delivery make_delivery(const void* message, const QoS& qos, double now, const No
   return delivery;
 }
 
+bool from_chosen(const net::AppFilter& from, const Delivery& delivery, std::uint64_t self_id, const std::string& self_name) {
+  if (!from.names_node()) return from.matches(delivery.origin);
+  const std::string node = delivery.node ? delivery.node->node : std::string();
+  return delivery.origin == 0 ? from.matches_own(self_id, self_name, node) : from.matches(delivery.origin, net::app_name(delivery.origin), node);
+}
+
 void DeadlineWatch::touch(double now) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (started_ && now - mark_ > period_) missed_ += static_cast<std::uint64_t>((now - mark_) / period_);  // 타이머가 보기 전에 늦게 왔다 (알리기는 check 가)

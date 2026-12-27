@@ -62,6 +62,7 @@ Context::Context(Options options, std::uint64_t id)
     if (rule.from.empty() || rule.to.empty()) throw i18n::ErrorOf<std::invalid_argument>("srf-engine.context.remappings_both_from_and_to", rule.from.c_str(), rule.to.c_str());
   }
   if (!artifacts_directory_.empty()) std::filesystem::create_directories(artifacts_directory_);  // 없으면 만든다 (실패하면 예외 — 쓸 수 없는 폴더를 늦게 알지 않게)
+  topics_->set_self(id_, name_);
   topics_->set_time(time_source_, *timers_);
   sensors_->set_time_source(time_source_.get());
   services_->set_self(id_);

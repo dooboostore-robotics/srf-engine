@@ -84,6 +84,8 @@ struct Delivery {
 };
 // node: 이 App 이 낸다면 그 노드. 다른 App 의 것을 다시 내는 중이면 처음 낸 노드를 쓴다
 [[nodiscard]] Delivery make_delivery(const void* message, const QoS& qos, double now, const NodeCell& node);
+// 구독의 from 에 맞나. self: 이 App 의 id · 이름
+[[nodiscard]] bool from_chosen(const net::AppFilter& from, const Delivery& delivery, std::uint64_t self_id, const std::string& self_name);
 
 // 간격 지키기를 보는 쪽 하나 (구독이 받는 간격 · Publisher 가 내는 간격). 첫 메시지부터 센다 (DDS 와 같다)
 class DeadlineWatch {
@@ -113,15 +115,22 @@ class DeadlineWatch {
   Timer timer_;
 };
 
-// 막 뒤에 넣은 (메시지, 보낸 App) 의 App 몫을 마지막 depth 개로 줄인다. 버린 수를 돌려준다.
-//   App (origin) 마다 센다: 한데 세면 같은 토픽을 내는 다른 App (중계로 온 로봇) 의 값이 앞 App 의 값을 밀어낸다.
-//   크기는 (살아 있는 App 수 + 1) × depth — 떠난 App 들의 몫은 모두 합쳐 depth 개 (SubscriptionBase::forget_origin)
+// depth 를 낸 노드마다 세나 (ROS 의 depth 는 발행자마다다). depth 1 이고 latched 가 아닌 것 (명령) 만 App 마다 하나다: 한 노드의 옛 명령이 다른 노드의 새 명령과 나란히 기다리지 않게
+[[nodiscard]] inline bool counts_by_node(const QoS& qos) { return qos.latched() || qos.depth.value_or(1) > 1; }
+// 노드는 id 가 아니라 이름으로 가린다: App 을 다시 켜거나 클래스가 정해지기 전에 낸 것도 같은 노드의 것이다. 모르는 노드끼리는 하나로 센다
+[[nodiscard]] inline bool same_node(const Delivery& a, const Delivery& b) {
+  return a.node == b.node || (a.node != nullptr && b.node != nullptr && a.node->node == b.node->node);
+}
+
+// 막 뒤에 넣은 것 (last) 을 낸 쪽의 몫을 마지막 depth 개로 줄인다. 버린 수를 돌려준다.
+//   App 마다 (by_node 면 그 App 의 노드마다) 센다: 한데 세면 같은 토픽을 내는 다른 App (중계로 온 로봇) 의 값이 앞 App 의 값을 밀어낸다.
+//   크기는 낸 쪽의 수 × depth — 떠난 App 들의 몫은 노드 이름마다 (by_node 가 아니면 모두 합쳐) depth 개 (SubscriptionBase::forget_origin)
 template <class Queue>
-std::size_t keep_last_per_origin(Queue& queue, std::uint64_t origin, std::size_t depth) {
+std::size_t keep_last(Queue& queue, const Delivery& last, std::size_t depth, bool by_node) {
   std::size_t dropped = 0;
   std::size_t same = 0;
   for (auto it = queue.rbegin(); it != queue.rend(); ++it) {
-    if (it->second.origin == origin && ++same > depth) {
+    if (it->second.origin == last.origin && (!by_node || same_node(it->second, last)) && ++same > depth) {
       queue.erase(std::next(it).base());
       ++dropped;
       break;
@@ -156,8 +165,8 @@ class SubscriptionBase : public std::enable_shared_from_this<SubscriptionBase> {
 
   virtual void push(const std::shared_ptr<const void>& message, const Delivery& delivery, double now) = 0;
   virtual void drain() = 0;  // Executor가 부르는 큐 비우기 (같은 구독 안에서 순서 보장)
-  std::atomic<bool> only_from{false};  // 어느 App 의 것만 받을지 적은 구독 (net::AppFilter)
-  virtual void forget_origin(std::uint64_t origin) = 0;  // App 이 떠났다. 이미 받은 것은 콜백까지 가지만, 떠난 App 들의 것은 모두 합쳐 depth 개까지다
+  std::atomic<bool> only_from{false};  // 어느 App 의 것만 받을지 적은 구독 (net::AppFilter::names_apps)
+  virtual void forget_origin(std::uint64_t origin) = 0;  // App 이 떠났다. 이미 받은 것은 콜백까지 가지만, 떠난 App 들의 것은 노드 이름마다 (명령은 모두 합쳐) depth 개까지다
   virtual void origin_back(std::uint64_t origin) = 0;    // 그 App 이 다시 붙었다: 남은 것은 다시 그 App 의 몫이다
 
   void start();
@@ -201,13 +210,13 @@ class SubscriptionImpl final : public SubscriptionBase {
  public:
   SubscriptionImpl(std::string topic, QoS qos, Executor& executor, std::shared_ptr<Strand> strand,
                    const std::shared_ptr<TopicState>& state, std::weak_ptr<ChannelBase> channel,
-                   std::function<void(const T&)> callback, std::function<bool(const T&, std::uint64_t)> filter = {})
+                   std::function<void(const T&)> callback, std::function<bool(const T&, const Delivery&)> filter = {})
       : SubscriptionBase(std::move(topic), qos, executor, std::move(strand), state, std::move(channel)),
         callback_(std::move(callback)), filter_(std::move(filter)) {}
 
   void push(const std::shared_ptr<const void>& message, const Delivery& delivery, double now) override {
     auto typed = std::shared_ptr<const T>(message, static_cast<const T*>(message.get()));
-    if (filter_ && !filter_(*typed, delivery.origin)) {
+    if (filter_ && !filter_(*typed, delivery)) {
       return;  // 큐에 넣기 전에 거른다: 걸러질 메시지가 KEEP_LAST 자리를 밀어내지 않게
     }
     if (!accept(delivery, now)) {
@@ -221,7 +230,7 @@ class SubscriptionImpl final : public SubscriptionBase {
       }
       queue_.emplace_back(typed, delivery);
       if (qos_.depth.has_value()) {
-        dropped_.fetch_add(keep_last_per_origin(queue_, delivery.origin, *qos_.depth), std::memory_order_relaxed);
+        dropped_.fetch_add(keep_last(queue_, queue_.back().second, *qos_.depth, counts_by_node(qos_)), std::memory_order_relaxed);
       }
       if (!paused_ && !scheduled_) {
         scheduled_ = true;
@@ -272,11 +281,16 @@ class SubscriptionImpl final : public SubscriptionBase {
   void forget_origin(std::uint64_t origin) override {
     if (!qos_.depth) return;  // KEEP_ALL 은 버리지 않는다
     std::lock_guard<std::mutex> lock(mutex_);
-    std::size_t extra = 0;
-    for (auto& [message, delivery] : queue_) extra += (delivery.gone = delivery.gone || delivery.origin == origin) ? 1 : 0;
-    extra -= std::min(extra, *qos_.depth);  // 붙었다 떠나기를 되풀이하는 상대가 큐를 키우지 못하게: 오래된 것부터 버린다
-    dropped_.fetch_add(extra, std::memory_order_relaxed);
-    std::erase_if(queue_, [&extra](const auto& entry) { return entry.second.gone && extra > 0 && extra-- > 0; });
+    for (auto& [message, delivery] : queue_) delivery.gone = delivery.gone || delivery.origin == origin;
+    // 붙었다 떠나기를 되풀이하는 상대가 큐를 키우지 못하게: 오래된 것부터 버린다
+    std::map<std::string_view, std::size_t> kept;
+    std::deque<std::pair<std::shared_ptr<const T>, Delivery>> left;
+    for (auto it = queue_.rbegin(); it != queue_.rend(); ++it) {
+      const auto* node = counts_by_node(qos_) ? it->second.node : nullptr;
+      if (!it->second.gone || ++kept[node ? std::string_view(node->node) : std::string_view()] <= *qos_.depth) left.push_front(std::move(*it));
+      else dropped_.fetch_add(1, std::memory_order_relaxed);
+    }
+    queue_ = std::move(left);
   }
   void origin_back(std::uint64_t origin) override {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -286,7 +300,7 @@ class SubscriptionImpl final : public SubscriptionBase {
 
  private:
   std::function<void(const T&)> callback_;
-  std::function<bool(const T&, std::uint64_t)> filter_;  // 메시지, 보낸 App id → 받을지 (발행하는 스레드에서 돈다)
+  std::function<bool(const T&, const Delivery&)> filter_;  // 메시지, 보낸 App · 노드 → 받을지 (발행하는 스레드에서 돈다)
   std::deque<std::pair<std::shared_ptr<const T>, Delivery>> queue_;
 };
 
@@ -402,6 +416,8 @@ struct TopicState {
   SubscriptionHook subscription_hook;
   std::shared_ptr<const std::function<std::size_t(const std::string&)>> remote_subscriptions;  // 다른 App 의 구독 수 (PeerNetwork 가 단다)
   std::vector<std::weak_ptr<const OriginGone>> origin_gone;  // App 이 끊기면 부를 것 (mutex)
+  std::uint64_t self_id = 0;  // 이 App (Context 가 만들 때 한 번) — 이 App 의 노드를 고르는 구독이 견준다
+  std::string self_name;
   std::atomic<bool> stopping{false};
   bool closing = false;  // tell_closing (mutex)
   std::shared_ptr<TimeSource> time = std::make_shared<SystemTimeSource>();  // lifespan · deadline · 나이를 재는 시간 (Context 의 것)
@@ -425,7 +441,7 @@ void publish_to(TopicState& state, Channel<T>& channel, const std::string& topic
     if (qos.latched()) {
       channel.history.emplace_back(message, delivery);
       channel.kept_qos = qos;
-      keep_last_per_origin(channel.history, delivery.origin, qos.depth.value_or(1));
+      keep_last(channel.history, delivery, qos.depth.value_or(1), true);
     }
     subscribers = channel.subscribers;
   }
@@ -605,20 +621,21 @@ class TopicRegistry {
                             std::function<bool(const T&)> where, std::shared_ptr<Strand> strand = nullptr) {
     return subscribe<T>(topic, std::move(callback), qos, net::AppFilter{}, std::move(where), std::move(strand));
   }
-  // 보낸 App 으로 (from: 고른 App 의 목록, 어느 항목에든 맞으면 한 번) + 내용으로 (where, 없어도 된다)
+  // 보낸 App · 노드로 (from: {"pak"} · {"pak:lidar_front"} · {":lidar_front"}, 어느 항목에든 맞으면 한 번) + 내용으로 (where, 없어도 된다)
+  //   노드를 적은 항목은 이 App 의 노드에도 맞는다. App 만 적은 항목은 다른 App 의 것만 받는다
   //   shortcut: 받는 쪽에서만 거른다 — 다른 App 의 것도 Wi-Fi 는 탄다. 대역폭이 문제면 구독 광고에 실어 보내는 쪽에서 거른다
   template <class T>
   Subscription<T> subscribe(const std::string& topic, std::function<void(const T&)> callback, QoS qos,
                             net::AppFilter from, std::function<bool(const T&)> where = {},
                             std::shared_ptr<Strand> strand = nullptr) {
-    std::function<bool(const T&, std::uint64_t)> filter;
-    const bool narrowed = !from.any();
-    if (narrowed || where) {
-      filter = [from = std::move(from), where = std::move(where)](const T& message, std::uint64_t origin) {
-        return from.matches(origin) && (!where || where(message));
+    auto state = state_;
+    std::function<bool(const T&, const detail::Delivery&)> filter;
+    const bool narrowed = from.names_apps();  // ":lidar_front" 는 App 을 고른 것이 아니다 (only_from_chosen_apps)
+    if (!from.any() || where) {
+      filter = [from = std::move(from), where = std::move(where), id = state->self_id, name = state->self_name](const T& message, const detail::Delivery& delivery) {
+        return detail::from_chosen(from, delivery, id, name) && (!where || where(message));
       };
     }
-    auto state = state_;
     std::shared_ptr<detail::SubscriptionImpl<T>> impl;
     detail::SubscriptionHook subscription_hook;
     {
@@ -641,8 +658,8 @@ class TopicRegistry {
         const std::size_t depth = qos.depth.value_or(1);
         const auto& history = channel->history;
         for (std::size_t i = 0; i < history.size(); ++i) {
-          std::size_t newer = 0;  // App 마다 마지막 depth 개만 다시 준다
-          for (std::size_t j = i + 1; j < history.size(); ++j) newer += history[j].second.origin == history[i].second.origin ? 1 : 0;
+          std::size_t newer = 0;  // App 의 노드마다 마지막 depth 개만, 낸 차례로 다시 준다
+          for (std::size_t j = i + 1; j < history.size(); ++j) newer += history[j].second.origin == history[i].second.origin && detail::same_node(history[j].second, history[i].second) ? 1 : 0;
           if (newer >= depth) continue;
           impl->push(history[i].first, history[i].second, now);  // paused 상태라 큐에만 쌓인다 (lifespan 이 지난 것은 스스로 버린다)
         }
@@ -801,6 +818,7 @@ class TopicRegistry {
   }
 
   // Context 가 만들 때 한 번: 나이 · lifespan 을 재는 시간과 deadline 을 보는 타이머
+  void set_self(std::uint64_t id, std::string name) { state_->self_id = id, state_->self_name = std::move(name); }
   void set_time(std::shared_ptr<TimeSource> time, TimerManager& timers) {
     state_->time = std::move(time);
     state_->timers = &timers;
