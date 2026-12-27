@@ -41,7 +41,8 @@ void mark_defined(Json& node, const std::vector<std::string>& removable) {
   }
 }
 
-void check_removed(const ConfigNode& node, const Json& origin, const std::vector<std::string>& removable) {
+void check_removed(const ConfigNode& node, const Json& origin, const ConfigFileOptions& options) {
+  const auto& removable = options.removable;
   for (const auto& [key, value] : node.value().as_object()) {
     if (!value.is_object()) continue;
     const ConfigNode child = node.map(key);
@@ -49,7 +50,8 @@ void check_removed(const ConfigNode& node, const Json& origin, const std::vector
     if (std::find(removable.begin(), removable.end(), key) != removable.end())
       for (const auto& [name, entry] : value.as_object())
         if (entry.is_null() && !from[kDefined].contains(name)) child.fail(name, "srf-engine.config_file.the_inherited_files_have_no");
-    check_removed(child, from, removable);
+    if (key != options.variants) check_removed(child, from, options);
+    else for (const auto& [name, entry] : child.maps()) check_removed(entry, yaml::merge(origin, from[name]), options);
   }
 }
 
@@ -113,6 +115,8 @@ ConfigNode ConfigNode::map(const std::string& key) const {
   return {value_[key], origin_.contains(key) ? origin_[key] : Json(), name_.empty() ? key : name_ + "." + key};
 }
 
+ConfigNode ConfigNode::over(const ConfigNode& base) const { return {yaml::merge(base.value_, value_), yaml::merge(base.origin_, origin_), name_}; }
+
 std::vector<std::pair<std::string, ConfigNode>> ConfigNode::maps() const {
   std::vector<std::pair<std::string, ConfigNode>> out;
   for (const auto& [key, value] : value_.as_object())
@@ -158,7 +162,7 @@ ConfigNode load_config_file(const std::string& path, const ConfigFileOptions& op
     document[kFiles][file] = Json(file);
   }, options.texts);
   const ConfigNode root(value, origin, "");
-  check_removed(root, origin, options.removable);
+  check_removed(root, origin, options);
   return root;
 }
 

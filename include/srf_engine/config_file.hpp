@@ -27,6 +27,7 @@ class ConfigNode {
   [[nodiscard]] std::vector<std::pair<std::string, ConfigNode>> maps() const;  // 이름 → 맵 (적힌 차례). null 인 이름은 뺀다
   [[nodiscard]] std::string file(const std::string& key = {}) const;           // 이 칸을 마지막으로 적은 파일 (비우면 이 맵의 아무 칸). 모르면 ""
   [[nodiscard]] std::vector<std::string> inherited() const;                    // 이 맵이 extends 로 물려받은 파일들 (먼 것부터)
+  [[nodiscard]] ConfigNode over(const ConfigNode& base) const;             // base 위에 이 맵을 덮은 것. 칸마다 어디서 왔는지도 같이 합친다
   [[nodiscard]] const Json& value() const { return value_; }
   template <class... Values>
   [[noreturn]] void fail(const std::string& key, const char* why, const Values&... values) const {  // i18n::Error: 까닭은 글의 키 (artifacts/lang)
@@ -45,6 +46,7 @@ struct ConfigFileOptions {
   std::set<std::string> paths;                  // 경로를 적는 칸 이름 (mesh · texture …): 그 줄이 적힌 파일 기준 상대 경로 · package:// 를 풀어 둔다. 절대 경로는 거절
   std::map<std::string, std::string> texts;     // 경로 → 디스크 대신 읽을 글 (아직 저장하지 않은 문서). extends 로 물려받는 파일도
   std::vector<std::string> removable;           // 이름 = null 로 물려받은 것을 빼는 맵의 칸 이름 (어느 깊이든). 없는 이름을 빼면 멈춘다
+  std::string variants;                             // 이 칸 (one_of) 의 이름마다 그 칸을 든 맵 위에 덮인다: 거기서는 그 맵이 정한 이름도 null 로 뺄 수 있다
 };
 
 // 파일 하나를 extends 까지 합쳐 읽는다 (yaml::load). 못 읽으면 std::runtime_error

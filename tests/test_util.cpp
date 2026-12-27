@@ -504,6 +504,15 @@ SRF_TEST(util_config_file_knows_where_values_come_from) {
   CHECK(message("mesh: package://nope/can.stl\n", nothing).find(".yaml:1:") != std::string::npos);
   CHECK(message("mas: 1\n", [](const srf_engine::ConfigNode& node) { node.only({"mass"}); }).find("mas: unknown field, did you mean mass? (known: mass)") != std::string::npos);
   CHECK(message("a: 1\nmass:3\n", nothing).find("bad.yaml: yaml line 2: write name: value") != std::string::npos);  // 어느 파일인지도
+  options.variants = "one_of";  // 한 칸은 그것을 든 맵 위에 덮인다: 그 맵의 이름도 뺄 수 있다
+  CHECK_EQ(std::string(), message("objects: {box: {mass: 1}}\none_of: {two: {objects: {box: null}}}\n", nothing));
+  CHECK(message("objects: {box: {mass: 1}}\none_of: {two: {objects: {bax: null}}}\n", nothing).find("one_of.two.objects.bax") != std::string::npos);
+  options.variants.clear();
+  put(dir / "two.yaml", "objects: {box: {mass: 1, friction: 0.5}}\none_of: {two: {objects: {box: {mass: 2}}}}\n");
+  const auto two = srf_engine::load_config_file((dir / "two.yaml").string(), options);
+  const auto over = two.map("one_of").map("two").over(two);
+  CHECK_NEAR(2.0, *over.map("objects").map("box").number("mass"), 1e-9);
+  CHECK_NEAR(0.5, *over.map("objects").map("box").number("friction"), 1e-9);
   CHECK_EQ(std::string("mass"), srf_engine::strings::closest("mas", {"shape", "mass"}));
   CHECK_EQ(std::string(), srf_engine::strings::closest("colour_of_it", {"shape", "mass"}));
   CHECK(message("mass: heavy\n", [](const srf_engine::ConfigNode& node) { (void)node.number("mass"); }).find("takes a number") != std::string::npos);
