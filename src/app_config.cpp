@@ -30,7 +30,7 @@ AppConfig AppConfig::load(const std::string& path, const std::string& base) {
   if (base.empty() && !app.root_["base"].is_null()) app.base_ = resolve(path, app.root_["base"], path + ": base", {});
   const Json& network = app.root_["network"];
   if (network.is_null()) return app;
-  if (!network.is_object() || !(network["servers"].is_null() || network["servers"].is_array())) throw std::runtime_error(path + ": network 는 맵, network.servers 는 목록이어야 한다");
+  if (!network.is_object()) throw std::runtime_error(path + ": network 는 맵이어야 한다");
   // 모르는 이름은 오류다: 잘못 적은 clients · public_key 를 조용히 넘기면 누구나 붙거나 확인 없이 붙는 App 이 된다. 값은 오류에도 적지 않는다 (비밀을 적었을 수 있다)
   const auto only = [&](const Json& table, const std::string& where, std::initializer_list<std::string_view> known) {
     if (!table.is_object()) throw std::runtime_error(path + ": " + where + " 는 맵이어야 한다");
@@ -39,7 +39,7 @@ AppConfig AppConfig::load(const std::string& path, const std::string& base) {
       if (std::find(known.begin(), known.end(), key) == known.end()) throw std::runtime_error(path + ": " + where + "." + key + " 은 모르는 설정이다");
     }
   };
-  only(network, "network", {"security", "key_file", "encrypt", "clients", "servers", "apps"});
+  only(network, "network", {"security", "key_file", "encrypt", "clients", "servers", "fallback", "relay", "apps"});
   for (const char* name : {"security", "encrypt"}) if (has(network, name) && !network[name].is_bool()) throw std::runtime_error(path + ": network." + name + " 는 true 나 false 다");
   const Json& clients = network["clients"];
   if (has(network, "clients") && !clients.is_array()) {
@@ -50,7 +50,32 @@ AppConfig AppConfig::load(const std::string& path, const std::string& base) {
   if (has(network, "apps") && (!apps.is_object() || apps.as_object().empty())) {
     throw std::runtime_error(path + ": network.apps 가 비었거나 맵이 아니다 — '#' 으로 시작하는 글은 YAML 이 주석으로 읽는다. 따옴표로 감싼다: \"#e2a643\": \"srf-key:…\"");
   }
-  if (network["servers"].is_array()) for (const auto& server : network["servers"].as_array()) only(server, "network.servers[]", {"host", "port", "public_key"});
+  const auto check_fallback = [&](const Json& fallback, const std::string& where) {
+    only(fallback, where, {"servers", "when"});
+    if (!has(fallback, "when")) return;
+    only(fallback["when"], where + ".when", {"leave", "next", "return"});
+    if (!has(fallback["when"], "leave")) return;
+    only(fallback["when"]["leave"], where + ".when.leave", {"silent", "slow"});
+    if (has(fallback["when"]["leave"], "slow")) only(fallback["when"]["leave"]["slow"], where + ".when.leave.slow", {"over", "for"});
+  };
+  if (has(network, "servers")) {
+    if (!network["servers"].is_object()) throw std::runtime_error(path + ": network.servers 는 이름 → 서버 맵이다 — leader: {host: 192.168.0.10, port: 9000, connect: true}");
+    for (const auto& [name, server] : network["servers"].as_object()) {
+      const std::string where = "network.servers." + name;
+      only(server, where, {"host", "port", "public_key", "connect", "fallback"});
+      if (has(server, "connect") && !server["connect"].is_bool()) throw std::runtime_error(path + ": " + where + ".connect 는 true 나 false 다");
+      if (has(server, "fallback")) check_fallback(server["fallback"], where + ".fallback");
+    }
+  }
+  if (has(network, "fallback")) check_fallback(network["fallback"], "network.fallback");
+  if (has(network, "relay")) {
+    only(network["relay"], "network.relay", {"enabled", "filter"});
+    if (!network["relay"]["enabled"].is_bool()) throw std::runtime_error(path + ": network.relay.enabled 는 true 나 false 다");
+    if (has(network["relay"], "filter")) only(network["relay"]["filter"], "network.relay.filter", {"apps", "servers"});
+  }
+  (void)app.servers();  // 값과 이름도 지금 본다
+  (void)app.fallback();
+  (void)app.relay();
   return app;
 }
 
@@ -101,8 +126,14 @@ void AppConfig::add_network(net::PeerNetworkOptions& options, std::optional<bool
   for (auto& server : servers()) {
     const auto given = std::find_if(options.servers.begin(), options.servers.end(), [&](const net::PeerServer& other) { return other.address == server.address; });
     if (given == options.servers.end()) options.servers.push_back(std::move(server));
-    else if (given->public_key.empty()) given->public_key = std::move(server.public_key);  // 명령줄에 주소만 준 서버의 공개키
+    else {  // 명령줄에 주소만 준 서버: 붙는 것은 명령줄이 정했고, 나머지는 파일의 것
+      if (given->public_key.empty()) given->public_key = std::move(server.public_key);
+      if (given->name.empty()) given->name = std::move(server.name);
+      if (!given->fallback) given->fallback = std::move(server.fallback);
+    }
   }
+  if (auto given = fallback()) options.fallback = std::move(given);
+  if (auto given = relay()) options.relay = std::move(*given);
   const Json& apps = network["apps"];
   if (apps.is_null()) return;
   for (const auto& [app, key] : apps.as_object()) options.add_app(app, public_key(key, path_.string() + ": network.apps." + app));
@@ -114,16 +145,69 @@ void AppConfig::add_tool_network(net::PeerNetworkOptions& options, bool opens, s
   if (!opens && !security && !this->security()) options.security = options.security_written();
 }
 
+namespace {
+// 이름의 목록 (문자열 하나 이상)
+std::vector<std::string> names(const Json& value, const std::string& where) {
+  std::vector<std::string> out;
+  if (value.is_array()) for (const auto& name : value.as_array()) out.push_back(name.as_string());
+  if (out.empty() || std::count(out.begin(), out.end(), "") != 0) throw std::runtime_error(where + " 는 이름의 목록이다: [leader2]");
+  return out;
+}
+net::PeerFallback read_fallback(const Json& value, const Json& servers, const std::string& where) {
+  net::PeerFallback out;
+  out.servers = names(value["servers"], where + ".servers");
+  for (const auto& name : out.servers)
+    if (!has(servers, name)) throw std::runtime_error(where + ".servers: '" + name + "' 는 network.servers 에 없는 이름이다");
+  const Json &when = value["when"], &leave = when["leave"];
+  const auto seconds = [&](const Json& number, const std::string& name) {
+    if (!number.is_number()) throw std::runtime_error(where + ".when." + name + " 는 초 (수) 다");
+    return number.as_double();
+  };
+  if (leave.is_object() && has(leave, "silent")) out.when.leave.silent = seconds(leave["silent"], "leave.silent");
+  if (leave.is_object() && has(leave, "slow")) out.when.leave.slow = {seconds(leave["slow"]["over"], "leave.slow.over"), seconds(leave["slow"]["for"], "leave.slow.for")};
+  if (when.is_object() && has(when, "next")) out.when.next = seconds(when["next"], "next");
+  if (when.is_object() && has(when, "return")) out.when.return_after = seconds(when["return"], "return");
+  return out;
+}
+}  // namespace
+
 std::vector<net::PeerServer> AppConfig::servers() const {
   std::vector<net::PeerServer> out;
   const Json& servers = root_["network"]["servers"];
   if (servers.is_null()) return out;
-  for (const auto& server : servers.as_array()) {
-    const std::string where = path_.string() + ": network.servers[" + std::to_string(out.size()) + "]";
+  for (const auto& [name, server] : servers.as_object()) {
+    const std::string where = path_.string() + ": network.servers." + name;
     const auto port = server["port"].as_int(9000);
-    if (server["host"].as_string().empty() || port < 1 || port > 65535) throw std::runtime_error(where + " 에 host (와 1~65535 의 port) 가 있어야 한다");
-    out.emplace_back(server["host"].as_string() + ":" + std::to_string(port), has(server, "public_key") ? public_key(server["public_key"], where + ".public_key") : std::string());
+    if (name.empty() || server["host"].as_string().empty() || port < 1 || port > 65535) throw std::runtime_error(where + " 에 host (와 1~65535 의 port) 가 있어야 한다");
+    net::PeerServer one(server["host"].as_string() + ":" + std::to_string(port), has(server, "public_key") ? public_key(server["public_key"], where + ".public_key") : std::string());
+    one.name = name;
+    one.connect = server["connect"].as_bool(false);
+    if (has(server, "fallback")) one.fallback = read_fallback(server["fallback"], servers, where + ".fallback");
+    out.push_back(std::move(one));
   }
+  return out;
+}
+
+std::optional<net::PeerFallback> AppConfig::fallback() const {
+  const Json& network = root_["network"];
+  if (network["fallback"].is_null()) return std::nullopt;
+  return read_fallback(network["fallback"], network["servers"], path_.string() + ": network.fallback");
+}
+
+std::optional<net::PeerRelay> AppConfig::relay() const {
+  const Json& relay = root_["network"]["relay"];
+  if (relay.is_null()) return std::nullopt;
+  net::PeerRelay out;
+  out.enabled = relay["enabled"].as_bool();
+  const Json& filter = relay["filter"];
+  if (filter.is_null()) return out;
+  const std::string where = path_.string() + ": network.relay.filter";
+  if (has(filter, "apps")) out.filter.apps = names(filter["apps"], where + ".apps");
+  if (!has(filter, "servers")) return out;
+  if (filter["servers"].is_bool()) out.filter.all_servers = filter["servers"].as_bool();
+  else out.filter.servers = names(filter["servers"], where + ".servers");
+  for (const auto& name : out.filter.servers)
+    if (!has(root_["network"]["servers"], name)) throw std::runtime_error(where + ".servers: '" + name + "' 는 network.servers 에 없는 이름이다");
   return out;
 }
 

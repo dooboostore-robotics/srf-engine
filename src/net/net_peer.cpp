@@ -80,7 +80,7 @@ constexpr std::uint8_t kPeerControl = kFramePeerControl;
 // v8: __links (App 연결 지도 — 닿지 않게 된 App 의 latched 값 지우기), latched · KEEP_LAST 를 App 마다
 // v9: __ping · __pong 에 시스템 시계의 네 시각 (시계 차이), __clocks (거쳐 닿는 App 들의 시계 차이)
 // v10: 피어 토픽 헤더에 보낸 시각 · lifespan · deadline
-// v11: 알림 (비콘) 에 App id. 구독 광고에 구독한 App, RPC 봉투에 부른 App, 특정 App 에게 보낸 토픽을 그 App 까지 중계 (relay_filter)
+// v11: 알림 (비콘) 에 App id. 구독 광고에 구독한 App, RPC 봉투에 부른 App, 특정 App 에게 보낸 토픽을 그 App 까지 중계 (relay)
 // v12: 토큰을 바로 쓰지 않고 쓰임마다 다른 키로 갈라 쓴다. 붙어 온 쪽이 먼저 토큰을 안다는 것을 보인다
 //   · 토큰 있는 App 과 끝에서 끝까지 확인하는 세션 (session.hpp). 받는 App 을 적은 토픽은 "토픽\\0" 뒤에 App 마다 id 와 도장
 // v13: 본문 압축이 zlib 에서 앞손질 + zstd 로 (pack.hpp). 중계는 풀지 않고 넘긴다. depth 를 따로 누르지 않는다
@@ -89,6 +89,7 @@ constexpr std::uint8_t kPeerControl = kFramePeerControl;
 // v16: RPC 의 "아직 가는 중" 알림 (kRpcProgress), RPC 본문의 압축 (봉투의 packed 칸), 지도 파일 · 재구성 메시를 한 번에 받는 서비스
 // v17: 토큰 대신 App 마다 열쇠 한 쌍 (keys.hpp, Noise_IK). 받는 App 이 이름과 공개키를 적어 두고 (clients), 붙는 App 도 상대의 공개키를 안다. 키로 확인한 연결은 암호화한다. 영상 · 점 구름의 머리에도 도장
 // v18: 서비스를 부른 노드 (RPC 봉투), 서비스가 불린 것을 알리는 토픽 <서비스>/_service_event (Kind::ServiceEvent)
+//   (번호는 그대로) __fallback: 붙어 온 App 에게 이 App 이 안 되면 갈 서버를 알린다. 모르는 App 은 흘려 넘긴다
 //   지금 값은 kPeerProtocolVersion (net_peer.hpp)
 constexpr int kMaxHops = 8;  // 이보다 먼 구독 · 서비스는 광고하지 않고, RPC 는 이만큼 넘게 중계하지 않는다 (고리에서 사라진 것이 계속 돌지 않게)
 constexpr std::size_t kMaxPendingPerHost = 4;  // 한 주소에서 핸드셰이크 중인 연결 상한 (한 곳이 전체 상한을 다 쥐지 않게)
@@ -449,6 +450,9 @@ struct Peer : public std::enable_shared_from_this<Peer> {
   std::string endpoint;
   const bool keyed;  // 키로 서로 확인하는 연결: 붙어 간 것은 그 서버의 공개키를 적었을 때, 붙어 온 것은 이 App 이 clients 를 두었을 때
   const std::optional<Key> server_key;  // 붙어 간 것: 적어 둔 서버의 공개키
+  std::string place;                                 // 붙어 간 것: 어느 서버 자리로 (Server::name, peers_mutex)
+  std::optional<std::vector<PeerServer>> handed;     // 붙어 간 서버가 알려 준 예비 (servers_mutex). 빈 목록 = 없앴다
+  PeerFallback::When handed_when;
   std::atomic<bool> alive{true};
   std::atomic<bool> retired{false};
   std::atomic<const char*> why{nullptr};  // 붙지 못했으면 그 갈래 (kUnreachable …)
@@ -555,13 +559,22 @@ std::string as_bytes(const srf_engine::hash::Sha256& digest) { return {digest.be
 
 struct PeerNetwork::Impl {
   Impl(Context& context_value, PeerNetworkOptions options_value)
-      : context(context_value), options(std::move(options_value)), relay_filter(options.relay_filter) {
+      : context(context_value), options(std::move(options_value)) {
     check_security_said(options.security_written());
     for (const auto& server : options.servers) {  // 스레드가 뜨기 전에 알린다
       if (!server.public_key.empty()) (void)parse_public_key(server.public_key, "서버 " + server.address);
       else if (options.security_on()) throw std::invalid_argument("서버 " + server.address + " 의 공개키가 없다: 보안이 켜져 있으면 (network.security) 누구인지 확인하고 붙는다 — network.servers 의 public_key · --server-key. 확인 없이 붙으려면 양쪽 모두 끈다 (network.security: false)");
     }
     for (const auto& entry : options.apps) app_keys.emplace_back(parse_app(entry.app), parse_public_key(entry.public_key, "App '" + entry.app + "'"));
+    for (auto& server : options.servers) {
+      if (server.name.empty()) server.name = server.address;
+      if (std::none_of(known.begin(), known.end(), [&](const PeerServer& other) { return other.name == server.name; })) known.push_back(server);
+    }
+    for (const auto& server : known)
+      if (server.fallback) check_fallback(server.name, *server.fallback);
+    if (options.fallback) check_fallback({}, *options.fallback);
+    check_relay(options.relay);
+    relay_rules = rules_of(options.relay);
     if (options.security_on() && !(options.clients.empty() && options.servers.empty() && options.apps.empty())) check_own_key();
     std::stable_sort(app_keys.begin(), app_keys.end(), [](const auto& a, const auto& b) { return (a.first.entries().front().id_digits > 0) > (b.first.entries().front().id_digits > 0); });  // id 를 적은 것이 먼저
   }
@@ -578,18 +591,24 @@ struct PeerNetwork::Impl {
   int listen_fd = -1;
   std::uint16_t bound_port = 0;
   std::thread accept_thread;
-  // 붙어 가는 서버 하나. 스레드 하나가 붙고, 끊기면 다시 붙는다
+  // 붙어 가는 서버의 자리 하나. 스레드 하나가 붙고, 끊기면 다시 붙고, 안 되면 예비로 옮긴다 (servers_mutex: name · home · at · trying · peer · handed)
   struct Server {
-    std::string address, host;
-    std::uint16_t port = 0;
-    std::optional<Key> key;
+    std::string name;
+    PeerServer home, at;                         // 원래 서버 · 지금 붙은 (붙으려는) 서버
+    std::string trying;                          // 옮길 수 있나 붙어 보는 예비의 주소: 두 자리가 한 서버로 몰리지 않게
+    std::optional<std::vector<PeerServer>> handed;  // 붙었던 서버가 알려 준 예비: 설정의 것보다 먼저
+    PeerFallback::When handed_when;
     std::atomic<bool> leave{false};              // 뺐다: 끊고 다시 붙지 않는다
     std::atomic<bool> done{false};               // 스레드가 끝났다
     std::atomic<const char*> why{nullptr};       // 마지막으로 못 붙은 까닭
-    std::shared_ptr<Peer> peer;                  // 지금 연결 (servers_mutex)
+    std::shared_ptr<Peer> peer;                  // 지금 연결
+    enum class Homing { none, asked, failed };
+    std::atomic<Homing> homing{Homing::none};    // 제자리로 돌아가라고 시켰다 (return_server)
+    bool fresh = false;                          // 붙으면서 known 에 처음 적었다: 못 붙으면 그것도 지운다
     std::thread thread;
   };
   std::mutex servers_mutex;
+  std::vector<PeerServer> known;  // 아는 서버들 (이름마다 하나, 붙어 있든 아니든) 과 그 예비 (servers_mutex)
   std::vector<std::shared_ptr<Server>> servers, left_servers;  // 지금 것, 뺐는데 스레드가 아직 도는 것
   std::thread reaper_thread;
   std::thread announce_thread;
@@ -727,10 +746,7 @@ struct PeerNetwork::Impl {
     out["listen"] = options.listen_enabled() ? static_cast<int>(bound_port) : 0;
     // 이 App 이 처리하는 것이 모두 clients 의 App 이 보낸 것으로 확인된 것인가 (누구를 적었는지는 알리지 않는다) — 셸처럼 아무에게나 주면 안 되는 것이 본다
     out["authenticated"] = locked();
-    out["relay"] = options.relay;
-    Json filter = Json::array();
-    for (const auto& text : options.relay_filter) filter.push(text);
-    out["relay_filter"] = filter;
+    out["relay"] = relay_json(*relay_now());
     // 받는 것 (구독 + 서비스, 이 소개 서비스와 AppNode 의 것은 빼고) 의 수: 0 이면 명령을 보낼 데가 없는 App 이다 (중계만 하는 router) — viz 가 저절로 대상으로 고르지 않는다
     std::size_t receives = 0;
     for (const auto& name : service_names()) receives += about_app(name) || (locked() && app_service(name)) ? 0 : 1;
@@ -742,7 +758,21 @@ struct PeerNetwork::Impl {
     Json servers = Json::array();
     {
       std::lock_guard<std::mutex> lock(servers_mutex);
-      for (const auto& server : this->servers) servers.push(server->address);
+      for (const auto& server : known) {
+        Json one = Json::object();
+        one["name"] = server.name;
+        one["address"] = server.address;
+        const auto place = std::find_if(this->servers.begin(), this->servers.end(), [&](const auto& other) { return other->name == server.name; });
+        one["connect"] = place != this->servers.end();
+        if (place != this->servers.end()) one["at"] = (*place)->at.address;  // 예비로 옮겼으면 address 와 다르다
+        if (const bool handed = place != this->servers.end() && (*place)->handed && !(*place)->handed->empty(); handed || server.fallback) {
+          std::vector<std::string> names;
+          if (handed) for (const auto& each : *(*place)->handed) names.push_back(each.address);
+          one["fallback"] = fallback_json(handed ? names : server.fallback->servers, handed ? (*place)->handed_when : server.fallback->when);
+          one["fallback"]["handed"] = handed;  // 그 서버가 알려 준 것이다
+        }
+        servers.push(one);
+      }
     }
     out["servers"] = servers;
     Json links = Json::array();
@@ -869,7 +899,8 @@ struct PeerNetwork::Impl {
       for (const auto& client : options.clients)
         if (client.names.size() > 1 || client.names.front().front() == '/') system_log(LogLevel::Info, "srf.net", "network.clients '%s': 이 줄의 키를 가진 App 은 여기에 맞는 어느 이름으로도 붙을 수 있다 (서로인 척할 수 있다)", client.names.front().c_str());
     }
-    if (!options.relay && !relay_filter.any()) system_log(LogLevel::Warn, "srf.net", "relay 가 꺼져 있어 relay_filter 를 쓰지 않는다");
+    if (options.fallback && !options.security_on()) system_log(LogLevel::Warn, "srf.net", "보안이 꺼져 있어 network.fallback 을 붙어 온 App 들에게 알리지 않는다");
+    if (!options.relay.enabled && !options.relay.filter.any()) system_log(LogLevel::Info, "srf.net", "relay.enabled 가 꺼져 있어 relay.filter 를 쓰지 않는다 (켜질 때까지)");
     publish_hook_id = context.topics().add_publish_hook([this](const std::string& topic, std::type_index type,
                                              const std::shared_ptr<const void>& message, QoS qos, const srf_engine::detail::Delivery& delivery) {
       on_publish(topic, type, message, qos, delivery);
@@ -935,7 +966,7 @@ struct PeerNetwork::Impl {
 
     for (const auto& server : options.servers) {
       try {
-        (void)add_server(server);
+        if (server.connect) (void)open_place(server);
       } catch (const std::exception& error) {
         system_log(LogLevel::Error, "srf.net", "서버 %s: %s", server.address.c_str(), error.what());
       }
@@ -1153,22 +1184,78 @@ struct PeerNetwork::Impl {
     }
   }
 
-  // 서버를 더하고 붙기 시작한다 (붙기를 기다리지 않는다). 잘못된 것은 여기서 던진다: 스레드 안에서는 받을 곳이 없다
-  std::shared_ptr<Server> add_server(const PeerServer& given) {
-    auto server = std::make_shared<Server>();
-    server->address = given.address;
-    if (!parse_endpoint(given.address, server->host, server->port) ||
+  // ---- 붙어 가는 서버의 자리 · 예비 ----
+  struct Endpoint {
+    std::string host;
+    std::uint16_t port = 0;
+    std::optional<Key> key;
+  };
+  // 잘못된 것은 여기서 던진다
+  Endpoint endpoint_of(const PeerServer& given) const {
+    Endpoint out;
+    if (!parse_endpoint(given.address, out.host, out.port) ||
         std::any_of(given.address.begin(), given.address.end(), [](unsigned char c) { return c <= ' ' || c == 0x7f; }))
       throw i18n::ErrorOf<std::invalid_argument>("srf-engine.common.wrong_address_host_port");
     check_security_said(!given.public_key.empty());
     if (options.security_on()) {
-      server->key = parse_public_key(given.public_key, "서버 " + given.address);
+      out.key = parse_public_key(given.public_key, "서버 " + given.address);
       check_own_key();
     }
+    return out;
+  }
+  static bool same_place(const PeerServer& a, const PeerServer& b) {
+    std::string host, other_host;
+    std::uint16_t port = 0, other_port = 0;
+    return parse_endpoint(a.address, host, port) && parse_endpoint(b.address, other_host, other_port) && host == other_host && port == other_port;
+  }
+  // 이름이나 주소로. servers_mutex 를 쥐고 부른다
+  std::vector<PeerServer>::iterator find_known(const std::string& server) {
+    const auto by_name = std::find_if(known.begin(), known.end(), [&](const PeerServer& other) { return other.name == server; });
+    return by_name != known.end() ? by_name : std::find_if(known.begin(), known.end(), [&](const PeerServer& other) { return same_place(other, server); });
+  }
+  std::shared_ptr<Server> find_place(const std::string& name) {
+    const auto at = std::find_if(servers.begin(), servers.end(), [&](const auto& other) { return other->name == name; });
+    return at == servers.end() ? nullptr : *at;
+  }
+  // name: 그 예비를 둘 서버 (빈 글 = 붙어 온 App 들에게 알려 줄 것). servers_mutex 를 쥐고 부른다 (만들 때는 아직 혼자다)
+  void check_fallback(const std::string& name, const PeerFallback& fallback) const {
+    const std::string where = name.empty() ? "fallback" : "서버 '" + name + "' 의 fallback";
+    if (fallback.servers.empty()) throw std::invalid_argument(where + ".servers 가 비었다: 대신 붙을 서버의 이름을 적는다");
+    for (const auto& each : fallback.servers) {
+      const auto at = std::find_if(known.begin(), known.end(), [&](const PeerServer& other) { return other.name == each; });
+      if (at == known.end()) throw std::invalid_argument(where + ".servers: '" + each + "' 는 servers 에 없는 이름이다");
+      if (each == name) throw std::invalid_argument(where + ".servers 에 자기 자신이 있다");
+      (void)endpoint_of(*at);
+    }
+    check_when(where, fallback.when);
+  }
+  static void check_when(const std::string& where, const PeerFallback::When& when) {
+    const auto within = [](double value, double low) { return value >= low && value <= 3600.0; };  // NaN 도 거른다
+    if (!within(when.leave.silent, 1.0)) throw std::invalid_argument(where + ".when.leave.silent 는 1 ~ 3600 초다");
+    if (when.leave.slow && (!within(when.leave.slow->over, 0.001) || !within(when.leave.slow->lasting, 1.0))) throw std::invalid_argument(where + ".when.leave.slow 는 over 0.001 ~ 3600 초, for 1 ~ 3600 초다");
+    if (!within(when.next, 1.0)) throw std::invalid_argument(where + ".when.next 는 1 ~ 3600 초다");
+    if (when.return_after && !within(*when.return_after, 1.0)) throw std::invalid_argument(where + ".when.return 은 1 ~ 3600 초다");
+  }
+
+  void learn_locked(const PeerServer& given) {
+    if (std::any_of(known.begin(), known.end(), [&](const PeerServer& other) { return other.name == given.name || same_place(other, given); })) throw std::invalid_argument("이미 있음 (" + given.name + ")");
+    if (given.fallback) check_fallback(given.name, *given.fallback);
+    known.push_back(given);
+  }
+  // 자리를 만들고 붙기 시작한다 (붙기를 기다리지 않는다)
+  //   adding: 모르던 서버여야 하고, known 에도 적는다
+  std::shared_ptr<Server> open_place(PeerServer given, bool adding = false) {
+    (void)endpoint_of(given);  // 스레드 안에서는 받을 곳이 없다
+    auto server = std::make_shared<Server>();
+    if (given.name.empty()) given.name = given.address;
+    server->name = given.name;
+    server->fresh = adding;
+    server->home = server->at = given;
     std::lock_guard<std::mutex> lock(servers_mutex);
     if (stopping.load()) throw std::runtime_error("App 이 꺼지는 중이다");
-    if (std::any_of(servers.begin(), servers.end(), [&](const auto& other) { return other->host == server->host && other->port == server->port; }))
+    if (std::any_of(servers.begin(), servers.end(), [&](const auto& other) { return other->name == server->name || same_place(other->home, given) || same_place(other->at, given); }))
       throw std::invalid_argument("이미 있음 (" + given.address + ")");
+    if (adding) learn_locked(given);
     std::erase_if(left_servers, [](const auto& old) { return old->done.load() && (old->thread.join(), true); });
     server->thread = std::thread([this, server] {
       connect_loop(*server);
@@ -1177,17 +1264,17 @@ struct PeerNetwork::Impl {
     servers.push_back(server);
     return server;
   }
-  // 목록에서 빼고 끊게 한다. 이미 뺀 것이면 false. servers_mutex 를 쥐고 부른다
+  // 자리를 없애고 끊게 한다. 이미 없앤 것이면 false. servers_mutex 를 쥐고 부른다
   bool drop_locked(const std::shared_ptr<Server>& server) {
     if (std::erase(servers, server) == 0) return false;
     left_servers.push_back(server);
     server->leave = true;
     return true;
   }
-  // 더하고, 서로 확인하고 붙을 때까지 기다린다. 못 붙으면 빼고 까닭을 던진다
-  std::shared_ptr<Server> attach_server(const PeerServer& given) {
+  // 자리를 만들고, 서로 확인하고 붙을 때까지 기다린다. 못 붙으면 없애고 까닭을 던진다
+  std::shared_ptr<Server> attach_place(const PeerServer& given, bool adding = false) {
     if (!started) throw std::runtime_error("네트워크가 꺼진 App 이다");
-    const auto server = add_server(given);
+    const auto server = open_place(given, adding);
     const auto until = std::chrono::steady_clock::now() + kAttachTimeout;
     const char* why = nullptr;
     while (!stopping.load() && !server->leave.load()) {
@@ -1201,83 +1288,428 @@ struct PeerNetwork::Impl {
     }
     std::lock_guard<std::mutex> lock(servers_mutex);
     const bool mine = drop_locked(server);
+    if (mine && server->fresh) std::erase_if(known, [&](const PeerServer& other) { return other.name == server->name; });
     throw std::runtime_error(stopping.load() ? "App 이 꺼지는 중이다" : !mine ? "붙는 동안 뺐다" : why != nullptr ? why : kTimedOut);
   }
-  void remove_server(const std::string& address) {
-    std::string host;
-    std::uint16_t port = 0;
+  void add_server(PeerServer given) {
+    if (given.name.empty()) given.name = given.address;
+    if (given.connect) {
+      (void)attach_place(given, true);
+      return;
+    }
+    (void)endpoint_of(given);
     std::lock_guard<std::mutex> lock(servers_mutex);
-    const auto at = !parse_endpoint(address, host, port) ? servers.end() : std::find_if(servers.begin(), servers.end(), [&](const auto& server) { return server->host == host && server->port == port; });
-    if (at == servers.end()) throw std::invalid_argument("그런 서버가 없다");
-    drop_locked(std::shared_ptr<Server>(*at));
+    learn_locked(given);
   }
-  void move_server(const PeerServer& to) {
+  void remove_server(const std::string& name) {
+    std::lock_guard<std::mutex> lock(servers_mutex);
+    const auto at = find_known(name);
+    if (at == known.end()) throw std::invalid_argument("그런 서버가 없다");
+    const auto uses = [&](const std::optional<PeerFallback>& fallback) { return fallback && std::count(fallback->servers.begin(), fallback->servers.end(), at->name) != 0; };
+    for (const auto& other : known)
+      if (uses(other.fallback)) throw std::invalid_argument("'" + other.name + "' 의 fallback 이 쓰고 있다: 그것부터 바꾼다");
+    if (uses(options.fallback)) throw std::invalid_argument("이 App 이 알려 주는 fallback 이 쓰고 있다: 그것부터 바꾼다");
+    if (const auto place = find_place(at->name)) drop_locked(place);
+    known.erase(at);
+  }
+  void move_server(PeerServer to) {
     std::shared_ptr<Server> old;
+    PeerServer before;
     {
       std::lock_guard<std::mutex> lock(servers_mutex);
       if (servers.size() != 1) throw std::invalid_argument("붙어 가는 서버가 하나일 때만 옮긴다 (지금 " + std::to_string(servers.size()) + " 개) — 더하기 · 빼기를 쓴다");
       old = servers.front();
+      const auto at = find_known(old->name);
+      before = at == known.end() ? old->home : *at;
     }
-    (void)attach_server(to);
+    to.name = to.address, to.fallback.reset();
+    const auto fresh = attach_place(to);
+    std::shared_ptr<Peer> peer;
+    {
+      std::lock_guard<std::mutex> lock(servers_mutex);
+      drop_locked(old);
+      if (before.name != before.address) to.name = before.name;  // 자리의 이름은 그대로, 주소만 바뀐다
+      to.fallback = before.fallback;
+      std::erase_if(known, [&](const PeerServer& other) { return other.name == before.name || other.name == to.name; });
+      known.push_back(to);
+      fresh->name = to.name;
+      peer = fresh->peer;
+    }
+    if (peer) {
+      std::lock_guard<std::mutex> lock(peers_mutex);
+      peer->place = to.name;
+    }
+    renew_relay();
+  }
+  void connect_server(const std::string& name) {
+    PeerServer server;
+    {
+      std::lock_guard<std::mutex> lock(servers_mutex);
+      const auto at = find_known(name);
+      if (at == known.end()) throw std::invalid_argument("그런 서버가 없다");
+      server = *at;
+    }
+    (void)attach_place(server);
+  }
+  // 예비로 옮겨 간 자리를 지금 원래 서버로. 붙을 때까지 기다린다. 못 붙으면 있던 데에 그대로 두고 던진다
+  void return_server(const std::string& name) {
+    std::shared_ptr<Server> place;
+    {
+      std::lock_guard<std::mutex> lock(servers_mutex);
+      const auto at = find_known(name);
+      if (at == known.end()) throw std::invalid_argument("그런 서버가 없다");
+      if (!(place = find_place(at->name))) throw std::invalid_argument("붙어 있지 않다");
+      if (same_place(place->at, place->home)) throw std::invalid_argument("이미 제자리다");
+    }
+    place->homing = Server::Homing::asked;
+    const auto until = std::chrono::steady_clock::now() + kAttachTimeout + std::chrono::seconds(1);
+    while (!stopping.load() && !place->leave.load() && place->homing.load() != Server::Homing::failed && std::chrono::steady_clock::now() < until) {
+      {
+        std::lock_guard<std::mutex> lock(servers_mutex);
+        if (same_place(place->at, place->home)) return void(place->homing = Server::Homing::none);
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    place->homing = Server::Homing::none;
+    throw std::runtime_error("원래 서버에 붙지 못했다: 있던 데에 그대로 있다 (까닭은 로그에)");
+  }
+  void disconnect_server(const std::string& name) {
     std::lock_guard<std::mutex> lock(servers_mutex);
-    drop_locked(old);
+    const auto at = find_known(name);
+    if (at == known.end()) throw std::invalid_argument("그런 서버가 없다");
+    const auto place = find_place(at->name);
+    if (!place) throw std::invalid_argument("붙어 있지 않다");
+    drop_locked(place);
+  }
+  void set_fallback(const std::string& name, const std::optional<PeerFallback>& fallback) {
+    {
+      std::lock_guard<std::mutex> lock(servers_mutex);
+      if (name.empty()) {
+        if (!options.security_on()) throw std::invalid_argument("보안을 켠 App 만 예비를 알려 준다 (network.security): 받는 쪽이 누구의 말인지 확인하지 못한다");
+        if (fallback) check_fallback({}, *fallback);
+        options.fallback = fallback;
+      } else {
+        const auto at = find_known(name);
+        if (at == known.end()) throw std::invalid_argument("그런 서버가 없다");
+        if (fallback) check_fallback(at->name, *fallback);
+        at->fallback = fallback;
+        return;
+      }
+    }
+    std::vector<std::shared_ptr<Peer>> to;
+    {
+      std::lock_guard<std::mutex> lock(peers_mutex);
+      for (const auto& peer : peers) if (peer && peer->inbound && peer->usable()) to.push_back(peer);
+    }
+    tell_fallback(to, true);
+  }
+
+  static Json fallback_json(const std::vector<std::string>& servers, const PeerFallback::When& when) {  // app.yaml 과 같은 꼴
+    Json out = Json::object(), list = Json::array(), times = Json::object(), leave = Json::object();
+    for (const auto& server : servers) list.push(server);
+    leave["silent"] = when.leave.silent;
+    if (when.leave.slow) {
+      Json slow = Json::object();
+      slow["over"] = when.leave.slow->over;
+      slow["for"] = when.leave.slow->lasting;
+      leave["slow"] = slow;
+    }
+    times["leave"] = leave;
+    times["next"] = when.next;
+    if (when.return_after) times["return"] = *when.return_after;
+    out["servers"] = list;
+    out["when"] = times;
+    return out;
+  }
+  // __fallback: 이 App 이 안 되면 갈 서버들을 붙어 온 App 에게. 받는 쪽은 이 App 을 공개키로 확인했을 때만 듣는다. empty_too: 없앤 것도 알린다
+  void tell_fallback(const std::vector<std::shared_ptr<Peer>>& to, bool empty_too = false) {
+    if (!options.security_on()) return;
+    Json out = Json::object();
+    {
+      std::lock_guard<std::mutex> lock(servers_mutex);
+      if (!options.fallback && !empty_too) return;
+      const auto fallback = options.fallback.value_or(PeerFallback{});
+      out = fallback_json({}, fallback.when);
+      Json list = Json::array();
+      for (const auto& name : fallback.servers) {
+        const auto at = find_known(name);
+        if (at == known.end()) continue;
+        Json one = Json::object();
+        one["address"] = at->address;
+        one["public_key"] = at->public_key;
+        list.push(one);
+      }
+      out["servers"] = list;
+    }
+    const std::string text = out.dump();
+    for (const auto& peer : to) send_control(*peer, "__fallback", text);
+  }
+  void on_fallback(Peer& peer, const std::string& text) {
+    if (peer.inbound || !options.security_on() || !peer.auth_ok) return;  // 내가 고르고 공개키로 확인한 서버의 말만
+    const auto json = Json::parse(text);
+    std::vector<PeerServer> list;
+    PeerFallback::When when;
+    try {
+      if (!json || !(*json)["servers"].is_array() || (*json)["servers"].as_array().size() > 16) throw std::invalid_argument("모양이 다르다");
+      for (const auto& one : (*json)["servers"].as_array()) {
+        list.emplace_back(one["address"].as_string(), one["public_key"].as_string());
+        list.back().name = list.back().address;
+        (void)endpoint_of(list.back());
+        if (parse_public_key(list.back().public_key, "서버 " + list.back().address) == keys.open) list.pop_back();  // 조장끼리 서로를 예비로 알릴 때: 나 자신에게 붙을 수는 없다
+      }
+      const Json &times = (*json)["when"], &leave = times["leave"];
+      when.leave.silent = leave["silent"].as_double(when.leave.silent);
+      if (leave["slow"].is_object()) when.leave.slow = {leave["slow"]["over"].as_double(), leave["slow"]["for"].as_double()};
+      when.next = times["next"].as_double(when.next);
+      if (times["return"].is_number()) when.return_after = times["return"].as_double();
+      check_when("fallback", when);
+    } catch (const std::exception& error) {
+      system_log(LogLevel::Warn, "srf.net", "'%s' 이 알려 준 예비 서버를 쓰지 않는다: %s", peer.remote_name.c_str(), error.what());
+      return;
+    }
+    std::lock_guard<std::mutex> lock(servers_mutex);
+    peer.handed = std::move(list);
+    peer.handed_when = when;
+    system_log(LogLevel::Info, "srf.net", "'%s' 이 예비 서버 %zu 개를 알려 줬다", peer.remote_name.c_str(), peer.handed->size());
+    for (const auto& server : servers)
+      if (server->peer.get() == &peer) server->handed = peer.handed, server->handed_when = when;
+  }
+
+  // 이 자리의 지금 예비: 지금 것 다음부터 한 바퀴 (원래 서버도 든다). 이미 다른 자리가 붙은 서버는 뺀다. servers_mutex 를 쥐고 부른다
+  std::pair<std::vector<PeerServer>, PeerFallback::When> others_locked(const Server& place) {
+    std::vector<PeerServer> ring{place.home};
+    PeerFallback::When when;
+    const auto add = [&](const PeerServer& server) {
+      if (std::none_of(ring.begin(), ring.end(), [&](const PeerServer& other) { return same_place(other, server); })) ring.push_back(server);
+    };
+    if (place.handed && !place.handed->empty()) {
+      when = place.handed_when;
+      for (const auto& server : *place.handed) add(server);
+    } else if (const auto mine = find_known(place.name); mine != known.end() && mine->fallback) {
+      when = mine->fallback->when;
+      for (const auto& name : mine->fallback->servers)
+        if (const auto at = find_known(name); at != known.end()) add(*at);
+    }
+    const auto now = std::find_if(ring.begin(), ring.end(), [&](const PeerServer& other) { return same_place(other, place.at); });
+    if (now != ring.end()) std::rotate(ring.begin(), now + 1, ring.end()), ring.pop_back();  // 지금 것은 뺀다. 목록이 바뀌어 거기 없으면 처음부터
+    std::erase_if(ring, [&](const PeerServer& server) {
+      return std::any_of(servers.begin(), servers.end(), [&](const auto& other) { return other.get() != &place && (same_place(other->at, server) || (!other->trying.empty() && same_place(other->trying, server))); });
+    });
+    return {std::move(ring), when};
+  }
+
+  // 붙어 본다 (서로 확인하기를 기다리지 않는다). 닿지 않으면 nullptr
+  std::shared_ptr<Peer> dial(const PeerServer& to, const std::string& place, const std::function<bool()>& stop) {
+    const auto [host, port, key] = endpoint_of(to);
+    const int fd = connect_to(host, port, stop);
+    if (fd < 0) return nullptr;
+    configure_socket(fd);
+    if (options.socket_send_buffer > 0) {
+      const int send_buffer = static_cast<int>(options.socket_send_buffer);
+      (void)::setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &send_buffer, sizeof(send_buffer));
+    }
+    auto peer = std::make_shared<Peer>(*this, fd, endpoint_text(host, port), key.has_value(), key);
+    peer->place = place;
+    add_peer(peer);
+    send_hello(*peer);  // start 보다 먼저 (accept 쪽과 같은 까닭)
+    peer->start();
+    return peer;
+  }
+
+  // 밀린 것을 보내고 떠난다. 닫는 것은 부른 쪽이 한다
+  void say_goodbye(const std::shared_ptr<Peer>& peer) {
+    if (stopping.load() || !peer->connected()) return;
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));  // "빼라" 는 요청의 답이 이 연결로 갈 수 있다: 큐에 들 틈
+    long long until = steady_ns() + 10'000'000'000;
+    const auto wait = [&](const auto& done) {
+      while (!done() && !stopping.load() && peer->alive.load() && steady_ns() < until) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    };
+    const auto flush = [&] {  // 큐가 비면 묻고 답을 기다린다: 그때까지 낸 것은 상대에게 갔다 (커널 · 길의 버퍼에 있던 것도). 걸린 시간을 돌려준다
+      const long long began = steady_ns();
+      wait([&] { return peer->sent_all(); });
+      const long long asked = send_ping(*peer);
+      wait([&] { return peer->answered_ns.load() >= asked; });
+      return steady_ns() - began;
+    };
+    // 밀린 것부터 보낸다. 바로 다른 길로 돌리면 새것이 앞질러, 1 초 넘게 늦은 것은 받는 쪽이 버린다 (Sessions::kLate)
+    while (flush() > 300'000'000 && !stopping.load() && peer->alive.load() && steady_ns() < until) {}
+    peer->leaving = true;  // 이제 새로 내는 것은 다른 길로, 가던 것만 마저
+    until = steady_ns() + 2'000'000'000;
+    (void)flush();
+  }
+
+  // 예비를 차례로 붙어 본다. 되면 이 자리를 옮기고 그 연결을, 아니면 nullptr. below: 왕복이 이것 (ms) 보다 덜 걸려야 한다 (0 = 붙기만 하면). home_only: 원래 서버만 (제자리로)
+  std::shared_ptr<Peer> move_over(Server& server, const char* why, double below, const std::function<bool()>& stop, bool home_only = false) {
+    std::vector<PeerServer> others;
+    PeerFallback::When when;
+    std::string name;
+    {
+      std::lock_guard<std::mutex> lock(servers_mutex);
+      std::tie(others, when) = others_locked(server);
+      if (home_only) std::erase_if(others, [&](const PeerServer& other) { return !same_place(other, server.home); });
+      name = server.name;
+    }
+    for (const auto& to : others) {
+      if (stop()) break;
+      {
+        std::lock_guard<std::mutex> lock(servers_mutex);
+        if (std::any_of(servers.begin(), servers.end(), [&](const auto& other) { return other.get() != &server && (same_place(other->at, to) || (!other->trying.empty() && same_place(other->trying, to))); })) continue;
+        server.trying = to.address;
+      }
+      // 갈 데가 급하면 (지금 서버가 죽었다) 그 서버를 when.next 동안 1 초마다 다시 해 본다. 지금 것이 살아 있으면 한 번만
+      const bool again = below == 0.0 && !home_only;
+      const long long until = steady_ns() + (home_only ? std::chrono::nanoseconds(kAttachTimeout).count() : static_cast<long long>(when.next * 1e9));
+      const std::function<bool()> late = [&] { return stop() || steady_ns() >= until; };
+      std::shared_ptr<Peer> peer;
+      while (true) {
+        peer = dial(to, name, late);
+        while (peer && peer->alive.load() && !peer->usable() && !late()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        if ((peer && peer->usable()) || !again || late()) break;
+        if (peer && !stopping.load()) peer->close();
+        for (const long long next = steady_ns() + 1'000'000'000; !late() && steady_ns() < next;) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      }
+      bool good = peer && peer->usable();
+      for (int i = 0; good && below > 0.0 && i < 3; ++i) {  // 세 번 물어 모두 빨라야 한다
+        const long long asked = send_ping(*peer), limit = asked + static_cast<long long>(below * 1e6);
+        while (peer->alive.load() && !stop() && peer->answered_ns.load() < asked && steady_ns() < limit) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        good = peer->alive.load() && peer->answered_ns.load() >= asked && steady_ns() < limit;
+      }
+      std::lock_guard<std::mutex> lock(servers_mutex);
+      server.trying.clear();
+      if (!good || stop()) {
+        if (peer && !stopping.load()) peer->close();
+        continue;
+      }
+      system_log(LogLevel::Warn, "srf.net", "서버 '%s': %s 에서 %s 로 옮겼다 (%s)", server.name.c_str(), server.at.address.c_str(), to.address.c_str(), why);
+      server.at = to;
+      server.peer = peer;
+      if (peer->handed) server.handed = peer->handed, server.handed_when = peer->handed_when;
+      return peer;
+    }
+    return nullptr;
   }
 
   void connect_loop(Server& server) {
-    const auto& [host, port, key] = std::tie(server.host, server.port, server.key);
     const std::function<bool()> stop = [&] { return stopping.load() || server.leave.load(); };
-    const auto pause = [&](std::chrono::seconds time) {
+    const auto pause = [&](std::chrono::milliseconds time) {
       for (const auto until = std::chrono::steady_clock::now() + time; !stop() && std::chrono::steady_clock::now() < until;) std::this_thread::sleep_for(std::chrono::milliseconds(100));
     };
+    std::mt19937_64 random(origin_id);
+    const auto spread = [&](double most) { return std::chrono::milliseconds(static_cast<long long>(1e3 * std::uniform_real_distribution<double>(0.0, most)(random))); };  // 한 서버의 App 들이 한꺼번에 옮겨 가지 않게
+    long long word = steady_ns();  // 이 자리의 소식을 마지막으로 들은 때
+    std::shared_ptr<Peer> next;    // 옮겨 붙은 연결
     while (!stop()) {
-      const int fd = connect_to(host, port, stop);
-      if (fd < 0) {
-        server.why = kUnreachable;
-        pause(std::chrono::seconds(1));
+      auto peer = std::exchange(next, nullptr);
+      if (!peer) {
+        PeerServer at;
+        std::string name;
+        {
+          std::lock_guard<std::mutex> lock(servers_mutex);
+          at = server.at, name = server.name;
+        }
+        const long long began = steady_ns();
+        peer = dial(at, name, [&] { return stop() || (steady_ns() - began > 3'000'000'000 && steady_ns() - word > 3'000'000'000 && has_others(server)); });
+        if (peer) {
+          std::lock_guard<std::mutex> lock(servers_mutex);
+          server.peer = peer;
+          if (peer->handed) server.handed = peer->handed, server.handed_when = peer->handed_when;
+        }
+      }
+      if (peer) word = std::max(word, peer->ready.load() ? steady_ns() : word);
+      long long asked = 0, slow_since = 0;
+      long long slow_wait = 0;  // 이 App 만의 덧붙은 기다림
+      long long back_since = 0, back_look = 0, back_wait = 0;  // 원래 서버가 이때부터 내내 살아 있다 · 다음에 볼 때
+      bool silent = false;
+      while (peer && !stop() && peer->alive.load()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        if (peer->usable()) word = std::max(word, peer->heard_ns.load());
+        PeerFallback::When when;
+        PeerServer home;
+        bool away = false;
+        {
+          std::lock_guard<std::mutex> lock(servers_mutex);
+          auto [others, given] = others_locked(server);
+          if (others.empty()) continue;
+          when = given, home = server.home;
+          away = std::any_of(others.begin(), others.end(), [&](const PeerServer& other) { return same_place(other, home); });  // 원래 서버가 아닌 데에 있다
+        }
+        if (server.homing.load() == Server::Homing::asked) {
+          if (away && (next = move_over(server, "시켜서 제자리로", 0.0, stop, true))) break;
+          server.homing = Server::Homing::failed;
+        }
+        const long long now = steady_ns(), limit = static_cast<long long>(when.leave.silent * 1e9);
+        if (peer->usable() && now - std::max(peer->heard_ns.load(), asked) > limit / 3) asked = send_ping(*peer);  // 조용한 것이 할 말이 없어서인지 묻는다
+        if (now - word > limit) {
+          pause(spread(1.0));
+          if (stop() || (peer->usable() && peer->heard_ns.load() > word)) continue;
+          if ((next = move_over(server, "소식이 없다", 0.0, stop))) {
+            silent = true;
+            break;
+          }
+          word = steady_ns();  // 갈 데가 없다: 여기서 더 기다려 본다
+          continue;
+        }
+        if (!away || !when.return_after) {
+          back_since = 0;
+        } else if (now >= back_look) {
+          // 살아 있나는 문이 열리는지로 싸게 보고, 정말 되는지는 옮길 때 붙어서 (move_over) 본다
+          const auto [host, port, key] = endpoint_of(home);
+          const int fd = connect_to(host, port, [&] { return stop() || steady_ns() - now > 1'000'000'000; });
+          if (fd >= 0) ::close(fd);
+          back_look = now + 1'000'000'000;
+          if (fd < 0) back_since = 0;
+          else if (back_since == 0) back_since = now, back_wait = spread(std::max(1.0, *when.return_after / 2)).count() * 1'000'000;
+          else if (now - back_since >= static_cast<long long>(*when.return_after * 1e9) + back_wait) {
+            back_since = 0;
+            if ((next = move_over(server, "제자리가 돌아왔다", when.leave.slow ? when.leave.slow->over * 1e3 / 2 : 0.0, stop, true))) break;
+          }
+        }
+        if (!when.leave.slow) {
+          slow_since = 0;
+          continue;
+        }
+        const long long answered = peer->answered_ns.load();
+        const double rtt = std::max(peer->rtt_last_ms.load(), answered == 0 ? 0.0 : static_cast<double>(now - answered) / 1e6 - 1e3 * std::chrono::duration<double>(kAppsEvery).count());  // 아직 안 온 답도 늦은 것이다
+        if (rtt < when.leave.slow->over * 1e3) {
+          slow_since = 0;
+          continue;
+        }
+        if (slow_since == 0) slow_since = now, slow_wait = spread(std::max(1.0, when.leave.slow->lasting / 2)).count() * 1'000'000;
+        if (now - slow_since < static_cast<long long>(when.leave.slow->lasting * 1e9) + slow_wait) continue;
+        slow_since = 0;
+        if ((next = move_over(server, "느리다", std::min(when.leave.slow->over * 1e3, rtt / 2), stop))) break;  // 반보다 덜 걸려야 옮긴다. 아니면 다시 그만큼 지켜본다
+      }
+      if (peer) {
+        if (!silent) say_goodbye(peer);  // 뺐거나 느려서 옮겼다. 소식이 없는 것은 기다려도 받지 않는다
+        if (stopping.load()) return;     // 마저 보내고 닫는 것은 shutdown 이 한다. 여기서 닫으면 큐에 남은 마지막 말이 사라진다
+        peer->close();
+      }
+      if (next) {
+        word = steady_ns();
         continue;
       }
-      configure_socket(fd);
-      if (options.socket_send_buffer > 0) {
-        const int send_buffer = static_cast<int>(options.socket_send_buffer);
-        (void)::setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &send_buffer, sizeof(send_buffer));
-      }
-      auto peer = std::make_shared<Peer>(*this, fd, endpoint_text(host, port), key.has_value(), key);
-      add_peer(peer);
-      send_hello(*peer);  // start 보다 먼저 (accept 쪽과 같은 까닭)
-      peer->start();
+      const char* why = peer ? peer->why.load() : kUnreachable;
+      server.why = why;
+      if (stop()) return;
+      double silent_after = 0.0;
+      bool others = false;
       {
         std::lock_guard<std::mutex> lock(servers_mutex);
-        server.peer = peer;
+        const auto [list, given] = others_locked(server);
+        others = !list.empty(), silent_after = given.leave.silent;
       }
-      while (!stop() && peer->alive.load()) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-      }
-      if (!stopping.load() && peer->connected()) {  // 뺐다
-        std::this_thread::sleep_for(std::chrono::milliseconds(300));  // "빼라" 는 요청의 답이 이 연결로 갈 수 있다: 큐에 들 틈
-        long long until = steady_ns() + 10'000'000'000;
-        const auto wait = [&](const auto& done) {
-          while (!done() && !stopping.load() && peer->alive.load() && steady_ns() < until) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        };
-        const auto flush = [&] {  // 큐가 비면 묻고 답을 기다린다: 그때까지 낸 것은 상대에게 갔다 (커널 · 길의 버퍼에 있던 것도). 걸린 시간을 돌려준다
-          const long long began = steady_ns();
-          wait([&] { return peer->sent_all(); });
-          const long long asked = send_ping(*peer);
-          wait([&] { return peer->answered_ns.load() >= asked; });
-          return steady_ns() - began;
-        };
-        // 밀린 것부터 보낸다. 바로 다른 길로 돌리면 새것이 앞질러, 1 초 넘게 늦은 것은 받는 쪽이 버린다 (Sessions::kLate)
-        while (flush() > 300'000'000 && !stopping.load() && peer->alive.load() && steady_ns() < until) {}
-        peer->leaving = true;  // 이제 새로 내는 것은 다른 길로, 가던 것만 마저
-        until = steady_ns() + 2'000'000'000;
-        (void)flush();
-      }
-      if (stopping.load()) return;  // 마저 보내고 닫는 것은 shutdown 이 한다. 여기서 닫으면 큐에 남은 마지막 말이 사라진다
-      peer->close();
-      const char* why = peer->why.load();
-      server.why = why;
       // 자기 자신은 다시 붙어도 자기 자신이다. 아주 그만두지는 않는다: 그 id 는 확인 전에 상대가 댄 것이라, 한 번 속아 영영 안 붙게 되지 않게
-      pause(std::chrono::seconds(why == kItself ? 60 : 1));
+      pause(std::chrono::seconds(why == kItself && !others ? 60 : 1));
+      if (others && static_cast<double>(steady_ns() - word) > silent_after * 1e9) {
+        pause(spread(1.0));
+        next = move_over(server, why != nullptr ? why : "끊겼다", 0.0, stop);
+      }
     }
+    if (next && !stopping.load()) next->close();
+  }
+  bool has_others(const Server& server) {
+    std::lock_guard<std::mutex> lock(servers_mutex);
+    return !others_locked(server).first.empty();
   }
 
   void add_peer(const std::shared_ptr<Peer>& peer) {
@@ -1291,6 +1723,7 @@ struct PeerNetwork::Impl {
       return;
     }
     if (!stopping.load()) {
+      if (!peer->inbound) renew_relay();
       share_links();  // 내 직접 연결이 바뀌었다
       forget_unreachable();
     }
@@ -1490,42 +1923,102 @@ struct PeerNetwork::Impl {
     return sure.empty() ? out : sure;
   }
 
-  // ---- 무엇을 누구 사이에 넘기나 (relay · relay_filter) ----
-  const AppFilter relay_filter;  // options.relay_filter 를 읽은 것
-  bool listed(std::uint64_t app) const { return !relay_filter.any() && relay_filter.matches(app); }
+  // ---- 무엇을 누구 사이에 넘기나 (relay) ----
+  // 켜진 채로 바뀐다 (set_relay, 서버 자리의 App 이 바뀜): 한 벌을 만들어 통째로 갈아 끼운다
+  struct RelayRules {
+    PeerRelay given;
+    AppFilter apps;                  // given.filter.apps
+    std::set<std::uint64_t> places;  // given.filter.servers · all_servers 의 자리에 지금 붙은 App 들
+    [[nodiscard]] bool any() const { return given.filter.any(); }
+    [[nodiscard]] bool listed(std::uint64_t app) const { return (!apps.any() && apps.matches(app)) || places.count(app) != 0; }
+  };
+  mutable std::mutex relay_mutex;
+  std::shared_ptr<const RelayRules> relay_rules;  // relay_mutex
+  std::shared_ptr<const RelayRules> relay_now() const {
+    std::lock_guard<std::mutex> lock(relay_mutex);
+    return relay_rules;
+  }
+  void check_relay(const PeerRelay& given) {
+    std::lock_guard<std::mutex> lock(servers_mutex);
+    for (const auto& name : given.filter.servers)
+      if (std::none_of(known.begin(), known.end(), [&](const PeerServer& server) { return server.name == name; })) throw std::invalid_argument("relay.filter.servers: '" + name + "' 는 servers 에 없는 이름이다");
+  }
+  std::shared_ptr<const RelayRules> rules_of(const PeerRelay& given) {  // 잘못된 글이면 던진다
+    auto rules = std::make_shared<RelayRules>();
+    rules->given = given;
+    rules->apps = AppFilter(given.filter.apps);
+    std::lock_guard<std::mutex> lock(peers_mutex);
+    for (const auto& peer : peers)
+      if (peer && !peer->inbound && peer->connected() && !peer->retired.load() && (given.filter.all_servers || std::count(given.filter.servers.begin(), given.filter.servers.end(), peer->place) != 0)) rules->places.insert(peer->remote_id);
+    return rules;
+  }
+  std::mutex relay_change_mutex;  // 만들고 갈아 끼우는 것을 한 번에 하나씩: 늦은 것이 새것을 덮지 않게
+  // given 이 없으면 서버 자리에 붙은 App 이 바뀐 것: filter.servers 의 뜻을 다시 정한다
+  void renew_relay(const PeerRelay* given = nullptr) {
+    if (given != nullptr) check_relay(*given);
+    {
+      std::lock_guard<std::mutex> change(relay_change_mutex);
+      const auto now = relay_now();
+      if (given == nullptr && now->given.filter.servers.empty() && !now->given.filter.all_servers) return;
+      auto rules = rules_of(given != nullptr ? *given : now->given);
+      if (given == nullptr && rules->places == now->places) return;
+      std::lock_guard<std::mutex> lock(relay_mutex);
+      relay_rules = std::move(rules);
+    }
+    propagate_subscriptions();
+    advertise_services();
+  }
+  static Json relay_json(const RelayRules& rules) {
+    const auto list = [](const std::vector<std::string>& names) {
+      Json out = Json::array();
+      for (const auto& name : names) out.push(name);
+      return out;
+    };
+    Json out = Json::object(), filter = Json::object();
+    filter["apps"] = list(rules.given.filter.apps);
+    filter["servers"] = rules.given.filter.all_servers ? Json(true) : list(rules.given.filter.servers);
+    out["enabled"] = rules.given.enabled;
+    out["filter"] = filter;
+    return out;
+  }
   // App 을 알아보는 정보 (자기 소개 토픽 · 서비스): 늘 넘긴다
   static bool about_app(const std::string& name) { return name == kAppsTopic || name.rfind(kGraphServicePrefix, 0) == 0; }
   static bool about_topic(const std::string& name) { return name == kAppsTopic; }  // 토픽은 이것 하나다: "srf/apps/…" 이름의 토픽을 지어내 확인을 비켜 가지 못하게
   // 처음 보낸 App 과 마지막 받는 App 으로 본다 (서비스는 부른 App 과 주인)
   bool relays_topic(const std::string& topic, std::uint64_t sender, std::uint64_t receiver) const { return about_topic(topic) || relays("", sender, receiver); }
   bool relays(const std::string& name, std::uint64_t sender, std::uint64_t receiver) const {
-    return about_app(name) || (options.relay && (relay_filter.any() || listed(sender) || listed(receiver)));
+    if (about_app(name)) return true;
+    const auto rules = relay_now();
+    return rules->given.enabled && (rules->any() || rules->listed(sender) || rules->listed(receiver));
   }
   // 다른 App 의 구독 · 서비스를 이 peer 에게 알릴지: 주인이 목록에 있거나, 이 peer 쪽에 목록의 App 이 있을 때 (실제로 넘길지는 프레임마다 relays 가 다시 본다)
   std::function<bool(const std::string&, std::uint64_t)> advertises_to(Peer& peer) {
-    bool all = options.relay && (relay_filter.any() || listed(peer.remote_id));
-    if (options.relay && !all) {
+    const auto rules = relay_now();
+    bool all = rules->given.enabled && (rules->any() || rules->listed(peer.remote_id));
+    if (rules->given.enabled && !all) {
       std::lock_guard<std::mutex> lock(peer.services_mutex);
-      all = std::any_of(peer.services.begin(), peer.services.end(), [&](const auto& entry) { return about_app(entry.first.first) && listed(entry.first.second); });
+      all = std::any_of(peer.services.begin(), peer.services.end(), [&](const auto& entry) { return about_app(entry.first.first) && rules->listed(entry.first.second); });
     }
-    return [this, all, id = peer.remote_id, known = std::map<std::uint64_t, bool>{}](const std::string& name, std::uint64_t owner) mutable {
+    return [rules, all, id = peer.remote_id, known = std::map<std::uint64_t, bool>{}](const std::string& name, std::uint64_t owner) mutable {
       if (owner == id) return false;  // 그 peer 자신의 것
       if (all || about_app(name)) return true;
-      if (!options.relay) return false;
+      if (!rules->given.enabled) return false;
       const auto [at, fresh] = known.try_emplace(owner, false);
-      if (fresh) at->second = listed(owner);
+      if (fresh) at->second = rules->listed(owner);
       return at->second;
     };
   }
   // 목록의 App 이 어느 쪽에 있는지가 바뀌었을 수 있다 (새 이름 · 새 App): 광고를 다시 계산한다 (바뀐 쪽에만 나간다)
   void relay_filter_changed() {
-    if (relay_filter.any()) return;
+    if (relay_now()->any()) return;
     propagate_subscriptions();
     advertise_services();
   }
   // id 를 적은 항목인데 닿는 App 중 맞는 것이 없으면 한 번 알린다 (App 을 다시 켜 id 가 바뀐 것을 모르고 막혀 있지 않게)
   std::set<std::size_t> unmatched_filters;  // reap 스레드만
   void warn_unmatched_filters() {
+    const auto rules = relay_now();
+    const auto& relay_filter = rules->apps;
     const auto apps = relay_filter.any() ? std::set<std::uint64_t>{} : reachable_apps();
     if (apps.empty()) return;
     for (std::size_t i = 0; i < relay_filter.entries().size(); ++i) {
@@ -1533,7 +2026,7 @@ struct PeerNetwork::Impl {
       if (entry.id_digits == 0) continue;
       if (std::any_of(apps.begin(), apps.end(), [&](std::uint64_t app) { return entry.matches(app, app_name(app)); })) unmatched_filters.erase(i);
       else if (unmatched_filters.insert(i).second)
-        system_log(LogLevel::Warn, "srf.net", "relay_filter '%s' 에 맞는 App 이 지금 없다 (id 는 App 을 다시 켜면 바뀐다)", options.relay_filter[i].c_str());
+        system_log(LogLevel::Warn, "srf.net", "relay.filter.apps '%s' 에 맞는 App 이 지금 없다 (id 는 App 을 다시 켜면 바뀐다)", rules->given.filter.apps[i].c_str());
     }
   }
 
@@ -2244,7 +2737,7 @@ struct PeerNetwork::Impl {
     detail::remember_app(peer.remote_id, peer.remote_name);  // 인증이 끝난 뒤에만 (인증 전 hello 로 이름표를 덮거나 늘리지 못하게)
     system_log(LogLevel::Info, "srf.net", "%s 연결됨%s", peer.endpoint.c_str(),
                !peer.keyed ? "" : peer.encrypted.load() ? " (키로 확인, 암호화)" : " (키로 확인, 암호화 안 함)");
-    // 이름표 (구독 · 서비스보다 먼저 — 받는 쪽의 relay_filter 가 이름으로 거른다): 아는 App 이름을 모두 주고, 새로 붙은 이 peer 의 이름은 다른 peer 들에게 (중계로 온 먼 App 도 이름으로 거를 수 있게)
+    // 이름표 (구독 · 서비스보다 먼저 — 받는 쪽의 relay.filter 가 이름으로 거른다): 아는 App 이름을 모두 주고, 새로 붙은 이 peer 의 이름은 다른 peer 들에게 (중계로 온 먼 App 도 이름으로 거를 수 있게)
     std::string apps;
     for (const auto& [id, name] : detail::known_apps()) apps += hex_id(id) + "\t" + name + "\n";
     send_control(peer, "__apps", apps);
@@ -2264,6 +2757,8 @@ struct PeerNetwork::Impl {
     }
     for (const auto& text : known_links) send_control(peer, "__links", text);
     share_links();
+    if (peer.inbound) tell_fallback({peer.shared_from_this()});
+    else renew_relay();
     send_ping(peer);  // 시계 차이를 다음 2 초를 기다리지 않고 바로 잰다
     doubt_older(peer);
   }
@@ -2829,7 +3324,7 @@ struct PeerNetwork::Impl {
 
   // 받은 피어 토픽 · 액션 이벤트 프레임을 그대로 (디코드 · 다시 인코드 없이) 원하는 다른 peer 들에게
   void forward(Peer& from, const std::shared_ptr<const Frame>& frame) {
-    if (!options.relay && !about_topic(frame->topic)) return;  // 중계 안 함: 직접 연결된 쪽끼리만
+    if (!about_topic(frame->topic) && !relay_now()->given.enabled) return;  // 중계 안 함: 직접 연결된 쪽끼리만
     const auto origin = read_origin(*frame).first;
     const auto to = receivers(frame->topic, {}, false, &from, [&](std::uint64_t app) { return app != origin && relays_topic(frame->topic, origin, app); });
     for (const auto& peer : to.peers) peer->send(frame, Peer::WhenFull::drop);
@@ -3348,7 +3843,7 @@ struct PeerNetwork::Impl {
         const auto route = service_route(frame.topic, &peer, to, [&](std::uint64_t owner) { return relays(frame.topic, envelope->caller, owner); }).first;
         if (!route) {
           if (envelope->target != 0 && service_route(frame.topic, &peer, to).first)
-            send_rpc_error(peer.shared_from_this(), envelope->request_id, envelope->request_type, "'" + context.name() + "' 이 이 두 App 사이를 중계하지 않는다 (relay · relay_filter)");
+            send_rpc_error(peer.shared_from_this(), envelope->request_id, envelope->request_type, "'" + context.name() + "' 이 이 두 App 사이를 중계하지 않는다 (relay)");
           return;
         }
         ++envelope->hops;
@@ -3451,6 +3946,8 @@ struct PeerNetwork::Impl {
         on_nodes(peer, std::string(frame.payload.begin(), frame.payload.end()));
       } else if (frame.topic == "__links") {
         on_links(peer, std::string(frame.payload.begin(), frame.payload.end()));
+      } else if (frame.topic == "__fallback") {
+        on_fallback(peer, std::string(frame.payload.begin(), frame.payload.end()));
       } else if (frame.topic == "__discover_request") {
         send_discover(peer);  // 상대가 최신 토픽 목록을 달라고 했다
       } else if (frame.topic == "__services") {
@@ -4012,6 +4509,24 @@ std::string to_string(const ClockOffset& clock) {
   return text(clock.offset, true) + " (±" + text(std::max(clock.uncertainty, 1e-4), false) + ")";  // 0.0 이라고 적지 않는다
 }
 
+std::string server_text(const Json& server) {
+  const std::string name = server["name"].as_string(), address = server["address"].as_string(), at = server["at"].as_string();
+  std::string out = name == address ? address : name + " " + address;
+  if (!at.empty() && at != address) out += " → " + at;
+  std::string others;
+  for (const auto& other : server["fallback"]["servers"].as_array()) others += (others.empty() ? "" : ", ") + other.as_string();
+  return others.empty() ? out : out + " (" + others + ")";
+}
+
+std::string relay_filter_text(const Json& relay) {
+  std::string out;
+  const auto add = [&](const std::string& text) { out += (out.empty() ? "" : ", ") + text; };
+  for (const auto& app : relay["filter"]["apps"].as_array()) add(app.as_string());
+  if (relay["filter"]["servers"].as_bool()) add("servers");
+  for (const auto& server : relay["filter"]["servers"].as_array()) add("server " + server.as_string());
+  return out;
+}
+
 std::vector<IncomingMessage> PeerNetwork::incoming() const {
   std::vector<IncomingMessage> out;
   if (!impl_) return out;
@@ -4023,11 +4538,21 @@ std::vector<IncomingMessage> PeerNetwork::incoming() const {
   return out;
 }
 
-void PeerNetwork::add_server(const PeerServer& server) { (void)impl_->attach_server(server); }
+void PeerNetwork::add_server(const PeerServer& server) { impl_->add_server(server); }
 
-void PeerNetwork::remove_server(const std::string& address) { impl_->remove_server(address); }
+void PeerNetwork::remove_server(const std::string& server) { impl_->remove_server(server); }
 
 void PeerNetwork::move_server(const PeerServer& server) { impl_->move_server(server); }
+
+void PeerNetwork::connect_server(const std::string& name) { impl_->connect_server(name); }
+
+void PeerNetwork::disconnect_server(const std::string& name) { impl_->disconnect_server(name); }
+
+void PeerNetwork::return_server(const std::string& name) { impl_->return_server(name); }
+
+void PeerNetwork::set_fallback(const std::string& name, const std::optional<PeerFallback>& fallback) { impl_->set_fallback(name, fallback); }
+
+void PeerNetwork::set_relay(const PeerRelay& relay) { impl_->renew_relay(&relay); }
 
 bool PeerNetwork::security() const { return impl_->options.security_on(); }
 

@@ -355,11 +355,30 @@ struct ServiceEvent {
   bool ok = true;     // 답에만: false = 핸들러가 예외를 던졌거나 (RESPONSE_SENT), 서버가 없거나 시간이 넘었다 (RESPONSE_RECEIVED — 부른 App 이 낸다)
   std::string error;  // 그 까닭. 내용을 빼는 서비스면 ""
 };
-// srf_msgs: App 이 붙어 가는 서버 하나 (app/add_server · remove_server · move_server 의 요청, 답은 TriggerResponse). 빼기는 public_key 를 보지 않는다
+// srf_msgs: App 이 붙어 가는 서버 하나 (app/add_server · remove_server · move_server · connect_server · disconnect_server · return_server 의 요청, 답은 TriggerResponse)
+//   더하기 · 옮기기만 public_key 를 본다. 나머지는 name 이나 주소 하나면 된다
 struct ServerRequest {
   std::string host;
   std::uint16_t port = 0;
   std::string public_key;  // 그 서버의 공개키 (srf-key:…)
+  std::string name;        // 그 App 의 설정이 부르는 이름. 더할 때 비면 주소가 이름이다
+  bool connect = true;     // 더하기: 바로 붙는다. false 면 주소만 적어 둔다 (예비로 쓸 서버)
+};
+// srf_msgs: 예비 서버를 바꾼다 (app/set_fallback, 답은 TriggerResponse) — net::PeerFallback
+struct FallbackRequest {
+  std::string server;                // 어느 서버의 예비인가 (이름). 비면 그 App 이 자기에게 붙은 App 들에게 알려 주는 것
+  std::vector<std::string> servers;  // 대신 붙을 서버의 이름들, 차례대로. 비면 예비를 없앤다
+  double silent = 3.0;               // 초
+  double slow_over = 0.0, slow_for = 0.0;  // 초. over 가 0 이면 느린 것은 보지 않는다
+  double next = 3.0;                       // 초: 한 서버에 이만큼 붙어 보고 다음으로
+  double return_after = 0.0;               // 초. 0 이면 제자리로 돌아가지 않는다
+};
+// srf_msgs: 중계를 바꾼다 (app/set_relay, 답은 TriggerResponse) — net::PeerRelay. 적은 대로 통째로 바뀐다
+struct RelayRequest {
+  bool enabled = false;
+  std::vector<std::string> apps;     // relay.filter.apps
+  std::vector<std::string> servers;  // relay.filter.servers 의 이름들
+  bool all_servers = false;          // relay.filter.servers: true
 };
 
 // tf2_msgs / nav_msgs / sensor_msgs 와 같은 이름을 패널과 로그에 보여 주기 위한 타입 이름.

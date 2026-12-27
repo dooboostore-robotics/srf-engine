@@ -1,9 +1,12 @@
 # The texts people read, in English. A translation is a file next to this one, named by its language (ko.yaml), that extends it
 translation:
   "srf-engine.app.appnode_works_only_in_a": "AppNode works only in a network with security on (network.security)"
+  "srf-engine.app.changed_after_a_restart_of": "Changed. After a restart of the App, its settings file is used again"
   "srf-engine.app.connected_after_a_restart_of": "Connected. After a restart of the App, the servers of its settings file are used again"
+  "srf-engine.app.disconnected_after_a_restart_of": "Disconnected. After a restart of the App, the servers of its settings file are used again"
   "srf-engine.app.moved_it_does_not_go": "Moved. It does not go back to the old server when the new one is cut off. After a restart of the App, the servers of its settings file are used again"
   "srf-engine.app.removed_after_a_restart_of": "Removed. After a restart of the App, the servers of its settings file are used again"
+  "srf-engine.app.returned": "Back at its first server"
   "srf-engine.args.takes_a_list_of_numbers": "%s takes a list of numbers, got %s"
   "srf-engine.args.takes_a_number_got": "%s takes a number, got %s"
   "srf-engine.cloud_io.add_viewpoints_the_numbers_of": "add_viewpoints: the numbers of points and viewpoints differ"

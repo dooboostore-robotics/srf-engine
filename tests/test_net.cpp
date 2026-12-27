@@ -671,7 +671,7 @@ SRF_TEST(net_peer_relay_forgets_latched_of_a_gone_peer) {
   relay_options.network.name = "relay";
   relay_options.network.host = "127.0.0.1";
   relay_options.network.port = 0;
-  relay_options.network.relay = true;
+  relay_options.network.relay.enabled = true;
   srf_engine::Context relay(relay_options);
   relay.topics().subscribe<srf_engine::msgs::String>("slam_status", [](const srf_engine::msgs::String&) {}, srf_engine::QOS_LATCHED);
   srf_engine::Context::Options robot_options;
@@ -1103,7 +1103,7 @@ SRF_TEST(net_peer_each_server_has_its_own_key) {
   };
   srf_engine::Context first(server("tk_first", {"tk_hub", "tk_viz"})), second(server("tk_second", {"tk_hub", "tk_viz"})), wrong(server("tk_wrong", {"tk_hub"}));
   auto hub_options = server("tk_hub", {"tk_viz"});
-  hub_options.network.relay = true;
+  hub_options.network.relay.enabled = true;
   hub_options.network.add_server("127.0.0.1", first.peer_network()->port(), public_key("tk_first"));
   hub_options.network.add_server("127.0.0.1", second.peer_network()->port(), public_key("tk_second"));
   hub_options.network.add_server("127.0.0.1", wrong.peer_network()->port(), public_key("not wrong"));
@@ -1305,7 +1305,7 @@ SRF_TEST(net_peer_relay_chain_and_ring_deliver_once) {
     options.network.host = "127.0.0.1";
     options.network.port = 0;
     options.network.announce = false;
-    options.network.relay = true;
+    options.network.relay.enabled = true;
     return options;
   };
   for (const bool ring : {false, true}) {
@@ -1370,7 +1370,7 @@ srf_engine::Context::Options relay_options(const std::string& name, std::vector<
   options.network.port = 0;
   options.network.announce = false;
   options.network.rpc_timeout_sec = 2.0;
-  options.network.relay = true;
+  options.network.relay.enabled = true;
   for (const auto port : servers) options.network.servers.push_back("127.0.0.1:" + std::to_string(port));
   return options;
 }
@@ -1905,7 +1905,7 @@ SRF_TEST(net_action_goal_ends_as_unknown_when_the_server_is_lost_and_a_new_goal_
   register_test_action_codec();
   for (const bool relayed : {false, true}) {
     auto hub_options = peer_server_options("lost_hub");
-    hub_options.network.relay = true;
+    hub_options.network.relay.enabled = true;
     auto hub = std::make_unique<srf_engine::Context>(hub_options);
     const auto run_until_cancel = [](srf_engine::ServerGoalHandle<int, int>& handle) {
       while (handle.goal() == 0 && !handle.is_cancel_requested()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -1973,7 +1973,7 @@ SRF_TEST(net_publish_to_reaches_only_the_chosen_app_when_robots_connect_to_the_s
 static int robot_b_hears_robot_a(bool relay) {
   using srf_engine::msgs::String;
   auto hub_options = relay_options("relay_hub");
-  hub_options.network.relay = relay;
+  hub_options.network.relay.enabled = relay;
   srf_engine::Context hub(hub_options);
   const auto port = hub.peer_network()->port();
   srf_engine::Context a(relay_options("relay_a", {port}));
@@ -1989,7 +1989,7 @@ static int robot_b_hears_robot_a(bool relay) {
 }
 
 SRF_TEST(net_relay_false_keeps_robots_from_hearing_each_other_through_the_hub) {
-  CHECK(!srf_engine::net::PeerNetworkOptions{}.relay);
+  CHECK(!srf_engine::net::PeerNetworkOptions{}.relay.enabled);
   CHECK(robot_b_hears_robot_a(true) > 0);
   CHECK_EQ(0, robot_b_hears_robot_a(false));
 }

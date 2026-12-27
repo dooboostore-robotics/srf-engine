@@ -245,7 +245,7 @@ network:
   key_file: ../secrets/pc.key
   security: true                                                        # on both sides, or they do not attach
   servers:
-    - {host: 192.168.0.12, port: 9100, public_key: "srf-key:…"}         # the robot's
+    robot: {host: 192.168.0.12, port: 9100, public_key: "srf-key:…", connect: true}         # the robot's
   apps:                                                                 # Apps reached through others
     pak: "srf-key:…"
 ```
@@ -684,23 +684,89 @@ sequenceDiagram
 
 > 서비스, 액션, 파라미터도 중앙 서버를 거쳐 간다 — [10절](#10-서비스--액션--파라미터-rpc) 참고.
 
-### 누가 누구와 말할 수 있나 — `relay`, `relay_filter`
+### 누가 누구와 말할 수 있나 — `relay`
 
-App은 자기에게 붙은 App들을 서로 이어 줄 수 있다. 로봇이 여럿이면 위험하므로 기본은 꺼져 있다: 로봇 하나의 `cmd_vel`이 다른 로봇을 몬다. 중앙 서버의 옵션 둘이 무엇을 넘길지 정한다:
+App은 자기에게 붙은 App들을 서로 이어 줄 수 있다. 로봇이 여럿이면 위험하므로 기본은 꺼져 있다: 로봇 하나의 `cmd_vel`이 다른 로봇을 몬다. 무엇을 넘길지는 중앙 서버가 app.yaml(`network.relay`)이나 코드(`PeerNetworkOptions::relay`)로 정한다:
 
-| `relay` | `relay_filter` | 넘기는 것 |
+```yaml
+network:
+  relay:
+    enabled: true
+    filter:                # 안 적으면 모두
+      apps: [viz]          # 이 App들이 보내거나 받는 것
+      servers: true        # 이 App이 붙어 간 서버들과 오가는 것
+```
+
+| `enabled` | `filter` | 넘기는 것 |
 |---|---|---|
-| `false` (기본) | 무시 (경고를 남긴다) | 없음 |
+| `false` (기본) | 무시 | 없음 |
 | `true` | 비움 | 모든 App 사이의 모든 것 |
-| `true` | `{"viz"}` | 보내는 App **이나** 받는 App이 목록에 있을 때만: 로봇 ↔ viz는 되고 로봇 ↔ 로봇은 막힌다. 나중에 붙는 로봇도 목록을 고치지 않고 막힌다 |
+| `true` | `apps: [viz]` | 보내는 App **이나** 받는 App이 목록에 있을 때만: 로봇 ↔ viz는 되고 로봇 ↔ 로봇은 막힌다. 나중에 붙는 로봇도 목록을 고치지 않고 막힌다 |
+| `true` | `servers: true` | 이 App이 붙어 간 [`servers`](#서버가-안-될-때--fallback)의 자리에 있는 App과 오가는 것만. `servers: [leader1]`은 `leader1` 자리에 **지금** 있는 App이다: 예비로 옮기면 그 서버를 뜻하게 되므로 거르기를 고칠 필요가 없다 |
 
 - 토픽, latched 값, 구독, 서비스, 파라미터, 액션에 똑같이 듣는다.
-- **App을 알아보게 하는 것은 늘 지나간다**, 두 옵션이 무엇이든: 이름과 id, `srf/apps` 토픽과 `srf/apps/<id>` 서비스(토픽 목록, 내고 받는 쪽, 연결), 시계 차이. 옵션은 명령이 섞이지 않게 할 뿐, 누가 있는지 숨기지 않는다.
+- **App을 알아보게 하는 것은 늘 지나간다**, 옵션이 무엇이든: 이름과 id, `srf/apps` 토픽과 `srf/apps/<id>` 서비스(토픽 목록, 내고 받는 쪽, 연결), 시계 차이. 옵션은 명령이 섞이지 않게 할 뿐, 누가 있는지 숨기지 않는다.
 - 바로 옆 이웃이 아니라, 처음 내거나 부른 App과 마지막에 받는 App을 보고 정한다. 그래서 이런 App이 줄지어 있어도(viz – router – router – 로봇) 똑같이 된다. 줄의 모든 App에 그 짝을 지나가게 하는 옵션이 있어야 한다.
 - 목록은 모든 [App 고르기](#app-고르기--목록-하나)와 같게 쓴다. id를 적은 항목은 그 App이 다시 시작하면 맞지 않는다. 닿을 수 있는 App이 하나도 맞지 않으면 로그가 말해 준다.
+- **켜진 채로**: `PeerNetwork::set_relay`, 서비스 `app/set_relay`([`app` 노드](nodes/app_KO.md)), `srf app relay APP on|off`.
 - 길을 고르는 것이지 보안이 아니다: 이름은 App이 스스로 말하는 것이다.
 - 노드도 화면도 없이 이런 중앙 서버만 돌리려면: `srf app run router --relay-filter viz` ([srf 명령](https://github.com/dooboostore-robotics/srf/blob/main/docs/srf-cli_KO.md)).
-- 테스트: [`tests/test_app_select.cpp`](../tests/test_app_select.cpp).
+- 테스트: [`tests/test_app_select.cpp`](../tests/test_app_select.cpp), [`tests/test_fallback.cpp`](../tests/test_fallback.cpp).
+
+### 서버가 안 될 때 — `fallback`
+
+`servers`는 이 App이 이름을 붙인 자리들의 목록이다. 자리마다, 그 서버가 안 되면 대신 맡을 서버를 적을 수 있다:
+
+```yaml
+network:
+  security: true
+  key_file: ../secrets/robot.key
+  servers:
+    leader1:                                   # 이름은 내가 붙인다
+      host: 192.168.0.10
+      port: 9000                               # 안 적으면 9000
+      public_key: "srf-key:…"
+      connect: true                            # 뜰 때 붙는다. 안 적으면 주소만 안다
+      fallback:                                # leader1이 안 되면
+        servers: [leader2]                     #   여기로, 차례대로
+        when:
+          leave:                               #   언제 떠나나
+            silent: 3                          #     3초 동안 소식이 없으면 (기본)
+            slow: {over: 0.2, for: 10}         #     왕복 0.2초 넘는 것이 10초 이어지면 (안 적으면 느린 것은 안 본다)
+          next: 3                              #   한 서버에 3초(기본) 붙어 보고, 안 되면 목록의 다음으로
+          return: 10                           #   leader1이 10초 내내 살아 있으면 제자리로 (안 적으면 그대로 머문다)
+    leader2: {host: 192.168.0.11, public_key: "srf-key:…"}   # `connect`가 없다: 알기만 하고 안 붙는다
+```
+
+```mermaid
+flowchart LR
+  R[로봇] -->|leader1 자리| L1[leader1]
+  R -.->|소식이 없거나 느리면| L2[leader2]
+```
+
+- **소식이 없다**는 모든 경우다: 닿지 않음, 끊김, 붙어 있는데 답이 없음(전원이 나간 컴퓨터). App이 `silent` 안에 세 번 스스로 물어보므로, 할 말이 없어 조용한 서버를 죽었다고 보지 않는다. 1초까지 아무렇게나 더 기다린다: 한 서버의 App들이 다음 서버로 한꺼번에 몰리지 않게.
+- **느리다**면 정말 더 빠른 서버로만 옮긴다: 거기에 붙어 세 번 물어보고, 답마다 지금의 반보다 덜 걸려야 옮긴다. 아니면 그대로 있다가 `for`만큼 뒤에 다시 본다. 여기서도 기다리는 시간이 App마다 조금 다르다: 반쯤 떠나면 남은 App에는 그 서버가 다시 빨라질 수 있다.
+- **하나씩 차례로**: 한 서버에 `next: 3`초 동안 1초마다 다시 붙어 보고, 안 되면 다음 서버로 간다. 예비 서버가 뜨는 데 오래 걸리면 길게, 예비가 많으면 짧게. 느린 서버에 아직 붙어 있을 때는 하나에 한 번씩만 해 본다.
+- **제자리로 돌아갈지는 고른다.** `return`이 없으면 leader1이 돌아와도 옮긴 곳에 머문다. `return: 10`이면 leader1이 10초 동안 끊김 없이 살아 있은 뒤에 돌아간다(한꺼번에 돌아가지 않게 App마다 조금씩 더 기다린다). 켜졌다 꺼졌다 하는 서버를 따라 왔다 갔다 하지 않게. 여기서도 새 연결을 먼저 만든다: leader1이 살아 있는 척만 하면 그대로 있는다. `slow`를 적었으면 leader1이 `over`의 반 안에 답해야 한다. `srf app server return robot leader1`(또는 `PeerNetwork::return_server`)은 지금 돌려보낸다.
+- leader2도 안 되면 목록의 다음으로 가고, 마지막 다음은 다시 leader1이다.
+- 그 자리만 옮긴다. 다른 서버와의 연결은 그대로이고, 다른 자리에서 이미 붙어 있는 서버는 건너뛴다.
+- 느린 서버를 떠날 때는 잃는 것이 없다: 새 연결을 먼저 만들고, 옛 연결로 갈 것을 마저 보낸다. **죽은** 서버로 가던 것은 잃는다(어느 연결이든 끊기면 그렇다). 마지막 latched 값은 다시 온다.
+- **서버가 자기에게 붙은 App들에게 갈 곳을 알려 줄 수 있다**: 그 서버의 `network.fallback`. 이름은 그 서버의 `servers`에 있는 것이다.
+
+  ```yaml
+  # leader1의 app.yaml
+  network:
+    security: true
+    servers:
+      leader2: {host: 192.168.0.11, public_key: "srf-key:…"}
+    fallback: {servers: [leader2], when: {leave: {silent: 3}}}   # 나에게 붙은 모두에게: 내가 안 되면 여기로
+  ```
+
+  주소와 공개 열쇠가 함께 가므로 로봇은 leader1만 알면 된다. 로봇의 파일에 적힌 `fallback`보다 먼저이고, 그 서버가 있는 자리에만 듣는다. 열쇠로 확인한 서버의 말만 듣는다(양쪽 다 `security: true`): 다른 누가 로봇을 엉뚱한 곳으로 보내지 못한다. 로봇은 leader2의 `clients`에도 있어야 한다. 주소는 로봇에게서 닿는 것을 적는다(`127.0.0.1`이 아니라).
+- **켜진 채로**: `PeerNetwork::set_fallback`, `connect_server`, `disconnect_server`, `return_server`, 또는 [`app` 노드](nodes/app_KO.md)의 서비스. 바꾼 `network.fallback`은 붙어 있는 App들에게 바로 간다.
+- 지금 어디에 있나: `srf app info robot`(`leader1 192.168.0.10:9000 → 192.168.0.11:9000 (leader2)`), 또는 뷰어의 Apps 패널.
+- 서버 둘이 서로 붙어 있고 `relay`를 켰으면, 로봇들이 다른 서버로 갈라져도 계속 이어진다.
+- 테스트: [`tests/test_fallback.cpp`](../tests/test_fallback.cpp).
 
 ### App 고르기 — 목록 하나
 
@@ -721,7 +787,7 @@ node.subscribe<srf_engine::msgs::LaserScan>("scan", on_scan, srf_engine::QOS_SEN
 | 어디서 | 맞는 App이 둘 이상이면 |
 |---|---|
 | `publish(…, to)`, `subscribe(…, from)` | 모두, 저마다 한 번씩 |
-| `relay_filter`, `network.clients` (`name`, `#id` 없이), `network.apps` | 저마다 따로 본다 |
+| `relay.filter.apps`, `network.clients` (`name`, `#id` 없이), `network.apps` | 저마다 따로 본다 |
 | `services().call(…, to)`, `send_goal(…, to)` | 후보 이름을 알려 주는 오류. 답은 하나뿐이어야 하기 때문이다. 이름이 같은 App이 둘일 때도 그렇다: id로 고른다. 빈 목록이면 가장 가까운 App |
 | `cancel_all_goals(to)` | **모두**: 멈추기는 절대 붙잡아 두지 않는다. 하나라도 취소했으면 true. 전하지 못한 App은 로그에 남는다. 빈 목록이면 가장 가까운 App |
 | `ClientGoalHandle::cancel()` | goal을 받아 준 App으로 간다 |
@@ -893,8 +959,10 @@ flowchart TB
 | `port` | `0` | 들을 포트. 0이면 빈 포트를 고른다 (`port()`로 확인) |
 | `servers` | `[]` | 붙을 서버들, 저마다 공개 열쇠와 함께: `add_server(host, port, public_key)`, 또는 그냥 `"host:port"` |
 | `receive_remap` | `{}` | 원격 토픽 이름 → 여기서의 이름 |
-| `relay` | `false` | 이 App에 붙은 App들을 잇는다: 토픽, 구독, 서비스, 액션을 서로 넘겨준다. 끄면 바로 이어진 peer하고만 말한다. `srf app run router`와 `--peer-port`를 쓴 뷰어가 켠다 ([9절](#누가-누구와-말할-수-있나--relay-relay_filter)) |
-| `relay_filter` | `[]` | `relay`와 함께: 보내는 App이나 받는 App이 이 목록에 있을 때만 넘긴다 ([쓰는 법](#app-고르기--목록-하나)). 비우면 모두 |
+| `relay.enabled` | `false` | 이 App에 붙은 App들을 잇는다: 토픽, 구독, 서비스, 액션을 서로 넘겨준다. 끄면 바로 이어진 peer하고만 말한다. `srf app run router`와 `--peer-port`를 쓴 뷰어가 켠다 ([9절](#누가-누구와-말할-수-있나--relay)) |
+| `relay.filter.apps` | `[]` | `relay.enabled`와 함께: 보내는 App이나 받는 App이 이 목록에 있을 때만 넘긴다 ([쓰는 법](#app-고르기--목록-하나)). 두 거르기를 다 비우면 모두 |
+| `relay.filter.servers`, `all_servers` | `[]`, `false` | 같은 것을 `servers`의 이 자리들, 또는 모든 자리에 있는 App으로 |
+| `fallback` | 없음 | 이 App이 안 되면 여기 붙은 App들이 갈 곳 ([9절](#서버가-안-될-때--fallback)) |
 | `rpc_timeout_sec` | `5.0` | 소식 없는 원격 서비스를 기다리는 시간. 큰 요청이나 답이 움직이는 동안은 세지 않는다 |
 | `security` | 안 정함 (끔) | `true`: 모든 연결을 열쇠로 확인하고 `clients`만 붙는다. `false`: 누구나, 확인 없이. 아래의 열쇠와 목록도 쓰지 않는다. 안 정하면 끔이고, 보안 칸을 하나라도 적었으면 오류다 ([5절](#5-보안)) |
 | `secret_key` | `""` | 이 App의 비밀 열쇠, `read_key_file(path)`로 읽는다. `security`를 켜고 `clients`, `servers`, `apps` 가운데 하나라도 있으면 필요하다 ([5절](#열쇠-app마다-한-쌍)) |
@@ -927,7 +995,7 @@ flowchart TB
 | "이쪽은 그 App 의 공개키를 모른다" / "… 의 공개키를 모른다: … 를 부르지 않았다", 또는 그 App의 토픽이 오지 않는다 | 바로 붙을 때는 `--server-key` / `servers`, 다른 App 뒤에 있으면 `network.apps` |
 | 토픽이 오지 않는다 | `srf topic info -v <topic>`: 누가 내고, 누가 구독하고, QoS는 무엇이고, 구독자가 무엇을 버렸나. `srf topic list --server …`에 있나? 내 프로세스가 **구독**하나? 사용자 타입이면 양쪽에서 `register_topic_type`을 불렀나(같은 kind)? 로그에 "토픽 코덱이 없어" 경고가 있나 |
 | 시각이 옛날이나 미래로 보이고, PC 둘 사이의 TF가 실패한다 | 시계가 다르다: 뷰어 Apps 화면의 `시계`와 [clock-sync.md](clock-sync_KO.md)를 본다 |
-| 바로 붙으면 되는데 중앙 서버를 거치면 안 된다 | 그 App의 `relay` / `relay_filter` (`srf app info <app>`) |
+| 바로 붙으면 되는데 중앙 서버를 거치면 안 된다 | 그 App의 `relay` (`srf app info <app>`) |
 | 서비스 제한 시간 초과 | 이어진 App들이 서버가 있는 프로세스까지 닿나(`srf app graph`가 연결을 보여 준다)? 느린 서비스면 `rpc_timeout_sec` / `--timeout` |
 | 뷰어가 여럿이면 로봇 Wi-Fi가 가득 찬다 | 바로 붙은 구독자마다 한 벌씩 받는다. 로봇에는 유선 App 하나만 붙이고 뷰어는 거기에 붙인다 ([9절](#구독도-퍼진다--로봇은-한-번만-보낸다)) |
 | 명령이 느리다 (카메라와 함께) | `fragment_threshold`를 껐나(`0`)? Linux가 아니면 `socket_send_buffer`도 정한다 |

@@ -116,6 +116,7 @@ if(SRF_BUILD_TESTS)
     tests/test_topics.cpp
     tests/test_teardown.cpp
     tests/test_qos_time.cpp
+    tests/test_fallback.cpp
     tests/test_topic_detail.cpp
     tests/test_origin.cpp
     tests/test_app_select.cpp

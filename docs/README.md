@@ -540,8 +540,17 @@ network:
   clients:                                     # who may attach, with their public keys. First fitting line wins; empty: nobody
     - {name: pc, public_key: "srf-key:…"}
     - {name: [viz, "/srf_.*/"], public_key: ["srf-key:…", "srf-key:…"]}   # names and regular expressions; one key per machine
-  servers:                                     # Apps this one connects to
-    - {host: 192.168.0.10, port: 9100, public_key: "srf-key:…"}
+  servers:                                     # Apps this one knows, see peer-network.md section 9
+    leader1:                                   #   a name of my own
+      host: 192.168.0.10
+      port: 9100
+      public_key: "srf-key:…"
+      connect: true                            #   attach at start; left out: only known
+      fallback: {servers: [leader2], when: {leave: {silent: 3}, return: 10}}   # when it does not work
+    leader2: {host: 192.168.0.11, port: 9100, public_key: "srf-key:…"}
+  relay:                                       # join the Apps attached to this one
+    enabled: true
+    filter: {apps: [viz], servers: true}       #   left out: everything
   apps:                                        # Apps reached through others: name, "/regex/" or "#id"
     pak: "srf-key:…"
   encrypt: true                                # the default; both sides of a connection must agree

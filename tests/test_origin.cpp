@@ -48,7 +48,7 @@ Context::Options peer(const std::string& name, std::vector<std::uint16_t> server
   options.network.name = name;
   options.network.announce = false;
   options.network.host = "127.0.0.1";
-  options.network.relay = true;
+  options.network.relay.enabled = true;
   for (const auto port : servers) options.network.add_server("127.0.0.1", port);
   return options;
 }

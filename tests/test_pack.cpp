@@ -211,7 +211,7 @@ SRF_TEST(packed_topics_pass_a_relay_and_a_broken_one_breaks_nothing) {
   const auto depth = image_of("16UC1", 320, 240, 640);
   std::atomic<int> clouds[3]{}, depths[3]{}, wrong{0};
   auto options = app("hub");
-  options.network.relay = true;
+  options.network.relay.enabled = true;
   Context hub(options);
   const int at = hub.peer_network()->port();
   Context robot(app("robot", at)), viz(app("viz", at)), plain(app("plain", at, 0));
@@ -299,7 +299,7 @@ SRF_TEST(packed_services_pass_a_relay_unopened) {
       std::atomic<int> right{0};
       auto echo = robot.services().create_service<String, String>("echo", [&](const String& got) { right += got.data == big; return got; });
       auto middle = app("hub");
-      middle.network.relay = true;
+      middle.network.relay.enabled = true;
       if (level > 0) middle.network.max_message_size = 100'000;
       middle.network.security = sealed;
       if (sealed) middle.network.add_client("viz", public_key("viz"));

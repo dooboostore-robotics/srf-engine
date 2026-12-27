@@ -159,8 +159,8 @@ sequenceDiagram
 - **Before ready**, nothing but `__hello` and `__auth` is accepted, frames are capped at 4 KiB, and the handshake must finish within 5 s (at most 16 pending inbound connections, 4 per address). Any other frame drops the connection with "인증 전에 데이터를 보냈다" (sent data before authentication).
 - **The moment it becomes ready** it sends the three lists (topics, subscriptions, services), and afterwards resends them **whenever they change**
   (`__subscribe` on a new subscription, `__services` when a service appears or goes away).
-- **Changing servers while running**: `add_server`, `remove_server` and `move_server` of `PeerNetwork`, or from another App the services of [the `app` node](nodes/app.md). Until the next restart; app.yaml stays as it is.
-- **Reconnect**: peers listed in `servers` are reconnected every 1 s when dropped. Reconnecting starts over from the handshake — latched topics (map, robot model)
+- **Changing servers while running**: `add_server`, `remove_server`, `move_server`, `connect_server` and `disconnect_server` of `PeerNetwork`, or from another App the services of [the `app` node](nodes/app.md). Until the next restart; app.yaml stays as it is.
+- **Reconnect**: a server is reconnected every 1 s when dropped, or another one takes its place ([`fallback`](#when-a-server-fails--fallback)). Reconnecting starts over from the handshake — latched topics (map, robot model)
   arrive again too. The listening side simply accepts the new connection.
 - **Disconnect handling**: when the read thread sees a failure it `shutdown`s the socket (waking the write thread) and moves the peer to the "retired" list.
   The reaper thread joins both threads, removes the peer from the list, and only then closes the fd (so a thread still writing never writes to a reused fd number).
@@ -245,7 +245,7 @@ network:
   key_file: ../secrets/pc.key
   security: true                                                        # on both sides, or they do not attach
   servers:
-    - {host: 192.168.0.12, port: 9100, public_key: "srf-key:…"}         # the robot's
+    robot: {host: 192.168.0.12, port: 9100, public_key: "srf-key:…", connect: true}
   apps:                                                                 # Apps reached through others
     pak: "srf-key:…"
 ```
@@ -684,23 +684,89 @@ sequenceDiagram
 
 > Services, actions and parameters are routed through middle peers too — see [section 10](#10-services--actions--parameters-rpc).
 
-### Who may talk to whom — `relay`, `relay_filter`
+### Who may talk to whom — `relay`
 
-An App can join the Apps connected to it. That is off by default, because with several robots it is dangerous: one robot's `cmd_vel` drives the others. Two options of the relay App decide what it passes on:
+An App can join the Apps connected to it. That is off by default, because with several robots it is dangerous: one robot's `cmd_vel` drives the others. The relay App decides what it passes on, in its app.yaml (`network.relay`) or in code (`PeerNetworkOptions::relay`):
 
-| `relay` | `relay_filter` | Passed on |
+```yaml
+network:
+  relay:
+    enabled: true
+    filter:                # left out: everything
+      apps: [viz]          # what these Apps send or receive
+      servers: true        # what goes to or comes from the servers this App is attached to
+```
+
+| `enabled` | `filter` | Passed on |
 |---|---|---|
-| `false` (default) | ignored (a warning is logged) | nothing |
+| `false` (default) | ignored | nothing |
 | `true` | empty | everything, between all Apps |
-| `true` | `{"viz"}` | only when the sending **or** the receiving App is in the list: robot ↔ viz works, robot ↔ robot is blocked. A robot that connects later is blocked too, without changing the list |
+| `true` | `apps: [viz]` | only when the sending **or** the receiving App is in the list: robot ↔ viz works, robot ↔ robot is blocked. A robot that connects later is blocked too, without changing the list |
+| `true` | `servers: true` | only to and from the Apps at the places in [`servers`](#when-a-server-fails--fallback) this App is attached to. `servers: [leader1]` means the App that is at the place `leader1` **now**: after a fallback it is the other server, and the filter needs no change |
 
 - It covers topics, latched values, subscriptions, services, parameters and actions alike.
-- **What tells Apps apart always passes**, whatever the two options say: names and ids, the `srf/apps` topic and `srf/apps/<id>` service (topic lists, endpoints, links) and clock offsets. The options keep commands from mixing; they do not hide who is there.
+- **What tells Apps apart always passes**, whatever the options say: names and ids, the `srf/apps` topic and `srf/apps/<id>` service (topic lists, endpoints, links) and clock offsets. The options keep commands from mixing; they do not hide who is there.
 - The decision looks at the App that first published or called and the App that finally receives, not at the direct neighbours. So a chain of such Apps (viz – router – router – robot) works the same; every App in the chain needs the option that lets the pair through.
 - The list is written like every [choice of Apps](#choosing-apps--one-list). An entry with an id stops matching when that App restarts; the log says so when no reachable App matches it.
+- **While running**: `PeerNetwork::set_relay`, the service `app/set_relay` ([the `app` node](nodes/app.md)), `srf app relay APP on|off`.
 - It chooses routes, it is not security: names are what each App says about itself.
 - To run only such a relay App, without nodes or a screen: `srf app run router --relay-filter viz` ([srf command](https://github.com/dooboostore-robotics/srf/blob/main/docs/srf-cli.md)).
-- Tests: [`tests/test_app_select.cpp`](../tests/test_app_select.cpp).
+- Tests: [`tests/test_app_select.cpp`](../tests/test_app_select.cpp), [`tests/test_fallback.cpp`](../tests/test_fallback.cpp).
+
+### When a server fails — `fallback`
+
+`servers` is a list of places with names that this App chooses. Each place may have other servers that take over when its server does not work:
+
+```yaml
+network:
+  security: true
+  key_file: ../secrets/robot.key
+  servers:
+    leader1:                                   # a name of my own
+      host: 192.168.0.10
+      port: 9000                               # 9000 when left out
+      public_key: "srf-key:…"
+      connect: true                            # attach at start. Left out: only the address is known
+      fallback:                                # when leader1 does not work
+        servers: [leader2]                     #   go there, in this order
+        when:
+          leave:                               #   when to leave
+            silent: 3                          #     no word from it for 3 s (the default)
+            slow: {over: 0.2, for: 10}         #     round trip above 0.2 s for 10 s (left out: slowness is not watched)
+          next: 3                              #   try one server for 3 s (the default), then the next in the list
+          return: 10                           #   back again once leader1 has been up for 10 s (left out: stay)
+    leader2: {host: 192.168.0.11, public_key: "srf-key:…"}   # no `connect`: known, not attached
+```
+
+```mermaid
+flowchart LR
+  R[robot] -->|place leader1| L1[leader1]
+  R -.->|silent or slow| L2[leader2]
+```
+
+- **Silent** counts everything: not reachable, cut off, or attached but not answering (a computer that lost power). The App asks by itself three times within `silent`, so an idle server is not a silent one. Up to one more second is added at random, so that the Apps of one server do not all arrive at the next one together.
+- **Slow** moves only to a server that is really faster: the App attaches to it, asks three times, and moves when each answer takes less than half of what it has now. Otherwise it stays and looks again after another `for`. A random part of the wait differs from App to App here too: when half of the Apps have left, the server may be fast enough for the rest.
+- **One server after the other**: each is tried again every second for `next: 3` seconds before the next one gets its turn. Longer when a spare server needs time to start, shorter when there are many. When the App is still attached to a slow server it asks each only once.
+- **Going back** is a choice. Without `return` the App stays where it went when leader1 comes back. With `return: 10` it goes back once leader1 has been up for 10 s without a break (plus a random part, so that not all return together), so a server that keeps restarting does not pull it to and fro. The new connection comes first here too: when leader1 only looks alive, the App stays. With `slow` written, leader1 must also answer within half of `over`. `srf app server return robot leader1` (or `PeerNetwork::return_server`) sends it back now.
+- When leader2 fails as well, the App goes on to the next in the list, and after the last one to leader1 again.
+- Only that place moves. Connections to other servers stay, and a server this App is attached to at another place already is skipped.
+- Leaving a slow server loses nothing: the new connection is made first, then what waits for the old one goes out. What was on its way to a **dead** server is lost, as when any link breaks; the last latched values come again.
+- **A server can tell the Apps attached to it where to go**: `network.fallback` of the server, with names from its own `servers`.
+
+  ```yaml
+  # app.yaml of leader1
+  network:
+    security: true
+    servers:
+      leader2: {host: 192.168.0.11, public_key: "srf-key:…"}
+    fallback: {servers: [leader2], when: {leave: {silent: 3}}}   # to every App attached to me: when I fail, go there
+  ```
+
+  The address and the public key go along, so the robots need to know only leader1. It goes before a `fallback` in the robot's own file, and only for the place where that server is. It is taken only from a server proved by its key (`security: true` on both sides): nobody else can send a robot away. The robot must be in the `clients` of leader2 as well. Write addresses that the robots can reach, not `127.0.0.1`.
+- **While running**: `PeerNetwork::set_fallback`, `connect_server`, `disconnect_server`, `return_server`, or the services of [the `app` node](nodes/app.md). A changed `network.fallback` is told to the attached Apps at once.
+- Where an App is now: `srf app info robot` (`leader1 192.168.0.10:9000 → 192.168.0.11:9000 (leader2)`), or the Apps panel of the viewer.
+- Two servers that are attached to each other with `relay` keep robots together that ended up on different ones.
+- Tests: [`tests/test_fallback.cpp`](../tests/test_fallback.cpp).
 
 ### Choosing Apps — one list
 
@@ -721,7 +787,7 @@ node.subscribe<srf_engine::msgs::LaserScan>("scan", on_scan, srf_engine::QOS_SEN
 | Where | More than one App fits |
 |---|---|
 | `publish(…, to)`, `subscribe(…, from)` | all of them, once each |
-| `relay_filter`, `network.clients` (`name`, without `#id`), `network.apps` | each is judged by itself |
+| `relay.filter.apps`, `network.clients` (`name`, without `#id`), `network.apps` | each is judged by itself |
 | `services().call(…, to)`, `send_goal(…, to)` | an error that names the candidates, because there can be only one answer. Also when two Apps have the same name: choose by id. An empty list takes the nearest App |
 | `cancel_all_goals(to)` | **all of them**: stopping is never held back. True when any App canceled something; Apps that could not be told are in the log. An empty list takes the nearest App |
 | `ClientGoalHandle::cancel()` | goes to the App that took the goal |
@@ -893,8 +959,10 @@ flowchart TB
 | `port` | `0` | port to listen on. 0 means an ephemeral port (check with `port()`) |
 | `servers` | `[]` | servers to connect to, each with its public key: `add_server(host, port, public_key)`, or just `"host:port"` |
 | `receive_remap` | `{}` | remote topic name → local name |
-| `relay` | `false` | join the Apps connected to this one: pass on topics, subscriptions, services and actions between them. Off, this App talks only to its direct peers. `srf app run router` and a viewer with `--peer-port` turn it on ([section 9](#who-may-talk-to-whom--relay-relay_filter)) |
-| `relay_filter` | `[]` | with `relay`: pass on only when the sending or the receiving App is in this list ([how to write it](#choosing-apps--one-list)). Empty = all |
+| `relay.enabled` | `false` | join the Apps connected to this one: pass on topics, subscriptions, services and actions between them. Off, this App talks only to its direct peers. `srf app run router` and a viewer with `--peer-port` turn it on ([section 9](#who-may-talk-to-whom--relay)) |
+| `relay.filter.apps` | `[]` | with `relay.enabled`: pass on only when the sending or the receiving App is in this list ([how to write it](#choosing-apps--one-list)). Both filters empty = all |
+| `relay.filter.servers`, `all_servers` | `[]`, `false` | the same for the Apps at these places of `servers`, or at all of them |
+| `fallback` | none | where the Apps attached to this one go when it fails ([section 9](#when-a-server-fails--fallback)) |
 | `rpc_timeout_sec` | `5.0` | how long to wait for a remote service without a sign of life; time in which a large request or answer is moving does not count |
 | `security` | not set (off) | `true`: every connection is confirmed by keys and only `clients` attach. `false`: anyone, unconfirmed, and the keys and lists below are not used. Not set: off, and an error when any of the security fields is written ([section 5](#5-security)) |
 | `secret_key` | `""` | this App's secret key, from `read_key_file(path)`. Needed with `security` as soon as there are `clients`, `servers` or `apps` ([section 5](#keys-one-pair-per-app)) |
@@ -927,7 +995,7 @@ flowchart TB
 | "이쪽은 그 App 의 공개키를 모른다" / "… 의 공개키를 모른다: … 를 부르지 않았다" (this side does not know that App's public key; the call was not made), or its topics never arrive | `--server-key` / `servers` when connecting to it directly, `network.apps` when it is behind another App |
 | Topic doesn't arrive | `srf topic info -v <topic>`: who publishes, who subscribes, with which QoS, and what the subscriber dropped. Is it in `srf topic list --server …`? Does my process **subscribe** to it? For a user type, is `register_topic_type` called on both sides (same kind)? Look for the "토픽 코덱이 없어" (no topic codec) warning in the log |
 | Stamps look old or from the future, TF between two PCs fails | the clocks differ: see `시계` on the viewer's Apps screen and [clock-sync.md](clock-sync.md) |
-| Works directly but not through a relay App | that App's `relay` / `relay_filter` (`srf app info <app>`) |
+| Works directly but not through a relay App | that App's `relay` (`srf app info <app>`) |
 | Service timeout | Does a chain of connected Apps reach the process hosting the server (`srf app graph` shows the links)? For slow services, `rpc_timeout_sec` / `--timeout` |
 | Robot Wi-Fi saturates with several viewers | Each directly connected subscriber gets its own copy. Connect one wired App to the robot and the viewers to it ([section 9](#subscriptions-propagate--the-robot-sends-once)) |
 | Commands are slow (together with a camera) | Is `fragment_threshold` switched off (`0`)? Off Linux, also set `socket_send_buffer` |

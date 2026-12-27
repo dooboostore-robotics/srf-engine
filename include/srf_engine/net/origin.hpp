@@ -40,7 +40,7 @@ struct AppEntry {
   [[nodiscard]] bool matches(std::uint64_t app, const std::string& app_name) const;
 };
 
-// App 고르기: 항목의 목록. 하나라도 맞으면 맞는다. 빈 목록 = 모두. 토픽을 받을 · 보낼 App, 서비스 · 액션의 주인, relay_filter 가 다 이것이다
+// App 고르기: 항목의 목록. 하나라도 맞으면 맞는다. 빈 목록 = 모두. 토픽을 받을 · 보낼 App, 서비스 · 액션의 주인, relay.filter.apps 가 다 이것이다
 //   publish(topic, message, qos, {"viz", "/robot.*/"}) · subscribe<T>(topic, cb, qos, {"pak"}) · services().call<Req, Res>(name, req, {"pak#e2a643"})
 //   여러 항목에 맞는 App 도 하나로 센다. 토픽은 맞는 App 모두에게, 서비스 · goal 은 주인이 둘 이상 맞으면 후보를 적은 std::invalid_argument
 //   이름은 보안 (PeerNetworkOptions::security) 을 켰으면 열쇠로 확인된 것이고, 끄면 상대가 스스로 밝힌 것이다 (실수 방지용)

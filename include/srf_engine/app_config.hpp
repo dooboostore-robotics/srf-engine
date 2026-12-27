@@ -25,8 +25,23 @@ namespace srf_engine {
 //     clients:                               이 App 에 붙을 수 있는 App 과 그 공개키. 위에서부터 이름이 처음 맞는 줄 하나
 //       - {name: pc, public_key: "srf-key:…"}
 //       - {name: "/srf_.*/", public_key: ["srf-key:…", "srf-key:…"]}   키가 여럿이면 그중 하나 (기계마다 하나)
-//     servers:                               이 App 이 붙을 서버들과 그 공개키
-//       - {host: 192.168.0.10, port: 9100, public_key: "srf-key:…"}
+//     servers:                               이 App 이 아는 서버들: 내가 붙인 이름 → 주소와 공개키
+//       leader1:
+//         host: 192.168.0.10
+//         port: 9100                         안 적으면 9000
+//         public_key: "srf-key:…"
+//         connect: true                      뜰 때 붙는다. 안 적으면 주소만 안다 (예비로 · app/connect_server 로 붙는다)
+//         fallback:                          이 서버가 안 되면 대신 (PeerFallback). 안 적으면 이 서버에 다시 붙기만 한다
+//           servers: [leader2]               차례대로
+//           when:
+//             leave: {silent: 3, slow: {over: 0.2, for: 10}}   언제 떠나나: 3 초 소식이 없으면 (기본) · 왕복 0.2 초 넘는 것이 10 초 이어지면 (안 적으면 안 본다)
+//             next: 3                        언제 다음 예비로: 하나에 3 초 (기본) 붙어 보고 안 되면
+//             return: 10                     언제 제자리로: 원래 서버가 10 초 내내 살아 있으면. 안 적으면 옮긴 데에 머문다
+//       leader2: {host: 192.168.0.11, public_key: "srf-key:…"}
+//     fallback: {servers: [leader2]}         이 App 이 안 되면 갈 곳: 이 App 에 붙어 온 App 들에게 알려 준다. 받은 쪽은 자기 것보다 먼저 쓴다 (양쪽 다 보안을 켰을 때만)
+//     relay:                                 이 App 에 붙은 App 들 사이를 잇는가 (PeerRelay). 안 적으면 프로그램이 정한 대로 (보통 안 잇는다)
+//       enabled: true
+//       filter: {apps: [viz], servers: true} 이 App 들 · 내가 붙어 간 서버들과 오가는 것만. servers 는 true (모두) 나 [leader1] (그 자리에 지금 있는 App). 안 적으면 모두 잇는다
 //     apps: {pak: "srf-key:…"}               다른 App 을 거쳐 닿는 App 과 그 공개키
 // 노드에 자동으로 넣지 않는다 — App 코드가 config() 에서 값을 꺼내 자기 노드에 넘긴다.
 //   auto app = srf_engine::AppConfig::load(path);
@@ -46,7 +61,9 @@ class AppConfig {
   [[nodiscard]] std::vector<net::PeerClient> clients() const;
   // network.servers → PeerNetworkOptions::servers (port 를 안 적으면 9000, public_key 는 security 를 켰으면 있어야 한다)
   [[nodiscard]] std::vector<net::PeerServer> servers() const;
-  // network 절을 options 에: clients · servers · apps 는 뒤에 더하고 (options 에 이미 있는 주소의 서버는 빈 공개키만 채운다), key_file 은 options.secret_key 가 비었을 때만 (명령줄의 --key-file 이 먼저다)
+  [[nodiscard]] std::optional<net::PeerFallback> fallback() const;  // network.fallback. 안 적었으면 nullopt
+  [[nodiscard]] std::optional<net::PeerRelay> relay() const;        // network.relay. 안 적었으면 nullopt
+  // network 절을 options 에: clients · servers · apps 는 뒤에 더하고 (options 에 이미 있는 주소의 서버는 공개키 · 이름 · 예비의 빈 것만 채운다), fallback · relay 는 적혀 있으면 바꾸고, key_file 은 options.secret_key 가 비었을 때만 (명령줄의 --key-file 이 먼저다)
   //   security: 명령줄의 --security (security_argument). 주면 파일보다 먼저다. 끄면 key_file 을 읽지 않는다. 어디에도 말이 없으면 options.security 그대로 (비었으면 끔, 열쇠 · clients 가 있으면 App 이 뜰 때 오류)
   void add_network(net::PeerNetworkOptions& options, std::optional<bool> security = {}) const;
   // 문을 열지 않으면 (opens = false) 준 것으로 정하는 도구 (srf 명령 · viz) 의 것: 명령줄의 --security > 명령줄로 준 열쇠 (options 에 이미 있다) 가 있으면 켬 > 파일의 security > 파일에 열쇠가 있나.

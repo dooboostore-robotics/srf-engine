@@ -1,4 +1,4 @@
-// App 을 고르는 글 (이름 · 이름#id · #id) 과 relay · relay_filter: 누구 사이에 무엇을 넘기나
+// App 을 고르는 글 (이름 · 이름#id · #id) 과 relay: 누구 사이에 무엇을 넘기나
 #include <atomic>
 #include <chrono>
 #include <iostream>
@@ -35,8 +35,8 @@ Context::Options node(const std::string& name, const std::vector<std::uint16_t>&
 }
 Context::Options router(std::vector<std::string> filter, const std::vector<std::uint16_t>& servers = {}, bool relay = true) {
   auto options = node("router", servers);
-  options.network.relay = relay;
-  options.network.relay_filter = std::move(filter);
+  options.network.relay.enabled = relay;
+  options.network.relay.filter.apps = std::move(filter);
   return options;
 }
 std::uint16_t port(Context& context) { return context.peer_network()->port(); }
@@ -123,7 +123,7 @@ SRF_TEST(app_select_reads_and_writes_one_form) {
   CHECK(reason.find("pak#e2a6431") != std::string::npos && reason.find("pak#e2a6432") != std::string::npos);
   net::detail::refuse_ambiguous(net::parse_app("pak"), {id, twin});  // 이름만 = 그 이름 모두
   CHECK(throws([] { Context context(node("pa#k")); }));
-  CHECK(throws([] { Context context(router({"viz", "#12"})); }));  // 잘못 적은 relay_filter 는 뜰 때 알린다
+  CHECK(throws([] { Context context(router({"viz", "#12"})); }));  // 잘못 적은 relay.filter 는 뜰 때 알린다
   // 항목의 목록: 하나라도 맞으면 맞고, 빈 목록은 모두다
   net::detail::remember_app(7, "pa23");
   const std::vector<std::string> none, several{"viz", "/pa[0-9]+/", "#e2a6432"};
@@ -169,7 +169,7 @@ SRF_TEST(relay_filter_regex_fits_the_whole_name) {
   CHECK(other.teleop == 0 && viz.maps == 3 && !serves(viz.context, "my-robot1/who"));
   CHECK(throws([&] { (void)viz.call("my-robot1/who"); }));
   const auto info = srf_engine::Json::parse(viz.context.services().call<Empty, String>(info_service(hub), {}).data);
-  CHECK(info && (*info)["relay_filter"].as_array().size() == 2 && (*info)["relay_filter"].as_array()[1].as_string() == "/robot.*/");
+  CHECK(info && (*info)["relay"]["filter"]["apps"].as_array().size() == 2 && (*info)["relay"]["filter"]["apps"].as_array()[1].as_string() == "/robot.*/");
 }
 
 SRF_TEST(relay_filter_regex_does_not_hang_on_a_long_name) {
@@ -246,7 +246,7 @@ SRF_TEST(relay_filter_joins_robots_only_with_the_listed_app) {
   CHECK(pak.other_cmd_vel == 0 && pa23.other_cmd_vel == 0 && pa23.teleop == 0);
   // 소개에 규칙이 나온다
   const auto info = srf_engine::Json::parse(viz.context.services().call<Empty, String>(info_service(*hub), {}).data);
-  CHECK(info && (*info)["relay"].as_bool() && (*info)["relay_filter"].as_array().size() == 1);
+  CHECK(info && (*info)["relay"]["enabled"].as_bool() && (*info)["relay"]["filter"]["apps"].as_array().size() == 1);
 }
 
 SRF_TEST(relay_filter_looks_at_the_far_ends_through_two_routers) {

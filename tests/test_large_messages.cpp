@@ -369,7 +369,7 @@ SRF_TEST(large_service_waits_while_data_moves) {
       });
       SlowLink first(robot.peer_network()->port(), size / 2);  // 2 초쯤
       Context::Options middle_options;
-      middle_options.network.name = "middle", middle_options.network.host = "127.0.0.1", middle_options.network.port = 0, middle_options.network.announce = false, middle_options.network.relay = true;
+      middle_options.network.name = "middle", middle_options.network.host = "127.0.0.1", middle_options.network.port = 0, middle_options.network.announce = false, middle_options.network.relay.enabled = true;
       middle_options.network.add_client("viewer", public_key("viewer"));
       attach(middle_options, first.port, keyed ? "robot" : "");
       std::unique_ptr<Context> middle;

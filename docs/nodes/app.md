@@ -1,8 +1,8 @@
 English · [한국어](app_KO.md)
 
-# app — change an App's servers while it runs
+# app — change an App's network while it runs
 
-> **Summary**: Every App with `network.security` on has this node, named `app`. Three services add, remove or move the servers the App connects to, without a restart. Nobody creates it, and it is not in `App::nodes()`.
+> **Summary**: Every App with `network.security` on has this node, named `app`. Its services change the servers the App connects to, their fallbacks and the relay, without a restart. Nobody creates it, and it is not in `App::nodes()`.
 
 ## When to use
 
@@ -14,10 +14,14 @@ English · [한국어](app_KO.md)
 | Service | Request → answer | What it does |
 |---|---|---|
 | `app/add_server` | `ServerRequest` → `TriggerResponse` | connects to one more server. Answers once the connection is made and both keys are proved, or with the reason within 3 s; then nothing is added |
-| `app/remove_server` | same (`public_key` is not looked at) | disconnects and does not reconnect |
-| `app/move_server` | same | connects to the new server first, answers, and then leaves the old one, once what still waits for it has gone out (at most about 12 s, on a slow link). When the new one cannot be reached the App stays where it is. Only with exactly one server |
+| `app/remove_server` | same (`name`, or `host` and `port`) | disconnects and forgets the server. Refused while a `fallback` names it |
+| `app/move_server` | same | connects to the new server first, answers, and then leaves the old one, once what still waits for it has gone out (at most about 12 s, on a slow link). When the new one cannot be reached the App stays where it is. Only when attached to exactly one server. The place keeps its name and `fallback` |
+| `app/connect_server`, `app/disconnect_server` | same (`name`, or `host` and `port`) | attaches to a server the App knows (`network.servers`), and leaves it. The App still knows it |
+| `app/return_server` | same (`name`, or `host` and `port`) | the App moved to a fallback: back to the first server now. When it cannot be reached the App stays where it is |
+| `app/set_fallback` | `FallbackRequest` → `TriggerResponse` | the servers that take over when `server` fails ([fallback](../peer-network.md#when-a-server-fails--fallback)). No `servers`: none any more. Empty `server`: what this App tells the Apps attached to it |
+| `app/set_relay` | `RelayRequest` → `TriggerResponse` | [the relay](../peer-network.md#who-may-talk-to-whom--relay) on or off, with its filter. Replaces all of it |
 
-`srf_msgs/Server_Request`: `host`, `port` and `public_key` (`srf-key:…`) of the server.
+`srf_msgs/Server_Request`: `host`, `port`, `public_key` (`srf-key:…`) and `name` of the server, and `connect` (adding with `false` only notes the address). `srf_msgs/Fallback_Request`: `server`, `servers`, `silent`, `slow_over`, `slow_for`, `next`, `return_after` (seconds; `slow_over` 0: slowness is not watched). `srf_msgs/Relay_Request`: `enabled`, `apps`, `servers`, `all_servers`.
 
 Moving a robot to another server:
 
@@ -41,8 +45,8 @@ sequenceDiagram
 
 - **Who may call**: the Apps in `network.clients`, as for every service. With security off the node does not exist.
 - **Which App**: every App has these names, so choose one with `to`. When several fit, the call is an error with the candidates. Without `to` the nearest App answers.
-- **Until the restart.** app.yaml is not changed: a restarted App connects to the servers written there. After a move the App does not go back to the old server by itself, even if the new one goes away.
-- The other services of the App are answered meanwhile (these three have a thread of their own).
+- **Until the restart.** app.yaml is not changed: a restarted App connects to the servers written there. After a move the App does not go back to the old server by itself, even if the new one goes away (unless it has a `fallback`).
+- The other services of the App are answered meanwhile (these have a thread of their own).
 
 When it fails, `success` is false and `message` says why. The log of the App has the details.
 
@@ -59,6 +63,8 @@ When it fails, `success` is false and `message` says why. The log of the App has
 ```bash
 srf app server move pak 192.168.0.20:9000 srf-key:… --server 192.168.0.10:9000 --config pc.yaml
 srf app server remove pak 192.168.0.20:9000 --server … --config pc.yaml
+srf app fallback pak leader1 leader2 --silent 3 --slow-over 0.2 --slow-for 10 --server … --config pc.yaml
+srf app relay leader1 on --filter-app viz --server … --config pc.yaml
 ```
 
 ```cpp
@@ -67,7 +73,7 @@ const auto answer = context.services().call<msgs::ServerRequest, msgs::TriggerRe
     "app/move_server", {"192.168.0.20", 9000, "srf-key:…"}, srf_engine::net::app_named("pak"));
 ```
 
-Inside the App itself: `context.peer_network()->add_server({"192.168.0.20:9000", "srf-key:…"})`, `remove_server("192.168.0.20:9000")`, `move_server(…)`. They throw with the same reasons, and work with security off too (without a key).
+Inside the App itself: `context.peer_network()->add_server({"192.168.0.20:9000", "srf-key:…"})`, `remove_server("192.168.0.20:9000")`, `move_server(…)`, `connect_server("leader2")`, `disconnect_server(…)`, `set_fallback("leader1", {{{"leader2"}}})`, `set_relay(…)`. They throw with the same reasons, and work with security off too (without a key).
 
 ## Related
 
@@ -76,4 +82,4 @@ Inside the App itself: `context.peer_network()->add_server({"192.168.0.20:9000",
 ## Source
 
 - [`include/srf_engine/nodes/app_node.hpp`](../../include/srf_engine/nodes/app_node.hpp) · [`src/nodes/app_node.cpp`](../../src/nodes/app_node.cpp)
-- [`src/net/net_peer.cpp`](../../src/net/net_peer.cpp) (`add_server` · `remove_server` · `move_server`) · tests [`tests/test_app_node.cpp`](../../tests/test_app_node.cpp)
+- [`src/net/net_peer.cpp`](../../src/net/net_peer.cpp) (`add_server` · `move_over` · `set_fallback` · `renew_relay`) · tests [`tests/test_app_node.cpp`](../../tests/test_app_node.cpp), [`tests/test_fallback.cpp`](../../tests/test_fallback.cpp)

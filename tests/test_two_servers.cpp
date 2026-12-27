@@ -42,7 +42,7 @@ Context::Options app(const std::string& name, bool keyed) {
 }
 Context::Options hub(const std::string& name, bool keyed) {
   auto options = app(name, keyed);
-  options.network.relay = true;
+  options.network.relay.enabled = true;
   return options;
 }
 void attach(Context::Options& options, std::uint16_t port, const std::string& server) { options.network.add_server("127.0.0.1", port, options.network.security_on() ? public_key(server) : ""); }

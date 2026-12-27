@@ -66,6 +66,7 @@ class SlowLink {
   std::uint16_t port = 0;
   std::atomic<bool> hold{false};  // 붙은 채로 아무것도 넘기지 않는다 (전원이 나간 App: 끊긴 것을 TCP 도 아직 모른다)
   std::atomic<bool> refuse{false};
+  std::atomic<int> delay_ms{0};  // 한 덩이마다 이만큼 늦게 넘긴다 (느린 길)
   std::atomic<std::size_t> passed{0};
 
  private:
@@ -81,6 +82,7 @@ class SlowLink {
     for (ssize_t got; open && (got = ::recv(from, buffer.data(), buffer.size(), 0)) > 0;) {
       due = std::max(due, std::chrono::steady_clock::now()) + std::chrono::nanoseconds(static_cast<std::int64_t>(1e9 * static_cast<double>(got) / static_cast<double>(rate_)));
       std::this_thread::sleep_until(due);
+      std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
       while (hold) std::this_thread::sleep_for(std::chrono::milliseconds(5));
       for (ssize_t at = 0, sent; at < got; at += sent)
         if ((sent = ::send(to, buffer.data() + at, static_cast<std::size_t>(got - at), MSG_NOSIGNAL)) <= 0) { open = false; break; }

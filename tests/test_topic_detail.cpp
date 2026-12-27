@@ -20,7 +20,7 @@ Context::Options peer(const std::string& name, std::uint16_t server = 0) {
   options.network.security = false;
   options.network.name = name;
   options.network.announce = false;
-  if (server == 0) options.network.host = "127.0.0.1", options.network.relay = true;
+  if (server == 0) options.network.host = "127.0.0.1", options.network.relay.enabled = true;
   else options.network.servers = {"127.0.0.1:" + std::to_string(server)};
   return options;
 }

@@ -46,7 +46,7 @@ PeerNetworkOptions options(const std::string& name, const std::vector<std::strin
 }
 PeerNetworkOptions hub(const std::string& name) {  // 로봇과 PC 가 만나는 곳
   auto out = options(name, {"robot", "robot2", "pc", "hub_a", "hub_b"});
-  out.relay = true;
+  out.relay.enabled = true;
   return out;
 }
 PeerNetworkOptions with_server(PeerNetworkOptions out, App& server) {

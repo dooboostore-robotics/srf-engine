@@ -14,6 +14,7 @@
 
 namespace srf_engine {
 class Context;
+class Json;
 }
 
 namespace srf_engine::net {
@@ -26,12 +27,50 @@ struct PeerClient {
   std::vector<std::string> public_keys;
 };
 
-// 붙을 서버 하나: 주소 "host:port" 와 그 서버의 공개키. 다른 App 이 거기 있으면 붙지 않는다. security 를 켰으면 꼭 있어야 한다
+// 어느 서버가 안 되면 그 자리에 대신 붙을 서버들 (예비) 과 언제 그럴지
+struct PeerFallback {
+  std::vector<std::string> servers;  // PeerNetworkOptions::servers 의 이름. 차례대로, 끝까지 안 되면 처음의 서버부터 다시
+  struct When {
+    struct Leave {  // 언제 떠나나
+      double silent = 3.0;  // 초: 그 서버의 소식이 (닿지 않거나, 끊겼거나, 답이 없어) 이만큼 없으면. 1 이상
+      struct Slow {
+        double over = 0.0;     // 초: 왕복이 이것을 넘는 채로
+        double lasting = 0.0;  // 초: 이만큼 이어지면 (설정의 for). 재어 보니 덜 걸리는 예비가 있을 때만 옮긴다
+        bool operator==(const Slow&) const = default;
+      };
+      std::optional<Slow> slow;  // 없으면 느린 것은 보지 않는다
+      bool operator==(const Leave&) const = default;
+    } leave;
+    double next = 3.0;  // 초: 언제 다음 서버로 — 하나에 이만큼 붙어 보고 (1 초마다 다시) 안 되면. 1 이상
+    // 초: 언제 제자리로 (설정의 return) — 원래 서버가 이만큼 내내 살아 있으면 (leave.slow 를 적었으면 그 반보다 빨라야 한다). 없으면 옮긴 데에 머문다, return_server 로 시킬 때까지
+    std::optional<double> return_after;
+    bool operator==(const When&) const = default;
+  } when;
+  bool operator==(const PeerFallback&) const = default;
+};
+
+// 아는 서버 하나: 주소 "host:port" 와 그 서버의 공개키. 다른 App 이 거기 있으면 붙지 않는다. security 를 켰으면 꼭 있어야 한다
+//   이름은 이 App 이 부르는 자리의 이름이다 (그 App 의 이름과 달라도 된다. 비면 주소): 예비가 대신 붙어도 자리는 그대로다
 struct PeerServer {
   std::string address;
   std::string public_key;
+  std::string name;
+  bool connect = true;  // 뜰 때 붙는다. false = 주소만 안다 (예비로, 또는 connect_server 로 붙는다). 설정 파일은 connect: true 를 적은 것만 붙는다
+  std::optional<PeerFallback> fallback;
+  PeerServer() = default;
   PeerServer(std::string address_value, std::string public_key_value = {}) : address(std::move(address_value)), public_key(std::move(public_key_value)) {}  // NOLINT(google-explicit-constructor)
   PeerServer(const char* address_value) : address(address_value) {}                                                                                          // NOLINT(google-explicit-constructor)
+};
+
+// 이 App 에 붙은 App 들 사이를 잇는가, 무엇을 (PeerNetworkOptions::relay)
+struct PeerRelay {
+  bool enabled = false;
+  struct Filter {
+    std::vector<std::string> apps;
+    std::vector<std::string> servers;
+    bool all_servers = false;
+    [[nodiscard]] bool any() const { return apps.empty() && servers.empty() && !all_servers; }
+  } filter;
 };
 
 // 바로 붙지 않아도 (중계를 거쳐) 말을 걸 App 하나: 고르는 글 (parse_app) 과 그 App 의 공개키. regex 면 그 이름들을 대는 App 이 모두 이 열쇠의 주인이어야 한다
@@ -59,14 +98,19 @@ struct PeerNetworkOptions {
   // 원격 서비스를 불러 놓고 아무 기척이 없을 때 기다리는 끝 (초). 큰 요청 · 답이 (중계를 거쳐서라도) 가고 있는 동안은 세지 않는다: 그것이 멈춘 뒤부터 센다
   double rpc_timeout_sec = 5.0;
 
-  // 이 App 에 붙은 App 들 사이를 잇는가 (토픽 · 구독 · 서비스 · 액션). 기본 끔 — 잇는 App (srf app run router, 다른 App 이 붙는 viz) 만 켠다.
+  // 이 App 이 안 되면 갈 곳: 이 App 에 붙어 온 App 들에게 알려 준다 (이름은 servers 의 것. 주소와 공개키도 함께 간다). 받은 App 은 자기 설정의 것보다 먼저 쓴다.
+  //   양쪽이 security 를 켰을 때만 받는다: 아무나 보낸 주소로 옮겨 가지 않게
+  std::optional<PeerFallback> fallback;
+
+  // relay: 이 App 에 붙은 App 들 사이를 잇는가 (토픽 · 구독 · 서비스 · 액션). 기본 끔 — 잇는 App (srf app run router, 다른 App 이 붙는 viz) 만 켠다.
   //   끄면 이 App 은 연결된 peer 와만 직접 주고받는다 — 로봇 여러 대가 한 viz 에 붙을 때 viz 가 로봇끼리 명령 (cmd_vel 등) 을 넘기지 않게.
   //   꺼도 App 을 알아보는 정보 (srf/apps: 이름 · id · 토픽 목록 · 연결, 시계 차이) 는 늘 넘긴다 — 명령이 섞이는 것을 막는 것이지 목록을 숨기는 것이 아니다.
-  bool relay = false;
-  // relay 를 켰을 때 이을 App 들 (origin.hpp 의 AppFilter 와 같은 글: "viz" · "viz#e2a643" · "#e2a643" · "/robot.*/"). 비면 모두. 잘못된 글은 뜰 때 std::invalid_argument
+  // filter.apps: 이을 App 들 (origin.hpp 의 AppFilter 와 같은 글: "viz" · "viz#e2a643" · "#e2a643" · "/robot.*/"). 잘못된 글은 뜰 때 std::invalid_argument
+  // filter.servers · all_servers: 이 App 이 붙어 간 서버 (자리의 이름 · 모든 자리). 예비로 바뀌면 그 자리에 지금 있는 App 이다
+  //   apps 와 servers 가 다 비면 모두 잇는다.
   //   보낸 App 이나 받는 App 이 이 목록에 있을 때만 넘긴다: {"viz"} 면 로봇 ↔ viz 는 되고 로봇 ↔ 로봇은 막힌다 (새로 붙은 로봇도).
   //   바로 붙은 이웃이 아니라 처음 보낸 App · 마지막 받는 App 으로 본다 — 중계 App 이 여럿 이어져 있어도 같다. id 는 App 을 다시 켜면 바뀐다.
-  std::vector<std::string> relay_filter;
+  PeerRelay relay;
 
   // 토픽 본문과 서비스의 요청 · 답을 연결 위에서 압축한다 (무손실 — 받는 쪽이 원본 바이트 그대로 풀어 구독자에게 준다). 0 = 끔, 1~ = zstd 레벨. 기본 1: 점 · 화소는 앞손질을 해서 zlib 5 보다 작고 10 배쯤 빠르다.
   //   JPEG 처럼 이미 눌린 것과 작아지지 않는 것은 그대로 보낸다. 끈 쪽과의 연결은 양쪽 다 압축하지 않는다 (hello 의 pack=none). 중계는 눌린 그대로 넘긴다.
@@ -170,6 +214,10 @@ struct ClockOffset {
 // "+1.23 s (±4 ms)" · "-12 ms (±0.3 ms)" · "시뮬 시간"
 [[nodiscard]] std::string to_string(const ClockOffset& clock);
 
+// 자기 소개 (srf/apps) 의 servers 하나 · relay.filter 를 사람이 읽는 글로 (srf app info · viz): "leader1 10.0.0.2:9000 → 10.0.0.3:9000 (leader2)" = 예비로 옮겼다, 괄호는 예비들 · "viz, servers"
+[[nodiscard]] std::string server_text(const Json& server);
+[[nodiscard]] std::string relay_filter_text(const Json& relay);
+
 // seconds 동안 비콘을 모아 돌려준다 (중복 제거). 같은 기계의 앱도 찾는다.
 [[nodiscard]] std::vector<DiscoveredPeer> discover(double seconds = 1.5, std::uint16_t port = 9099);
 
@@ -209,9 +257,16 @@ class PeerNetwork {
   // 켜진 채로 서버를 더하고 · 빼고 · 옮긴다. 실행 중에만이다: 설정 파일은 그대로라 App 을 다시 켜면 돌아간다. 다른 App 이 시키는 문은 nodes::AppNode.
   //   add · move 는 서로 확인하고 붙을 때까지 (3 초까지) 기다린다. 못 붙으면 넣지 않고 까닭을 던진다 (std::exception: 닿지 않음 · 열쇠가 다름 · 받아 주지 않음 · 시간 초과 · 이미 있음 …)
   //   move 는 서버가 하나일 때만: 새 서버에 붙은 뒤에 옛 서버를 끊고, 못 붙으면 옛 서버를 그대로 둔다. 옮긴 뒤 새 서버가 끊겨도 옛 서버로 돌아가지 않는다
+  //   이름이 있는 서버 (설정의 servers): connect = false 로 더하면 주소만 적어 둔다. connect · disconnect 는 적어 둔 것에 붙고 떨어진다 (적어 둔 것은 남는다)
   void add_server(const PeerServer& server);
-  void remove_server(const std::string& address);  // "host:port". 끊고 다시 붙지 않는다
-  void move_server(const PeerServer& server);
+  void remove_server(const std::string& server);  // 이름이나 "host:port". 끊고 다시 붙지 않고, 적어 둔 것도 지운다
+  void move_server(const PeerServer& server);     // 자리의 이름과 예비는 그대로, 주소만 바뀐다
+  void connect_server(const std::string& name);
+  void disconnect_server(const std::string& name);
+  void return_server(const std::string& name);  // 예비로 옮겨 간 자리를 지금 원래 서버로. 못 붙으면 있던 데에 그대로
+  // 그 서버의 예비를 바꾼다 (nullopt = 없앤다). 이름이 비면 이 App 의 것 (PeerNetworkOptions::fallback): 붙어 온 App 들에게 바로 알린다
+  void set_fallback(const std::string& name, const std::optional<PeerFallback>& fallback);
+  void set_relay(const PeerRelay& relay);
   [[nodiscard]] bool security() const;  // PeerNetworkOptions::security
 
   // 네트워크에서 받은 토픽을 로컬로 발행하는 중인지 (재브로드캐스트 방지).

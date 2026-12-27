@@ -651,7 +651,7 @@ SRF_TEST(util_app_config_reads_the_network_keys) {
   std::filesystem::create_directories(root / "secrets");
   const auto own = root / "secrets" / "own.key";
   const std::string mine = srf_engine::net::create_key_file(own.string());
-  const auto app = load("network:\n  key_file: ../secrets/own.key\n  encrypt: false\n  clients:\n    - {name: pc, public_key: \"" + pc + "\"}\n    - name: \"/robot.*/\"\n      public_key:\n        - " + viz + "\n        - \"" + pc + "\"\n  servers:\n    - {host: 10.0.0.2, port: 9100, public_key: \"" + viz + "\"}\n    - host: 10.0.0.3\n  apps:\n    pak: " + viz + "\n    \"#e2a643\": " + pc + "\n");
+  const auto app = load("network:\n  key_file: ../secrets/own.key\n  encrypt: false\n  clients:\n    - {name: pc, public_key: \"" + pc + "\"}\n    - name: \"/robot.*/\"\n      public_key:\n        - " + viz + "\n        - \"" + pc + "\"\n  servers:\n    hub:\n      host: 10.0.0.2\n      port: 9100\n      public_key: \"" + viz + "\"\n      connect: true\n      fallback:\n        servers: [spare]\n        when: {leave: {silent: 5, slow: {over: 0.2, for: 10}}, next: 4, return: 7}\n    spare: {host: 10.0.0.3}\n  fallback: {servers: [spare]}\n  relay:\n    enabled: true\n    filter: {apps: [viz], servers: [hub]}\n  apps:\n    pak: " + viz + "\n    \"#e2a643\": " + pc + "\n");
   srf_engine::net::PeerNetworkOptions options;
   app.add_network(options);
   CHECK(srf_engine::net::public_key_of(options.secret_key) == mine && !options.encrypt);
@@ -659,6 +659,12 @@ SRF_TEST(util_app_config_reads_the_network_keys) {
   CHECK(options.clients.at(1).names == std::vector<std::string>{"/robot.*/"} && options.clients.at(1).public_keys == (std::vector<std::string>{viz, pc}));
   CHECK(options.servers.size() == 2 && options.servers.at(0).address == "10.0.0.2:9100" && options.servers.at(0).public_key == viz);
   CHECK(options.servers.at(1).address == "10.0.0.3:9000" && options.servers.at(1).public_key.empty());
+  CHECK(options.servers.at(0).name == "hub" && options.servers.at(0).connect && options.servers.at(1).name == "spare" && !options.servers.at(1).connect);  // 적은 것만 붙는다
+  const auto& spare = options.servers.at(0).fallback;
+  CHECK(spare && spare->servers == std::vector<std::string>{"spare"} && spare->when.leave.silent == 5.0 && spare->when.leave.slow && spare->when.leave.slow->over == 0.2 && spare->when.leave.slow->lasting == 10.0 && spare->when.return_after == 7.0 && spare->when.next == 4.0);
+  CHECK(options.fallback && options.fallback->when.leave.silent == 3.0 && !options.fallback->when.return_after && !options.fallback->when.leave.slow);
+  CHECK(options.relay.enabled && options.relay.filter.apps == std::vector<std::string>{"viz"} && options.relay.filter.servers == std::vector<std::string>{"hub"});
+  CHECK(!load("configs: {}\n").relay() && load("network:\n  relay: {enabled: false, filter: {servers: true}}\n").relay()->filter.all_servers);
   CHECK(options.apps.size() == 2 && options.apps.at(0).app == "pak" && options.apps.at(0).public_key == viz && options.apps.at(1).app == "#e2a643");
   srf_engine::net::PeerNetworkOptions given;  // 명령줄이 준 것이 먼저다
   given.secret_key = secret_key("given");
@@ -669,6 +675,7 @@ SRF_TEST(util_app_config_reads_the_network_keys) {
   typed.add_server("10.0.0.3", 9000, pc);
   app.add_network(typed);
   CHECK(typed.servers.size() == 2 && typed.servers.at(0).public_key == viz && typed.servers.at(1).public_key == pc);
+  CHECK(typed.servers.at(0).name == "hub" && typed.servers.at(0).fallback && typed.servers.at(1).connect);  // 명령줄이 붙으라고 한 것은 붙는다
   // 보안을 끄고 켜도 적어 둔 것은 남는다. 끄면 열쇠 파일은 읽지 않고, 명령줄이 파일보다 먼저다
   const std::string listed = "\n  key_file: ../secrets/own.key\n  clients: [{name: pc, public_key: \"" + pc + "\"}]\n";
   const auto with = [&](const std::string& security, std::optional<bool> typed_security = {}) {
@@ -719,8 +726,11 @@ SRF_TEST(util_app_config_reads_the_network_keys) {
   const std::string secret = secret_key("pc"), part = secret.substr(15, 12);
   for (const std::string& text : std::vector<std::string>{std::string("token: ") + part, std::string("token_file: ") + part, std::string("client:\n    - {name: pc}"), std::string("clients:"), std::string("security: maybe"), std::string("clients: {pc: ") + part + "}",
                                   std::string("clients:\n    - {name: pc}"), "clients:\n    - {public_key: \"" + pc + "\"}", "clients:\n    - {name: pc, token_file: " + part + "}", "clients:\n    - {name: pc, public_key: " + part + "}",
-                                  "clients:\n    - {name: pc, public_key: \"" + secret + "\"}", std::string("clients:\n    - {name: pc, public_key: []}"), std::string("servers:\n    - {host: a, public_keys: x}"), std::string("servers:\n    - {host: a, public_key: }"),
-                                  "servers:\n    - {host: a, token: " + part + "}", std::string("servers:\n    - {port: 9100}"), std::string("apps:\n    #e2a643: x"), "apps:\n    pak: " + part, "key_file: ../secrets/missing", std::string("encrypt: maybe")}) {
+                                  "clients:\n    - {name: pc, public_key: \"" + secret + "\"}", std::string("clients:\n    - {name: pc, public_key: []}"), std::string("servers:\n    b: {host: a, public_keys: x}"), std::string("servers:\n    b: {host: a, public_key: }"),
+                                  "servers:\n    b: {host: a, token: " + part + "}", std::string("servers:\n    b: {port: 9100}"), std::string("servers:\n    - {host: a}"),
+                                  std::string("servers:\n    b: {host: a, connect: yes please}"), std::string("servers:\n    b: {host: a, fallback: {servers: [c]}}"), std::string("servers:\n    b: {host: a, fallback: {servers: [b], wen: {}}}"),
+                                  std::string("servers:\n    b: {host: a, fallback: {servers: [b], when: {leave: {silent: soon}}}}"), std::string("servers:\n    b: {host: a, fallback: {servers: [b], when: {leave: {slow: {over: 1}}}}}"), std::string("fallback: {servers: []}"), std::string("servers:\n    b: {host: a, fallback: {servers: [c], when: {next: {for: 3}}}}\n    c: {host: a}"), std::string("servers:\n    b: {host: a, fallback: {servers: [c], when: {return: true}}}\n    c: {host: a}"), std::string("servers:\n    b: {host: a, fallback: {servers: [c], when: {silent: 3}}}\n    c: {host: a}"),
+                                  std::string("relay: true"), std::string("relay: {filter: {apps: [a]}}"), std::string("relay: {enabled: true, filter: {servers: [a]}}"), std::string("relay: {enabled: true, filter: {apps: []}}"), std::string("apps:\n    #e2a643: x"), "apps:\n    pak: " + part, "key_file: ../secrets/missing", std::string("encrypt: maybe")}) {
     const auto why = reason("network:\n  " + text + "\n");
     if (why.empty()) std::printf("받아들였다: %s\n", text.substr(0, 40).c_str());
     CHECK(!why.empty() && why.find(part) == std::string::npos);

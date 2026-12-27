@@ -80,7 +80,7 @@ flowchart LR
 
 | 노드 | 기본 이름 | 요약 |
 |---|---|---|
-| [app](app_KO.md) | `app` | `network.security`가 켜진 모든 App에 있고 `App`이 스스로 만든다: `app/add_server`, `app/remove_server`, `app/move_server`로 돌고 있는 동안 붙는 server를 바꾼다 |
+| [app](app_KO.md) | `app` | `network.security`가 켜진 모든 App에 있고 `App`이 스스로 만든다: `app/add_server`, `app/remove_server`, `app/move_server` …로 돌고 있는 동안 서버와 그 예비, 중계를 바꾼다 |
 
 ### 작업
 

@@ -317,7 +317,7 @@ Context::Options router() {
   PeerClient all{{"/.*/"}, {}};  // 붙는 것은 모두 되고, 누구의 명령을 받을지는 로봇의 목록이 정한다
   for (const char* who : {"robot", "viz", "wide", "late", "stranger", "thief", "second", "pc", "phone", "forger"}) all.public_keys.push_back(public_key(who));
   options.network.clients = {all};
-  options.network.relay = true;
+  options.network.relay.enabled = true;
   return options;
 }
 Context::Options knowing(Context::Options options, const std::string& name) {
@@ -1251,7 +1251,7 @@ SRF_TEST(robots_and_a_viewer_meet_at_a_router_with_a_list) {
   codec.decode_goal = codec.decode_feedback = codec.decode_result = decode;
   register_action_codec(std::move(codec));
   auto center = router();
-  center.network.relay_filter = {"viz"};
+  center.network.relay.filter.apps = {"viz"};
   Context hub(listing(center, {line("/robot.*/", {"robot1", "robot2"}), line("viz", {"viz", "tablet viz"})}));
   const auto robot = [&](const std::string& name, const std::vector<std::string>& whose) { return listing(to_server(name, port(hub), "router"), {line("viz", whose)}); };
   Robot one(robot("robot1", {"viz", "tablet viz"})), two(robot("robot2", {"viz"}));
@@ -1291,7 +1291,7 @@ namespace {
 Context::Options unlocked(const std::string& name, const std::vector<std::uint16_t>& servers = {}) {
   Context::Options options;
   options.network.security = false;
-  options.network.name = name, options.network.host = "127.0.0.1", options.network.announce = false, options.network.relay = true;
+  options.network.name = name, options.network.host = "127.0.0.1", options.network.announce = false, options.network.relay.enabled = true;
   for (const auto at : servers) options.network.add_server("127.0.0.1", at);
   return options;
 }

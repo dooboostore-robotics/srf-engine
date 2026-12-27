@@ -58,7 +58,7 @@ Context::Options peer(const std::string& name, std::vector<std::uint16_t> server
   out.network.security = false;
   out.network.name = name;
   out.network.announce = false;
-  if (servers.empty()) out.network.host = "127.0.0.1", out.network.relay = true;
+  if (servers.empty()) out.network.host = "127.0.0.1", out.network.relay.enabled = true;
   for (const auto port : servers) out.network.servers.push_back("127.0.0.1:" + std::to_string(port));
   out.time_source = std::move(time);
   return out;
