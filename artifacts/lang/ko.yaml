@@ -65,6 +65,7 @@ translation:
   "srf-engine.parameter.the_type_differs_from_the": "%s.%s: 타입이 기본값과 다르다"
   "srf-engine.parameter.this_parameter_was_never_declared": "선언하지 않은 Parameter 를 썼다"
   "srf-engine.parameter_rpc.the_parametervalue_has_no_type": "ParameterValue 의 type 이 비었다"
+  "srf-engine.plugin.unknown": "없는 플러그인: %s"
   "srf-engine.service.no_server_for_service": "서비스 '%s' 를 여는 곳이 없다"
   "srf-engine.service.the_serviceregistry_has_shut_down": "ServiceRegistry 가 종료됐다"
   "srf-engine.session.a_name_is_empty": "%s: 이름이 비었다"

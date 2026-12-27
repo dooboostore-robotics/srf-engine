@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `srf_engine/plugin.hpp`: `Plugin`, `PluginRegistry<T>` and `PluginSlot<T>` (list and switch plugins while a node runs), the common base of the plugins of srf-nav, srf-manipulation, srf-control and srf-cartographer ([docs/plugins.md](docs/plugins.md)).
 - `fallback`: servers that take the place of one that is silent or slow, per server in app.yaml, and going back when the first one is up again (`return`). A server can hand its own list to the Apps attached to it (`network.fallback`, only with security on). `network.relay` in app.yaml, with a filter for "my servers" that still fits after a fallback. All of it changes while running: `connect_server`, `disconnect_server`, `return_server`, `set_fallback`, `set_relay` of `PeerNetwork` and the services `app/…` ([docs](docs/peer-network.md#when-a-server-fails--fallback)).
 - Texts in the language of the system: `srf_engine/util/i18n.hpp` (`tr`, `text`, `Error`), keys in the source and one YAML file per language in `artifacts/lang/` of each repository (`srf_engine_translations()`), and `tools/check_translations.py`. Logs and `rosout` are English ([docs](docs/translations.md)).
 - Mistakes in configuration files are told in English or Korean, with the file, the value and the nearest known name ("mas: unknown field, did you mean mass?"). `ConfigNode::fail` takes a printf format, or an error of another place.

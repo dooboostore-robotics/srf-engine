@@ -124,6 +124,7 @@ if(SRF_BUILD_TESTS)
     tests/test_cloud_io.cpp
     tests/test_timers.cpp
     tests/test_parameters.cpp
+    tests/test_plugin.cpp
     tests/test_urdf.cpp
     tests/test_nodes.cpp
     tests/test_util.cpp

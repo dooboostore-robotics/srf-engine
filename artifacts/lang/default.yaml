@@ -65,6 +65,7 @@ translation:
   "srf-engine.parameter.the_type_differs_from_the": "%s.%s: the type differs from the default"
   "srf-engine.parameter.this_parameter_was_never_declared": "this Parameter was never declared"
   "srf-engine.parameter_rpc.the_parametervalue_has_no_type": "the ParameterValue has no type"
+  "srf-engine.plugin.unknown": "unknown plugin: %s"
   "srf-engine.service.no_server_for_service": "no server for service '%s'"
   "srf-engine.service.the_serviceregistry_has_shut_down": "the ServiceRegistry has shut down"
   "srf-engine.session.a_name_is_empty": "%s: a name is empty"
