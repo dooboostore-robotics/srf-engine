@@ -143,8 +143,8 @@ SRF_TEST(fallback_returns_when_the_first_server_is_back) {
     std::this_thread::sleep_for(6s);
     CHECK(attached(l2) == (Names{"r1", "viz"}));
   }
+  const auto up = std::chrono::steady_clock::now();  // 켜기 앞에서 잰다: 문은 App 이 다 만들어지기 전에 열린다
   l1 = std::make_unique<App>(nullptr, again);
-  const auto up = std::chrono::steady_clock::now();
   CHECK(eventually([&] { return attached(*l1) == Names{"r1"}; }));
   CHECK(std::chrono::steady_clock::now() - up > 2500ms);  // 살아나자마자 가지 않는다
   CHECK(eventually([&] { return attached(l2) == Names{"viz"}; }));

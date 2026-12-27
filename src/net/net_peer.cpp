@@ -162,6 +162,12 @@ struct ReceiveGuard {
 std::string endpoint_text(const std::string& host, std::uint16_t port) {
   return host + ":" + std::to_string(port);
 }
+// inet_ntoa 는 macOS 에서 모든 스레드가 버퍼 하나를 같이 써서 글자가 섞인다
+std::string host_text(const in_addr& address) {
+  char out[INET_ADDRSTRLEN] = {};
+  (void)::inet_ntop(AF_INET, &address, out, sizeof(out));
+  return out;
+}
 
 bool parse_endpoint(const std::string& text, std::string& host, std::uint16_t& port) {
   const std::size_t colon = text.rfind(':');
@@ -1162,7 +1168,7 @@ struct PeerNetwork::Impl {
       }
       {
         std::lock_guard<std::mutex> lock(peers_mutex);
-        const std::string host = std::string(::inet_ntoa(address.sin_addr)) + ":";
+        const std::string host = host_text(address.sin_addr) + ":";
         std::size_t pending = 0, from_host = 0;
         for (const auto& p : peers)
           if (p && p->alive.load() && !p->ready.load()) ++pending, from_host += p->endpoint.rfind(host, 0) == 0;
@@ -1176,7 +1182,7 @@ struct PeerNetwork::Impl {
         const int send_buffer = static_cast<int>(options.socket_send_buffer);
         (void)::setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &send_buffer, sizeof(send_buffer));
       }
-      auto peer = std::make_shared<Peer>(*this, fd, endpoint_text(::inet_ntoa(address.sin_addr), ntohs(address.sin_port)), options.security_on());
+      auto peer = std::make_shared<Peer>(*this, fd, endpoint_text(host_text(address.sin_addr), ntohs(address.sin_port)), options.security_on());
       peer->inbound = true;
       add_peer(peer);
       send_hello(*peer);  // start 보다 먼저 큐에: 읽기 스레드가 상대 hello 를 먼저 처리하면 내 hello 앞에 다른 프레임이 나가 거절된다
@@ -4429,7 +4435,7 @@ std::vector<DiscoveredPeer> discover(double seconds, std::uint16_t port) {
       continue;
     }
     DiscoveredPeer peer;
-    peer.host = ::inet_ntoa(from.sin_addr);
+    peer.host = host_text(from.sin_addr);
     for (const auto& line : split_lines(text)) {
       const auto eq = line.find('=');
       if (eq == std::string::npos) {

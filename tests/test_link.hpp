@@ -80,7 +80,8 @@ class SlowLink {
     auto due = std::chrono::steady_clock::now();
     bool open = true;
     for (ssize_t got; open && (got = ::recv(from, buffer.data(), buffer.size(), 0)) > 0;) {
-      due = std::max(due, std::chrono::steady_clock::now()) + std::chrono::nanoseconds(static_cast<std::int64_t>(1e9 * static_cast<double>(got) / static_cast<double>(rate_)));
+      // 늦게 깨어난 만큼은 다음 덩이들이 따라잡는다 (바쁜 컴퓨터의 5 ms 잠은 100 ms 도 된다): 안 그러면 적은 속도보다 훨씬 느린 길이 된다
+      due = std::max(due, std::chrono::steady_clock::now() - std::chrono::milliseconds(200)) + std::chrono::nanoseconds(static_cast<std::int64_t>(1e9 * static_cast<double>(got) / static_cast<double>(rate_)));
       std::this_thread::sleep_until(due);
       std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
       while (hold) std::this_thread::sleep_for(std::chrono::milliseconds(5));
