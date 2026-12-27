@@ -44,7 +44,7 @@ def table(path, problems):
             if key in out:
                 problems.append(f"{path.name}:{number}: the same key twice: {key}")
             out[key] = json.loads(row[2])
-        elif not (line == "extends: default.yaml" and path.name != "default.yaml"):
+        elif not (line == "extends: ./default.yaml" and path.name != "default.yaml"):
             problems.append(f'{path.name}:{number}: not a line of the form   "key": "text"')
     return out
 

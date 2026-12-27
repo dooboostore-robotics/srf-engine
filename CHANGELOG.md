@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Breaking
+
+- Paths in settings files: `./x` and `../x` start at the file, a bare `x/y` starts at the base folder. The base folder is given to `AppConfig::load(path, base)`, or written as `base:` in `app.yaml`, or else is the folder that holds `configs/`. Before, a bare path started at the file: write `./` in front of it. `AppConfig::paths()` / `yaml::Paths` carry `packages` and `base`; `yaml::load`, `yaml::resolve_path`, `load_config_file` (`ConfigFileOptions::paths`, the field names moved to `path_fields`) and `portable_path` take it.
+
 ### Added
 
 - Texts in the language of the system: `srf_engine/util/i18n.hpp` (`tr`, `text`, `Error`), keys in the source and one YAML file per language in `artifacts/lang/` of each repository (`srf_engine_translations()`), and `tools/check_translations.py`. Logs and `rosout` are English ([docs](docs/translations.md)).
@@ -87,6 +91,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- macOS: publishing waited for a peer that read slowly. The system ignores `MSG_DONTWAIT` when sending; such a frame now goes to the queue at once, as on Linux.
+- macOS: of several programs looking for apps at once, one alone found an app open only to this PC (`host: 127.0.0.1`).
 - An error of `srf_engine::http` no longer shows the user, password and query of the address: it goes into service answers, action results and status topics. `http::shown_url` gives the address to show or log.
 - An App with more than ten nodes that left could stay STALE in the diagnostics of the others: `diagnostics` now has a depth of 1000 (`QOS_DIAGNOSTICS`), since the depth counts per topic and App, not per node.
 - The value of a text parameter whose name contains token, key, password or secret is `<hidden>` in `diagnostics`, in `parameter_events` and in error texts. Both topics go to every connected App.

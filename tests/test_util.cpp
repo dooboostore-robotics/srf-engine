@@ -183,7 +183,7 @@ extends: package://demo/room.yaml   # 물려받는 것
 gravity: 9.80   # m/s²
 objects:
   # 콜라 캔
-  can_1: {extends: can.yaml, pose: {x: 1.0, y: 0.50}}  # 식탁 위
+  can_1: {extends: ./can.yaml, pose: {x: 1.0, y: 0.50}}  # 식탁 위
   desk:
     mass: 12.0       # 어림
     # 서랍 둘
@@ -241,11 +241,11 @@ SRF_TEST(util_yaml_update_touches_only_the_changed_lines) {
     return changed(text, out);
   };
   CHECK_EQ(std::string("-gravity: 9.80   # m/s²\n+gravity: 1.62   # m/s²\n"), diff([](auto& v) { v["gravity"] = 1.62; }));
-  CHECK_EQ(std::string("-  can_1: {extends: can.yaml, pose: {x: 1.0, y: 0.50}}  # 식탁 위\n+  can_1: {extends: can.yaml, pose: {x: 2.5, y: 0.50}}  # 식탁 위\n"), diff([](auto& v) { v["objects"]["can_1"]["pose"]["x"] = 2.5; }));
-  CHECK_EQ(std::string("-  can_1: {extends: can.yaml, pose: {x: 1.0, y: 0.50}}  # 식탁 위\n+  can_1: {extends: can.yaml, pose: {x: 1.0, y: 0.50, yaw: 1}, mass: 0.3}  # 식탁 위\n"),
+  CHECK_EQ(std::string("-  can_1: {extends: ./can.yaml, pose: {x: 1.0, y: 0.50}}  # 식탁 위\n+  can_1: {extends: ./can.yaml, pose: {x: 2.5, y: 0.50}}  # 식탁 위\n"), diff([](auto& v) { v["objects"]["can_1"]["pose"]["x"] = 2.5; }));
+  CHECK_EQ(std::string("-  can_1: {extends: ./can.yaml, pose: {x: 1.0, y: 0.50}}  # 식탁 위\n+  can_1: {extends: ./can.yaml, pose: {x: 1.0, y: 0.50, yaw: 1}, mass: 0.3}  # 식탁 위\n"),
            diff([](auto& v) { v["objects"]["can_1"]["pose"]["yaw"] = 1, v["objects"]["can_1"]["mass"] = 0.3; }));
-  CHECK_EQ(std::string("-  can_1: {extends: can.yaml, pose: {x: 1.0, y: 0.50}}  # 식탁 위\n+  can_1: {pose: {x: 1.0, y: 0.50}}  # 식탁 위\n"), diff([](auto& v) { v["objects"]["can_1"] = without(v["objects"]["can_1"], "extends"); }));
-  CHECK_EQ(std::string("-  can_1: {extends: can.yaml, pose: {x: 1.0, y: 0.50}}  # 식탁 위\n+  can_1: {extends: can.yaml, yaw: 2}  # 식탁 위\n"),  // 뒤쪽을 빼고 새로 넣기
+  CHECK_EQ(std::string("-  can_1: {extends: ./can.yaml, pose: {x: 1.0, y: 0.50}}  # 식탁 위\n+  can_1: {pose: {x: 1.0, y: 0.50}}  # 식탁 위\n"), diff([](auto& v) { v["objects"]["can_1"] = without(v["objects"]["can_1"], "extends"); }));
+  CHECK_EQ(std::string("-  can_1: {extends: ./can.yaml, pose: {x: 1.0, y: 0.50}}  # 식탁 위\n+  can_1: {extends: ./can.yaml, yaw: 2}  # 식탁 위\n"),  // 뒤쪽을 빼고 새로 넣기
            diff([](auto& v) { v["objects"]["can_1"] = without(v["objects"]["can_1"], "pose"), v["objects"]["can_1"]["yaw"] = 2; }));
   CHECK_EQ(std::string("-        mass: 2      # 아래가 무겁다\n+        mass: 3      # 아래가 무겁다\n"), diff([](auto& v) { v["objects"]["desk"]["objects"]["bottom"]["mass"] = 3; }));
   CHECK_EQ(std::string("+        friction: 0.4\n"), diff([](auto& v) { v["objects"]["desk"]["objects"]["bottom"]["friction"] = 0.4; }));
@@ -398,7 +398,7 @@ void put(const std::filesystem::path& path, const std::string& text) {
 SRF_TEST(util_yaml_extends_chain_and_deep_merge) {
   const auto dir = yaml_dir("chain");
   put(dir / "base" / "root.yaml", "a: 1\nlist: [1, 2, 3]\nnested: {x: 1, y: 2, deep: {k: base}}\n");
-  put(dir / "base" / "mid.yaml", "extends: root.yaml\nb: 2\nnested: {y: 20}\n");  // root 는 mid 기준 상대 경로
+  put(dir / "base" / "mid.yaml", "extends: ./root.yaml\nb: 2\nnested: {y: 20}\n");  // root 는 mid 기준 상대 경로
   put(dir / "robot" / "child.yaml", "extends: ../base/mid.yaml\nlist: [9]\nnested: {deep: {k: child}}\n");
   const auto doc = srf_engine::yaml::load((dir / "robot" / "child.yaml").string());
   CHECK(!doc.contains("extends"));
@@ -413,8 +413,8 @@ SRF_TEST(util_yaml_extends_chain_and_deep_merge) {
 
 SRF_TEST(util_yaml_extends_inside_a_map) {
   const auto dir = yaml_dir("inside");
-  put(dir / "objects" / "can.yaml", "kind: can\nmass: 1\nmesh: can.stl\n");
-  put(dir / "objects" / "crushed.yaml", "extends: can.yaml\ncrushed: true\n");
+  put(dir / "objects" / "can.yaml", "kind: can\nmass: 1\nmesh: ./can.stl\n");
+  put(dir / "objects" / "crushed.yaml", "extends: ./can.yaml\ncrushed: true\n");
   put(dir / "worlds" / "a.yaml", "objects:\n  can_1: {extends: ../objects/can.yaml, x: 1}\n  can_2: {extends: ../objects/can.yaml, x: 2}\n");
   put(dir / "other" / "b.yaml", "extends: ../worlds/a.yaml\nobjects:\n  can_1: {x: 5}\n  can_2: null\n  can_3: {extends: ../objects/crushed.yaml, mass: 3}\nitems:\n  - {extends: ../objects/can.yaml, x: 9}\n");
   std::vector<std::string> files;
@@ -440,10 +440,10 @@ SRF_TEST(util_yaml_extends_inside_a_map) {
     }
     return std::string();
   };
-  const std::string missing = message("missing.yaml", "objects:\n  a: {extends: objects/nope.yaml}\n");
+  const std::string missing = message("missing.yaml", "objects:\n  a: {extends: ./objects/nope.yaml}\n");
   CHECK(missing.find("missing.yaml → ") != std::string::npos && missing.find("nope.yaml") != std::string::npos);
-  put(dir / "loop.yaml", "inner: {extends: cycle.yaml}\n");
-  const std::string cycle = message("cycle.yaml", "a: {extends: loop.yaml}\n");
+  put(dir / "loop.yaml", "inner: {extends: ./cycle.yaml}\n");
+  const std::string cycle = message("cycle.yaml", "a: {extends: ./loop.yaml}\n");
   CHECK(cycle.find("in a circle") != std::string::npos && cycle.find("loop.yaml → ") != std::string::npos);
   CHECK(message("wrong.yaml", "a: {extends: 3}\n").find("extends takes a path") != std::string::npos);
   // package:// 는 넘긴 표로 푼다. 모르는 이름이면 파일 · 줄 · 아는 이름을 말한다
@@ -462,15 +462,47 @@ SRF_TEST(util_yaml_extends_inside_a_map) {
   CHECK_EQ(std::string("string"), srf_engine::yaml::load((dir / "schema.yaml").string())["properties"]["extends"]["type"].as_string());
 }
 
+SRF_TEST(a_path_without_a_dot_starts_at_the_base) {
+  using srf_engine::yaml::resolve_path;
+  const auto dir = std::filesystem::weakly_canonical(std::filesystem::temp_directory_path()) / "srf_test_base";
+  std::filesystem::remove_all(dir);
+  const auto file = [&](const std::string& name) {
+    std::filesystem::create_directories((dir / name).parent_path());
+    std::ofstream(dir / name) << "a: 1\n";
+    return (dir / name).string();
+  };
+  const std::string app = file("ws/configs/app.yaml"), robot = file("ws/configs/robots/pak.yaml"), near = file("ws/configs/robots/near.yaml"), top = file("ws/meshes/a.yaml"), other = file("lib/objects/can.yaml");
+  const std::string ws = (dir / "ws").string(), lib = (dir / "lib").string();
+  CHECK_EQ(near, resolve_path("./near.yaml", robot, {}));
+  CHECK_EQ(app, resolve_path("../app.yaml", robot, {}));
+  CHECK_EQ(top, resolve_path("meshes/a.yaml", robot, {}));  // 아무도 안 정하면 프로젝트 폴더
+  CHECK_EQ((dir / "x.yaml").string(), resolve_path("x.yaml", robot, {{}, dir.string()}));
+  CHECK_EQ(ws + "/x.yaml", resolve_path("x.yaml", robot, {{{"all", dir.string()}}, ws}));   // 우리 프로젝트를 품은 package
+  CHECK_EQ(lib + "/x.yaml", resolve_path("x.yaml", other, {{{"lib", lib}}, ws}));  // 남의 package 안의 파일
+  std::string why;
+  try { (void)resolve_path("near.yaml", robot, {}); } catch (const std::exception& error) { why = error.what(); }
+  CHECK(why.find("write ./near.yaml") != std::string::npos);
+
+  std::ofstream(app) << "packages: {tools: meshes}\nconfigs: {one: meshes/a.yaml, two: ./robots/pak.yaml}\n";
+  const auto config = srf_engine::AppConfig::load(app);
+  CHECK_EQ(1, (*config.config("one"))["a"].as_int(0));
+  CHECK_EQ(1, (*config.config("two"))["a"].as_int(0));
+  CHECK_EQ(ws + "/meshes", config.packages().at("tools"));
+  std::ofstream(app) << "base: ../../lib\nconfigs: {one: objects/can.yaml}\n";
+  CHECK_EQ(1, (*srf_engine::AppConfig::load(app).config("one"))["a"].as_int(0));
+  CHECK_EQ(lib, srf_engine::AppConfig::load(app).paths().base);
+  CHECK_EQ(ws, srf_engine::AppConfig::load(app, ws).paths().base);  // 프로그램이 준 것이 먼저
+}
+
 SRF_TEST(util_config_file_knows_where_values_come_from) {
   const auto dir = yaml_dir("config");
-  put(dir / "objects" / "can.yaml", "mass: 1\nmesh: can.stl\nfriction: 0.3\n");
-  put(dir / "objects" / "crushed.yaml", "extends: can.yaml\nfriction: 0.5\n");
-  put(dir / "a.yaml", "objects:\n  can_1: {extends: objects/crushed.yaml, pose: {x: 1}}\n  can_2: {extends: objects/can.yaml}\n");
+  put(dir / "objects" / "can.yaml", "mass: 1\nmesh: ./can.stl\nfriction: 0.3\n");
+  put(dir / "objects" / "crushed.yaml", "extends: ./can.yaml\nfriction: 0.5\n");
+  put(dir / "a.yaml", "objects:\n  can_1: {extends: ./objects/crushed.yaml, pose: {x: 1}}\n  can_2: {extends: ./objects/can.yaml}\n");
   put(dir / "far" / "b.yaml", "extends: ../a.yaml\nobjects:\n  can_1: {pose: {x: 2}}\n  can_2: null\n");
   srf_engine::ConfigFileOptions options;
-  options.packages = {{"things", (dir / "objects").string()}};
-  options.paths = {"mesh"};
+  options.paths.packages = {{"things", (dir / "objects").string()}};
+  options.path_fields = {"mesh"};
   options.removable = {"objects"};
   const auto root = srf_engine::load_config_file((dir / "far" / "b.yaml").string(), options);
   const auto objects = root.map("objects").maps();
@@ -483,7 +515,7 @@ SRF_TEST(util_config_file_knows_where_values_come_from) {
   CHECK_EQ(2u, can.inherited().size());
   CHECK_EQ(std::string("crushed.yaml"), name(can.inherited().back()));
   CHECK_EQ((dir / "objects" / "can.stl").string(), *can.text("mesh"));  // 다른 폴더의 파일이 물려받아도 적은 파일 기준
-  put(dir / "same.yaml", "extends: a.yaml\n");
+  put(dir / "same.yaml", "extends: ./a.yaml\n");
   CHECK_EQ(2u, srf_engine::load_config_file((dir / "same.yaml").string(), options).map("objects").maps().size());  // 아무것도 안 고친 파일
   const auto message = [&](const std::string& text, auto use) {
     put(dir / "bad.yaml", text);
@@ -497,8 +529,8 @@ SRF_TEST(util_config_file_knows_where_values_come_from) {
   const auto nothing = [](const srf_engine::ConfigNode&) {};
   CHECK(message("objects:\n  chair: null\n", nothing).find("objects.chair") != std::string::npos);
   put(dir / "desk.yaml", "objects:\n  drawer: {mass: 1}\n");
-  CHECK(message("objects:\n  a: {extends: desk.yaml, objects: {drawr: null}}\n", nothing).find("objects.a.objects.drawr") != std::string::npos);  // 안쪽도
-  CHECK_EQ(std::string(), message("objects:\n  a: {extends: desk.yaml, objects: {drawer: null}}\n", nothing));
+  CHECK(message("objects:\n  a: {extends: ./desk.yaml, objects: {drawr: null}}\n", nothing).find("objects.a.objects.drawr") != std::string::npos);  // 안쪽도
+  CHECK_EQ(std::string(), message("objects:\n  a: {extends: ./desk.yaml, objects: {drawer: null}}\n", nothing));
   CHECK(message("mesh: /tmp/can.stl\n", nothing).find("absolute paths") != std::string::npos);
   CHECK(message("extends: /tmp/can.yaml\n", nothing).find("absolute paths") != std::string::npos);
   CHECK(message("mesh: package://nope/can.stl\n", nothing).find(".yaml:1:") != std::string::npos);
@@ -516,8 +548,8 @@ SRF_TEST(util_config_file_knows_where_values_come_from) {
   CHECK_EQ(std::string("mass"), srf_engine::strings::closest("mas", {"shape", "mass"}));
   CHECK_EQ(std::string(), srf_engine::strings::closest("colour_of_it", {"shape", "mass"}));
   CHECK(message("mass: heavy\n", [](const srf_engine::ConfigNode& node) { (void)node.number("mass"); }).find("takes a number") != std::string::npos);
-  CHECK_EQ(std::string("package://things/can.stl"), srf_engine::portable_path((dir / "objects" / "can.stl").string(), (dir / "far" / "b.yaml").string(), options.packages));
-  CHECK_EQ(std::string("../a.yaml"), srf_engine::portable_path((dir / "a.yaml").string(), (dir / "far" / "b.yaml").string(), options.packages));
+  CHECK_EQ(std::string("package://things/can.stl"), srf_engine::portable_path((dir / "objects" / "can.stl").string(), (dir / "far" / "b.yaml").string(), options.paths));
+  CHECK_EQ(std::string("../a.yaml"), srf_engine::portable_path((dir / "a.yaml").string(), (dir / "far" / "b.yaml").string(), options.paths));
   // 차이를 밑 위에 합치면 지금 것이 된다
   const auto base = srf_engine::yaml::parse("a: 1\nb: {c: 2, d: 3}\ne: [1, 2]\n"), now = srf_engine::yaml::parse("a: 1\nb: {c: 5}\nf: 7\n");
   CHECK_EQ(srf_engine::yaml::parse("b: {c: 5, d: null}\nf: 7\ne: null\n").dump(), srf_engine::config_changes(base, now).dump());
@@ -526,15 +558,15 @@ SRF_TEST(util_config_file_knows_where_values_come_from) {
 // 저장하지 않은 글로 읽기 · 디스크의 파일을 고쳐 쓰기
 SRF_TEST(util_config_reads_unsaved_texts_and_saves_in_place) {
   const auto dir = yaml_dir("texts");
-  put(dir / "can.yaml", "mass: 1   # 어림\nmesh: can.obj\n");
-  put(dir / "room.yaml", "extends: can.yaml\nx: 1\n");
+  put(dir / "can.yaml", "mass: 1   # 어림\nmesh: ./can.obj\n");
+  put(dir / "room.yaml", "extends: ./can.yaml\nx: 1\n");
   srf_engine::ConfigFileOptions options;
-  options.paths = {"mesh"};
+  options.path_fields = {"mesh"};
   const auto mass = [&] { return srf_engine::load_config_file((dir / "room.yaml").string(), options).number("mass").value(); };
   CHECK_EQ(1.0, mass());
-  options.texts[(dir / "far" / ".." / "can.yaml").string()] = "mass: 5\nmesh: can.obj\n";  // 물려받는 파일 · 다르게 적은 경로
+  options.texts[(dir / "far" / ".." / "can.yaml").string()] = "mass: 5\nmesh: ./can.obj\n";  // 물려받는 파일 · 다르게 적은 경로
   CHECK_EQ(5.0, mass());
-  options.texts[(dir / "new.yaml").string()] = "extends: can.yaml\n";  // 디스크에 아직 없는 파일
+  options.texts[(dir / "new.yaml").string()] = "extends: ./can.yaml\n";  // 디스크에 아직 없는 파일
   const auto unsaved = srf_engine::load_config_file((dir / "new.yaml").string(), options);
   CHECK_EQ(5.0, unsaved.number("mass").value());
   CHECK_EQ((dir / "can.obj").string(), unsaved.text("mesh").value());
@@ -550,10 +582,10 @@ SRF_TEST(util_config_reads_unsaved_texts_and_saves_in_place) {
   CHECK(before == std::filesystem::last_write_time(path));  // 같은 값이면 안 쓴다
   value["mass"] = 2;
   srf_engine::yaml::save_update(value, path, path);
-  CHECK_EQ(std::string("mass: 2   # 어림\nmesh: can.obj\n"), text());
+  CHECK_EQ(std::string("mass: 2   # 어림\nmesh: ./can.obj\n"), text());
   value["mass"] = std::nan("");
   CHECK_THROWS_AS(srf_engine::yaml::save_update(value, path, path), std::runtime_error);
-  CHECK_EQ(std::string("mass: 2   # 어림\nmesh: can.obj\n"), text());  // 못 쓰면 그대로
+  CHECK_EQ(std::string("mass: 2   # 어림\nmesh: ./can.obj\n"), text());  // 못 쓰면 그대로
   // 다른 이름으로: 연 글의 주석이 가고, 덮이는 파일의 것은 안 남는다
   const auto other = (dir / "other.yaml").string();
   put(other, "mass: 7   # 남의 설명\n");
@@ -561,21 +593,21 @@ SRF_TEST(util_config_reads_unsaved_texts_and_saves_in_place) {
   srf_engine::yaml::save_update(value, other, path);
   std::stringstream copied;
   copied << std::ifstream(other).rdbuf();
-  CHECK_EQ(std::string("mass: 3   # 어림\nmesh: can.obj\n"), copied.str());
-  CHECK_EQ(std::string("mass: 2   # 어림\nmesh: can.obj\n"), text());
+  CHECK_EQ(std::string("mass: 3   # 어림\nmesh: ./can.obj\n"), copied.str());
+  CHECK_EQ(std::string("mass: 2   # 어림\nmesh: ./can.obj\n"), text());
 }
 
 SRF_TEST(util_yaml_extends_list_and_cycle) {
   const auto dir = yaml_dir("list");
   put(dir / "a.yaml", "v: a\nonly_a: 1\n");
   put(dir / "b.yaml", "v: b\nonly_b: 2\n");
-  put(dir / "c.yaml", "extends: [a.yaml, b.yaml]\nown: 3\n");
+  put(dir / "c.yaml", "extends: [./a.yaml, ./b.yaml]\nown: 3\n");
   const auto doc = srf_engine::yaml::load((dir / "c.yaml").string());
   CHECK_EQ(std::string("b"), doc["v"].as_string());  // 뒤 부모가 이긴다
   CHECK_EQ(1, doc["only_a"].as_int());
   CHECK_EQ(2, doc["only_b"].as_int());
   CHECK_EQ(3, doc["own"].as_int());
-  put(dir / "x.yaml", "extends: y.yaml\n");
+  put(dir / "x.yaml", "extends: ./y.yaml\n");
   put(dir / "y.yaml", "extends: ./x.yaml\n");
   std::string message;
   try {
@@ -592,7 +624,7 @@ SRF_TEST(util_yaml_extends_list_and_cycle) {
 SRF_TEST(util_app_config_lists_config_files) {
   const auto root = yaml_dir("app");
   put(root / "base" / "camera.yaml", "width: 424\nserial: \"base\"\n");
-  put(root / "robot" / "configs" / "app.yaml", "configs:\n  camera: camera.yaml\n  broken: missing.yaml\npackages:\n  demo: ../desc\n  abs: /opt/abs\n");
+  put(root / "robot" / "configs" / "app.yaml", "configs:\n  camera: ./camera.yaml\n  broken: ./missing.yaml\npackages:\n  demo: ../desc\n  abs: /opt/abs\n");
   put(root / "robot" / "configs" / "camera.yaml", "extends: ../../base/camera.yaml\nserial: \"0123\"\n");
   const auto app = srf_engine::AppConfig::load((root / "robot" / "configs" / "app.yaml").string());
   const auto camera = app.config("camera");
@@ -734,7 +766,7 @@ SRF_TEST(util_key_files_are_private_and_never_overwritten) {
 SRF_TEST(util_load_parameters_feeds_a_node) {
   const auto root = yaml_dir("params");
   put(root / "base.yaml", "matcher:\n  tracking_device: cpu\n  relocalization_device: auto\nresolution: 0.05\nlayers: [0.6, 1.2]\n");
-  put(root / "node.yaml", "extends: base.yaml\nmatcher:\n  relocalization_device: cuda\nmax_iterations: 30\nscale: 2\nnames: [a, b]\nenabled: true\nskip: null\n");
+  put(root / "node.yaml", "extends: ./base.yaml\nmatcher:\n  relocalization_device: cuda\nmax_iterations: 30\nscale: 2\nnames: [a, b]\nenabled: true\nskip: null\n");
   const auto params = srf_engine::load_parameters((root / "node.yaml").string());
   CHECK(std::get<std::string>(params.at("matcher.tracking_device")) == "cpu");      // base 에서
   CHECK(std::get<std::string>(params.at("matcher.relocalization_device")) == "cuda");  // 덮음

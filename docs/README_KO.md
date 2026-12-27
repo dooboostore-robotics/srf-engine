@@ -531,7 +531,7 @@ flowchart LR
 ```yaml
 extends: ../../base/configs/app.yaml   # optional, see below
 configs:
-  realsense: realsense.yaml            # name → file, relative to this app.yaml
+  realsense: ./realsense.yaml            # name → file
 packages:
   srf_recycling_ws_description: /home/pi/...   # name → path, for package:// (relative paths: from this app.yaml)
 network:
@@ -554,9 +554,19 @@ network:
 - `srf_engine::load_parameters(path)`는 파일을 노드 하나의 파라미터로 읽는다(`Json`이면 `to_parameters(json)`): 안쪽 맵은 점이 붙은 이름이 된다, `matcher: {tracking_device: cpu}` → `matcher.tracking_device`.
 - 바탕 app.yaml에서 물려받은 경로는 실제로 읽은 app.yaml을 기준으로 푼다.
 
+#### 설정 파일의 경로
+
+| 적은 모양 | 기준 |
+|---|---|
+| `./x.yaml`, `../x.yaml` | 그것을 적은 파일의 폴더 |
+| `configs/x.yaml` | base 폴더 |
+| `package://<이름>/x.yaml` | 그 package 폴더 |
+
+base 폴더는 차례로: 프로그램이 준 것(`AppConfig::load(path, base)`), `app.yaml`의 `base:` 칸(`base: ../`), 둘 다 없으면 그 파일의 프로젝트, 곧 `configs/`를 가진 폴더다. 다른 package의 파일은 자기 프로젝트를 기준으로 한다. `app.paths()`에 `packages`와 `base`가 함께 들어 있다(`yaml::Paths`). 다른 파일을 읽을 때 넘긴다(`yaml::load`, `load_config_file`, `WorldConfig::load`). `./` 없이 적었는데 파일 옆에만 있으면 읽지 않고, `./`를 붙이라고 알려 준다.
+
 ### YAML `extends` (srf 확장)
 
-`srf_engine::yaml::load`로 읽는 모든 파일은 물려받을 수 있다. YAML 표준에는 없는 것이다. 맨 위 맵에 `extends: base.yaml`이 있으면 바탕을 먼저 읽는다(바탕의 바탕까지). `[a.yaml, b.yaml]`처럼 목록도 되고 차례로 얹는다. 경로는 그것을 적은 파일 기준이다. 자식을 바탕 위에 깊이 합친다: 맵은 키마다 합치고, 값과 목록은 바꿔 넣는다. `extends` 키는 사라진다. 서로 물고 물리면 파일이 이어진 차례를 담아 `std::runtime_error`를 던진다. `yaml::parse(text)`는 글만 보므로 `extends`를 풀지 않는다.
+`srf_engine::yaml::load`로 읽는 모든 파일은 물려받을 수 있다. YAML 표준에는 없는 것이다. 맨 위 맵에 `extends: ./base.yaml`이 있으면 바탕을 먼저 읽는다(바탕의 바탕까지). `[./a.yaml, ./b.yaml]`처럼 목록도 되고 차례로 얹는다. 경로는 [위](#설정-파일의-경로)와 같다. 자식을 바탕 위에 깊이 합친다: 맵은 키마다 합치고, 값과 목록은 바꿔 넣는다. `extends` 키는 사라진다. 서로 물고 물리면 파일이 이어진 차례를 담아 `std::runtime_error`를 던진다. `yaml::parse(text)`는 글만 보므로 `extends`를 풀지 않는다.
 
 ### 바꾸기
 

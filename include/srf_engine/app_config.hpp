@@ -9,13 +9,15 @@
 #include "srf_engine/net/net_peer.hpp"
 #include "srf_engine/parameter.hpp"
 #include "srf_engine/util/json.hpp"
+#include "srf_engine/util/yaml.hpp"
 
 namespace srf_engine {
 
 // App 설정 파일 (보통 <App 폴더>/configs/app.yaml) — App 코드가 직접 load 한다 (엔진이 몰래 읽지 않는다). 설정 파일 목록이다:
 //   extends: ../base/app.yaml               (yaml::load 의 상속)
-//   configs: {realsense: realsense.yaml}    이름 → 파일 (app.yaml 기준 상대 경로)
-//   packages: {<이름>: <경로>}               package:// 풀기용 (상대 경로는 app.yaml 기준)
+//   configs: {realsense: ./realsense.yaml}  이름 → 파일. ./ · ../ 는 app.yaml 기준, 앞에 아무것도 없으면 base 기준
+//   base: ../                               ./ 없이 적은 경로의 기준 폴더. 안 적으면 프로젝트 폴더 (configs/ 를 가진 폴더). 프로그램이 load(path, base) 로 주면 그것이 먼저다
+//   packages: {<이름>: <경로>}               package:// 풀기용.
 //   network:
 //     security: true                         켬: 모든 연결을 열쇠로 확인하고 clients 의 App 만 붙는다 (비면 아무도). 기본은 끔: 같은 네트워크의 누구나 붙어 명령할 수 있다. false 면 아래의 것들은 적혀 있어도 쓰지 않는다. 아래의 것을 적고 이 줄을 안 적으면 App 이 뜨지 않는다
 //     key_file: ../secrets/robot.key         이 App 의 비밀키 파일 (srf key new 로 만든다, app.yaml 기준 상대 경로). 비밀은 여기 하나뿐이고 나머지는 모두 공개키다
@@ -33,11 +35,13 @@ namespace srf_engine {
 class AppConfig {
  public:
   AppConfig() = default;  // 빈 설정
-  static AppConfig load(const std::string& path);  // 못 읽거나 맨 위가 맵이 아니면 std::runtime_error
+  static AppConfig load(const std::string& path, const std::string& base = {});  // 못 읽거나 맨 위가 맵이 아니면 std::runtime_error
 
   // configs.<name> 파일을 yaml::load 로 읽은 값 (부를 때마다 읽는다, extends 상속). 목록에 없으면 nullopt, 있는데 못 읽으면 예외
   [[nodiscard]] std::optional<Json> config(const std::string& name) const;
   [[nodiscard]] std::map<std::string, std::string> packages() const;  // 이름 → 경로 (값이 문자열이 아니면 예외)
+  [[nodiscard]] const std::string& base() const { return base_; }  // 경로의 기준 폴더. 아무도 안 정했으면 빈 글 (파일마다 자기 프로젝트)
+  [[nodiscard]] yaml::Paths paths() const { return {packages(), base_}; }  // 설정 파일을 읽을 때 함께 넘긴다
   // network.clients → PeerNetworkOptions::clients. 공개키가 잘못됐으면 예외
   [[nodiscard]] std::vector<net::PeerClient> clients() const;
   // network.servers → PeerNetworkOptions::servers (port 를 안 적으면 9000, public_key 는 security 를 켰으면 있어야 한다)
@@ -52,6 +56,7 @@ class AppConfig {
 
  private:
   std::filesystem::path path_;
+  std::string base_;
   Json root_;
 };
 

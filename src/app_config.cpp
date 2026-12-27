@@ -11,9 +11,9 @@
 namespace srf_engine {
 
 namespace {
-std::string resolve(const std::filesystem::path& base, const Json& value, const std::string& where) {
+std::string resolve(const std::filesystem::path& file, const Json& value, const std::string& where, const std::string& base) {
   if (!value.is_string() || value.as_string().empty()) throw std::runtime_error(where + " 는 경로 문자열이어야 한다");
-  return (base.parent_path() / value.as_string()).lexically_normal().string();  // 절대 경로면 그대로
+  return yaml::resolve_path(value.as_string(), file.string(), {{}, base});  // 절대 경로면 그대로
 }
 bool has(const Json& map, std::string_view key) {  // 적었는데 값이 없는 것 (null) 도 적은 것이다
   const auto& entries = map.as_object();
@@ -21,11 +21,13 @@ bool has(const Json& map, std::string_view key) {  // 적었는데 값이 없는
 }
 }  // namespace
 
-AppConfig AppConfig::load(const std::string& path) {
+AppConfig AppConfig::load(const std::string& path, const std::string& base) {
   AppConfig app;
   app.path_ = path;
-  app.root_ = yaml::load(path);
+  app.base_ = base;
+  app.root_ = yaml::load(path, {{}, base});
   if (!app.root_.is_object()) throw std::runtime_error(path + ": 맨 위는 맵이어야 한다");
+  if (base.empty() && !app.root_["base"].is_null()) app.base_ = resolve(path, app.root_["base"], path + ": base", {});
   const Json& network = app.root_["network"];
   if (network.is_null()) return app;
   if (!network.is_object() || !(network["servers"].is_null() || network["servers"].is_array())) throw std::runtime_error(path + ": network 는 맵, network.servers 는 목록이어야 한다");
@@ -93,7 +95,7 @@ void AppConfig::add_network(net::PeerNetworkOptions& options, std::optional<bool
   if (!security) security = this->security();
   if (security) options.security = security;
   for (const char* name : {"key_file", "clients", "apps", "encrypt"}) options.in_file = options.in_file || (network.is_object() && has(network, name));
-  if (options.security.value_or(true) && options.secret_key.empty() && !network["key_file"].is_null()) options.secret_key = net::read_key_file(resolve(path_, network["key_file"], path_.string() + ": network.key_file"));
+  if (options.security.value_or(true) && options.secret_key.empty() && !network["key_file"].is_null()) options.secret_key = net::read_key_file(resolve(path_, network["key_file"], path_.string() + ": network.key_file", base_));
   options.encrypt = network["encrypt"].as_bool(options.encrypt);
   for (auto& client : clients()) options.clients.push_back(std::move(client));
   for (auto& server : servers()) {
@@ -128,7 +130,7 @@ std::vector<net::PeerServer> AppConfig::servers() const {
 std::optional<Json> AppConfig::config(const std::string& name) const {
   const Json& value = root_["configs"][name];
   if (value.is_null()) return std::nullopt;
-  return yaml::load(resolve(path_, value, path_.string() + ": configs." + name));
+  return yaml::load(resolve(path_, value, path_.string() + ": configs." + name, base_), paths());
 }
 
 std::map<std::string, std::string> AppConfig::packages() const {
@@ -136,7 +138,7 @@ std::map<std::string, std::string> AppConfig::packages() const {
   const Json& table = root_["packages"];
   if (table.is_null()) return out;
   if (!table.is_object()) throw std::runtime_error(path_.string() + ": packages 는 이름 → 경로 맵이어야 한다");
-  for (const auto& [name, value] : table.as_object()) out[name] = resolve(path_, value, path_.string() + ": packages." + name);
+  for (const auto& [name, value] : table.as_object()) out[name] = resolve(path_, value, path_.string() + ": packages." + name, base_);
   return out;
 }
 

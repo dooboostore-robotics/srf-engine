@@ -8,6 +8,7 @@
 
 #include "srf_engine/util/i18n.hpp"
 #include "srf_engine/util/json.hpp"
+#include "srf_engine/util/yaml.hpp"
 
 namespace srf_engine {
 
@@ -42,8 +43,8 @@ class ConfigNode {
 };
 
 struct ConfigFileOptions {
-  std::map<std::string, std::string> packages;  // package:// 를 푸는 표 (AppConfig::packages())
-  std::set<std::string> paths;                  // 경로를 적는 칸 이름 (mesh · texture …): 그 줄이 적힌 파일 기준 상대 경로 · package:// 를 풀어 둔다. 절대 경로는 거절
+  yaml::Paths paths;                            // 경로의 기준 (AppConfig::paths())
+  std::set<std::string> path_fields;            // 경로를 적는 칸 이름 (mesh · texture …): 그 경로를 풀어 둔다 (yaml::resolve_path). 절대 경로는 거절
   std::map<std::string, std::string> texts;     // 경로 → 디스크 대신 읽을 글 (아직 저장하지 않은 문서). extends 로 물려받는 파일도
   std::vector<std::string> removable;           // 이름 = null 로 물려받은 것을 빼는 맵의 칸 이름 (어느 깊이든). 없는 이름을 빼면 멈춘다
   std::string variants;                             // 이 칸 (one_of) 의 이름마다 그 칸을 든 맵 위에 덮인다: 거기서는 그 맵이 정한 이름도 null 로 뺄 수 있다
@@ -52,8 +53,8 @@ struct ConfigFileOptions {
 // 파일 하나를 extends 까지 합쳐 읽는다 (yaml::load). 못 읽으면 std::runtime_error
 ConfigNode load_config_file(const std::string& path, const ConfigFileOptions& options);
 
-// 파일에 적을 경로: package 폴더 안이면 package://<이름>/…, 아니면 적을 파일 (from) 기준 상대 경로. 절대 경로는 적지 않는다
-std::string portable_path(const std::string& path, const std::string& from, const std::map<std::string, std::string>& packages);
+// 파일에 적을 경로: package 폴더 안이면 package://<이름>/…, 아니면 적을 파일 (from) 기준 ./… · ../…. 절대 경로는 적지 않는다
+std::string portable_path(const std::string& path, const std::string& from, const yaml::Paths& paths);
 
 // now 를 만들려면 base 위에 무엇을 덮어야 하나: 같은 칸은 빼고, 사라진 칸은 null. 합치기의 반대
 Json config_changes(const Json& base, const Json& now);

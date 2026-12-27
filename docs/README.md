@@ -531,7 +531,7 @@ These are not parameters, and nothing loads them automatically. The App code loa
 ```yaml
 extends: ../../base/configs/app.yaml   # optional, see below
 configs:
-  realsense: realsense.yaml            # name → file, relative to this app.yaml
+  realsense: ./realsense.yaml            # name → file
 packages:
   srf_recycling_ws_description: /home/pi/...   # name → path, for package:// (relative paths: from this app.yaml)
 network:
@@ -554,9 +554,19 @@ network:
 - `srf_engine::load_parameters(path)` reads a file as the parameters of one node (`to_parameters(json)` does it for a `Json`): nested maps become names with dots, `matcher: {tracking_device: cpu}` → `matcher.tracking_device`.
 - Paths inherited from a base app.yaml are resolved against the app.yaml that was loaded.
 
+#### Paths in settings files
+
+| Written | Starts at |
+|---|---|
+| `./x.yaml`, `../x.yaml` | the folder of the file it is written in |
+| `configs/x.yaml` | the base folder |
+| `package://<name>/x.yaml` | the folder of that package |
+
+The base folder is, in this order: what the program gives (`AppConfig::load(path, base)`), the field `base:` of `app.yaml` (`base: ../`), or the project of the file, which is the folder that holds `configs/`. A file of another package keeps to its own project. `app.paths()` holds `packages` and `base` together (`yaml::Paths`); pass it when you read other files (`yaml::load`, `load_config_file`, `WorldConfig::load`). A path without `./` that only exists next to the file is refused, and the message tells you to write `./`.
+
 ### YAML `extends` (srf extension)
 
-Every file read through `srf_engine::yaml::load` can inherit; this is not part of YAML. If the top-level map has `extends: base.yaml`, the base is loaded first, recursively. `extends` can also be a list such as `[a.yaml, b.yaml]`, applied in order. Paths are relative to the file that names them. The child is deep-merged over the base: maps merge key by key, while scalars and lists are replaced. The `extends` key is dropped. A cycle throws `std::runtime_error` naming the chain of files. `yaml::parse(text)` sees only text, so it does not resolve `extends`.
+Every file read through `srf_engine::yaml::load` can inherit; this is not part of YAML. If the top-level map has `extends: ./base.yaml`, the base is loaded first, recursively. `extends` can also be a list such as `[./a.yaml, ./b.yaml]`, applied in order. For the paths see [above](#paths-in-settings-files). The child is deep-merged over the base: maps merge key by key, while scalars and lists are replaced. The `extends` key is dropped. A cycle throws `std::runtime_error` naming the chain of files. `yaml::parse(text)` sees only text, so it does not resolve `extends`.
 
 `load` also takes `texts` (path → text): the text of a document that is not saved yet is read instead of the file on disk, also when another file inherits it. `ConfigFileOptions::texts` does the same for `load_config_file`.
 

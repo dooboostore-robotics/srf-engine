@@ -347,14 +347,37 @@ Json parse(std::string_view text) {
   return parse_spans(text, span);
 }
 
-std::string resolve_path(const std::string& value, const std::string& file, const std::map<std::string, std::string>& packages) {
-  if (const auto resolved = resolve_package_uri(packages, value)) return (std::filesystem::path(file).parent_path() / *resolved).lexically_normal().string();
+namespace {
+// ./ 없이 적은 경로의 기준 폴더 (Paths::base). base 는 그 프로젝트의 것이라 남의 package 안의 파일에는 쓰지 않는다
+std::filesystem::path base_of(const std::string& file, const Paths& paths) {
+  const auto within = [](const std::filesystem::path& path, const std::filesystem::path& folder) {
+    const auto rest = std::filesystem::weakly_canonical(path).lexically_relative(std::filesystem::weakly_canonical(folder / "."));
+    return !rest.empty() && *rest.begin() != "..";
+  };
+  const auto beside = std::filesystem::absolute(file).lexically_normal().parent_path();
+  std::filesystem::path package;
+  for (const auto& [name, folder] : paths.packages)
+    if (const auto root = std::filesystem::absolute(folder); within(beside, root) && (package.empty() || within(root, package))) package = root;
+  if (!paths.base.empty() && (package.empty() || within(paths.base, package))) return std::filesystem::absolute(paths.base);
+  for (auto at = beside; at != at.parent_path(); at = at.parent_path()) if (at.filename() == "configs") return at.parent_path();
+  return package.empty() ? beside : package;
+}
+}  // namespace
+
+std::string resolve_path(const std::string& value, const std::string& file, const Paths& paths) {
+  if (const auto resolved = resolve_package_uri(paths.packages, value)) {
+    const std::filesystem::path path = *resolved, beside = (std::filesystem::path(file).parent_path() / path).lexically_normal();
+    if (file.empty() || path.empty() || path.is_absolute() || *path.begin() == "." || *path.begin() == "..") return beside.string();
+    const auto base = base_of(file, paths), out = (base / path).lexically_normal();
+    if (std::filesystem::exists(beside) && !std::filesystem::exists(out)) throw i18n::Error("srf-engine.yaml.a_path_without_dot_is", file.c_str(), value.c_str(), base.c_str(), value.c_str());
+    return out.string();
+  }
   int number = 0, found = 0;
   std::ifstream lines(file);
   for (std::string line; found == 0 && std::getline(lines, line);)
     if (++number; line.find(value) != std::string::npos) found = number;
   std::string known;
-  for (const auto& [name, folder] : packages) known += " " + name;
+  for (const auto& [name, folder] : paths.packages) known += " " + name;
   const std::string at = file + (found ? ":" + std::to_string(found) : std::string());
   if (known.empty()) throw i18n::Error("srf-engine.yaml.unknown_package_the_app_gives", at.c_str(), value.c_str());
   throw i18n::Error("srf-engine.yaml.unknown_package_known", at.c_str(), value.c_str(), known.c_str());
@@ -400,7 +423,7 @@ namespace {
 
 // stack: 읽는 중인 파일 (정규 경로) — 돌고 도는 extends 를 막는다
 struct Sources {
-  const std::map<std::string, std::string>& packages;
+  const Paths& paths;
   const EachFile& each_file;
   const Texts& texts;
 };
@@ -441,15 +464,15 @@ Json resolve_extends(const Json& node, const std::filesystem::path& path, std::v
   if (bases.empty() || std::find(bases.begin(), bases.end(), "") != bases.end())
     throw i18n::Error("srf-engine.yaml.extends_takes_a_path_or", path.string().c_str());
   Json merged = Json::object();
-  for (const auto& base : bases) merged = merge(merged, load_extends(resolve_path(base, path.string(), sources.packages), stack, sources));
+  for (const auto& base : bases) merged = merge(merged, load_extends(resolve_path(base, path.string(), sources.paths), stack, sources));
   return merge(merged, own);
 }
 
 }  // namespace
 
-Json load(const std::string& path, const std::map<std::string, std::string>& packages, const EachFile& each_file, const Texts& texts) {
+Json load(const std::string& path, const Paths& paths, const EachFile& each_file, const Texts& texts) {
   std::vector<std::string> stack;
-  return load_extends(path, stack, {packages, each_file, texts});
+  return load_extends(path, stack, {paths, each_file, texts});
 }
 
 

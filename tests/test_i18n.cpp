@@ -20,13 +20,13 @@ translation:
   "test.bad": "bad %d"
   "test.cannot_open": "cannot open: %s"
 )") && i18n::add_file("test", "ko.yaml", R"(
-extends: default.yaml
+extends: ./default.yaml
 translation:
   "test.paused": "멈춤"
   "test.count": "%2$s 가운데 %1$d"
   "test.bad": "틀린 %s"
   "test.cannot_open": "열 수 없다: %s"
-)") && i18n::add_file("test", "ja.yaml", "extends: default.yaml\ntranslation:\n  \"test.paused\": \"停止\"\n");
+)") && i18n::add_file("test", "ja.yaml", "extends: ./default.yaml\ntranslation:\n  \"test.paused\": \"停止\"\n");
 
 struct Korean {  // 다른 시험은 영어로 돈다
   Korean() { i18n::set_language("ko"); }

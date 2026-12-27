@@ -40,12 +40,12 @@ translation:
 
 ```yaml
 # artifacts/lang/en.yaml
-extends: default.yaml
+extends: ./default.yaml
 ```
 
 ```yaml
 # artifacts/lang/ko.yaml
-extends: default.yaml
+extends: ./default.yaml
 translation:
   "my_repo.files.found": "파일: %d개"
   "my_repo.files.cannot_open": "열 수 없다: %s"

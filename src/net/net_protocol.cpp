@@ -345,6 +345,13 @@ bool write_frames(int fd, const std::vector<std::shared_ptr<const Frame>>& frame
   return true;
 }
 
+// 자리가 없으면 기다리지 않고 돌아오는 보내기.
+#ifdef __APPLE__  // macOS 는 보낼 때 MSG_DONTWAIT 를 무시하고 막힌다 (느린 상대 하나가 publish 를 세운다). O_NONBLOCK 은 같은 fd 를 읽는 쪽까지 바꾸므로 커널의 MSG_NBIO (헤더에는 없다)
+constexpr int kNoWait = 0x20000;
+#else
+constexpr int kNoWait = MSG_DONTWAIT;
+#endif
+
 TryWrite try_write_frame(int fd, const std::shared_ptr<const Frame>& frame, std::vector<std::uint8_t>& rest, CipherState* cipher) {
   if (!valid(*frame)) {
     return TryWrite::Error;
@@ -376,7 +383,7 @@ TryWrite try_write_frame(int fd, const std::shared_ptr<const Frame>& frame, std:
   message.msg_iovlen = static_cast<decltype(message.msg_iovlen)>(count);
   ssize_t sent = -1;
   do {
-    sent = ::sendmsg(fd, &message, MSG_NOSIGNAL | MSG_DONTWAIT);
+    sent = ::sendmsg(fd, &message, MSG_NOSIGNAL | kNoWait);
   } while (sent < 0 && errno == EINTR);
   if (sent < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
     return TryWrite::Error;

@@ -218,7 +218,10 @@ SRF_TEST(door_refuses_a_list_that_does_not_mean_what_it_says) {
     return refused({pc});
   };
   CHECK(has(refused({line("/robot.*/", {"a"}), line("robot1", {"b"})}), "is never used") && has(refused({line("pc", {"a"}), line("pc", {"b"})}), "is never used"));
-  CHECK(has(with("//"), "is empty") && has(with("/(/"), "wrong regex") && has(with("/(a)\\1/"), "wrong regex") && has(with("pc#e2a643"), "#") && has(with(""), "is empty"));
+  CHECK(has(with("//"), "is empty") && has(with("/(/"), "wrong regex") && has(with("pc#e2a643"), "#") && has(with(""), "is empty"));
+#ifdef __GLIBCXX__  // 역참조를 막는 것은 libstdc++ 의 __polynomial 이다. libc++ 는 받고, 오래 걸리면 스스로 멈춘다
+  CHECK(has(with("/(a)\\1/"), "wrong regex"));
+#endif
   CHECK(has(keyed({}), "is missing") && has(keyed({""}), "not a public key") && has(keyed({public_key("pc") + "A"}), "not a public key") && has(keyed({"srf-key:AAAA"}), "not a public key"));
   const std::string mixed_up = keyed({secret_key("pc")});  // 비밀키를 적었다: 값은 오류에 안 나온다
   CHECK(has(mixed_up, "this is a secret key") && !has(mixed_up, secret_key("pc").substr(15, 8)));

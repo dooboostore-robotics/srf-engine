@@ -118,6 +118,7 @@ translation:
   "srf-engine.urdf.xml_the_value_is_not": "XML: the value is not closed: %s.%s"
   "srf-engine.urdf.xml_there_must_be_exactly": "XML: there must be exactly one top element"
   "srf-engine.urdf.xml_wrong_closing_tag": "XML: wrong closing tag: %s"
+  "srf-engine.yaml.a_path_without_dot_is": "%s: %s: a path without ./ starts at the base folder (%s). For the file next to this one, write ./%s"
   "srf-engine.yaml.a_tab_cannot_indent": "a tab cannot indent"
   "srf-engine.yaml.a_text_is_not_closed": "a text is not closed: %s"
   "srf-engine.yaml.a_text_is_not_closed_2": "a text is not closed"

@@ -144,19 +144,19 @@ std::vector<std::string> ConfigNode::inherited() const {
 }
 
 ConfigNode load_config_file(const std::string& path, const ConfigFileOptions& options) {
-  const Json value = yaml::load(path, options.packages, [&](Json& document, const std::string& file) {
+  const Json value = yaml::load(path, options.paths, [&](Json& document, const std::string& file) {
     if (!document.is_object()) throw i18n::Error("srf-engine.config_file.the_file_takes_fields_name", file.c_str());
     document = each_value(document, [&](const std::string& key, const Json& entry) {
       const bool extends = is_extends(key, entry);
-      if (!extends && (options.paths.count(key) == 0 || !entry.is_string())) return entry;
+      if (!extends && (options.path_fields.count(key) == 0 || !entry.is_string())) return entry;
       for (const auto& text : texts(entry))
         if (std::filesystem::path(text).is_absolute() || text.rfind("file://", 0) == 0)
           throw i18n::Error("srf-engine.config_file.absolute_paths_are_not_taken", file.c_str(), key.c_str(), text.c_str());
-      return extends ? entry : Json(std::filesystem::absolute(yaml::resolve_path(entry.as_string(), file, options.packages)).lexically_normal().string());
+      return extends ? entry : Json(std::filesystem::absolute(yaml::resolve_path(entry.as_string(), file, options.paths)).lexically_normal().string());
     });
   }, options.texts);
   // 같은 합치기를 값 대신 "적은 파일" 로 한 번 더: 칸마다 어디서 왔는지가 그대로 나온다
-  const Json origin = yaml::load(path, options.packages, [&](Json& document, const std::string& file) {
+  const Json origin = yaml::load(path, options.paths, [&](Json& document, const std::string& file) {
     mark_defined(document, options.removable);
     document = each_value(document, [&](const std::string& key, const Json& entry) { return is_extends(key, entry) ? entry : Json(file); });
     document[kFiles][file] = Json(file);
@@ -166,16 +166,17 @@ ConfigNode load_config_file(const std::string& path, const ConfigFileOptions& op
   return root;
 }
 
-std::string portable_path(const std::string& path, const std::string& from, const std::map<std::string, std::string>& packages) {
+std::string portable_path(const std::string& path, const std::string& from, const yaml::Paths& paths) {
   const auto inside = [](const std::filesystem::path& target, const std::filesystem::path& folder) {
     const auto relative = target.lexically_relative(folder);
     return relative.empty() || *relative.begin() == ".." ? std::string() : relative.generic_string();
   };
   const auto normal = [](const std::filesystem::path& p) { return std::filesystem::weakly_canonical(std::filesystem::absolute(p)); };
   const auto target = normal(path);
-  for (const auto& [name, folder] : packages)
+  for (const auto& [name, folder] : paths.packages)
     if (const std::string rest = inside(target, normal(folder)); !rest.empty()) return "package://" + name + "/" + rest;
-  return target.lexically_relative(normal(from).parent_path()).generic_string();
+  const std::string beside = target.lexically_relative(normal(from).parent_path()).generic_string();
+  return beside.rfind("..", 0) == 0 ? beside : "./" + beside;
 }
 
 namespace {

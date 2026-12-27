@@ -1,4 +1,4 @@
-extends: default.yaml
+extends: ./default.yaml
 translation:
   "srf-engine.app.appnode_works_only_in_a": "AppNode 는 보안 (network.security) 을 켠 네트워크에서만 만든다"
   "srf-engine.app.connected_after_a_restart_of": "붙었다. 앱을 다시 켜면 설정 파일의 서버로 돌아간다"
@@ -118,6 +118,7 @@ translation:
   "srf-engine.urdf.xml_the_value_is_not": "XML: 속성값이 닫히지 않았다: %s.%s"
   "srf-engine.urdf.xml_there_must_be_exactly": "XML: 최상위 요소가 하나여야 한다"
   "srf-engine.urdf.xml_wrong_closing_tag": "XML: 닫는 태그가 올바르지 않다: %s"
+  "srf-engine.yaml.a_path_without_dot_is": "%s: %s: ./ 없이 적은 경로는 기준 폴더 (%s) 에서 찾는다. 이 파일 옆의 것이면 ./%s 로 적으세요"
   "srf-engine.yaml.a_tab_cannot_indent": "들여쓰기에 탭을 쓸 수 없다"
   "srf-engine.yaml.a_text_is_not_closed": "닫히지 않은 문자열: %s"
   "srf-engine.yaml.a_text_is_not_closed_2": "닫히지 않은 문자열"

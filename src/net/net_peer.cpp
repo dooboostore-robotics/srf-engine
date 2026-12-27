@@ -226,6 +226,13 @@ int connect_to(const std::string& host, std::uint16_t port, const std::function<
   return fd;
 }
 
+// 이 PC 안에서 듣는 모두에게 가는 주소. macOS 의 lo0 은 127.255.255.255 를 버린다: 거기서는 lo0 안의 멀티캐스트 무리
+#ifdef __APPLE__
+constexpr std::uint32_t kThisPc = 0xefff4d63;  // 239.255.77.99
+#else
+constexpr std::uint32_t kThisPc = 0x7fffffff;
+#endif
+
 void configure_socket(int fd) {
   int enabled = 1;
   (void)::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &enabled, sizeof(enabled));
@@ -2190,7 +2197,11 @@ struct PeerNetwork::Impl {
     sockaddr_in broadcast{};
     broadcast.sin_family = AF_INET;
     broadcast.sin_port = htons(options.discovery_port);
-    broadcast.sin_addr.s_addr = htonl(loopback_only() ? 0x7fffffff : INADDR_BROADCAST);  // 127.255.255.255: 이 PC 로만 연 App 은 이 PC 안에만 알린다 (듣는 쪽이 여럿이어도 모두 받는다)
+    broadcast.sin_addr.s_addr = htonl(loopback_only() ? kThisPc : INADDR_BROADCAST);  // 이 PC 로만 연 App 은 이 PC 안에만 알린다 (듣는 쪽이 여럿이어도 모두 받는다)
+    if (loopback_only()) {
+      const in_addr inside{htonl(INADDR_LOOPBACK)};
+      (void)::setsockopt(fd, IPPROTO_IP, IP_MULTICAST_IF, &inside, sizeof(inside));
+    }
     sockaddr_in loopback = broadcast;
     loopback.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     std::unique_lock<std::mutex> lock(announce_mutex);
@@ -3901,6 +3912,10 @@ std::vector<DiscoveredPeer> discover(double seconds, std::uint16_t port) {
     ::close(fd);
     return found;
   }
+#ifdef __APPLE__
+  const ip_mreq group{{htonl(kThisPc)}, {htonl(INADDR_LOOPBACK)}};
+  (void)::setsockopt(fd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &group, sizeof(group));
+#endif
   timeval timeout{0, 100000};
   (void)::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);

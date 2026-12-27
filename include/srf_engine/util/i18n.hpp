@@ -10,8 +10,8 @@
 
 // 사람에게 보이는 글. 코드에는 키를 쓰고, 글은 레포마다 artifacts/lang/ 에 둔다 (파일 이름 = 언어):
 //   default.yaml   translation: {"srf.bag.recorded": "Recorded %d messages"}                       원문 (영어)
-//   en.yaml        extends: default.yaml
-//   ko.yaml        extends: default.yaml, translation: {"srf.bag.recorded": "메시지 %d개를 녹화했다"}      빠진 글은 원문으로 나온다
+//   en.yaml        extends: ./default.yaml
+//   ko.yaml        extends: ./default.yaml, translation: {"srf.bag.recorded": "메시지 %d개를 녹화했다"}      빠진 글은 원문으로 나온다
 //   text("srf.bag.recorded", count)      값을 넣은 글. 자리표는 printf 의 것 (%2$s = 둘째 값). 값의 타입은 넘긴 것을 따르므로 %d 하나로 모든 정수가 된다
 //   tr("srf.bag.pause")                  글 그대로
 // 표는 CMake 의 srf_engine_translations(<타깃>) 이 프로그램 안에 넣는다. 표에 없는 키는 키가 그대로 나온다 (tools/check_translations.py 가 잡는다).

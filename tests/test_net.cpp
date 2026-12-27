@@ -2421,7 +2421,7 @@ SRF_TEST(net_an_app_open_only_to_this_pc_is_announced_only_on_this_pc) {
   for (const auto& found : {look(), other.get()}) {
     const auto app = std::find_if(found.begin(), found.end(), [](const auto& peer) { return peer.name == "inside"; });
     CHECK(app != found.end());
-    CHECK_EQ(std::string("127.0.0.1"), app->host);
+    if (app != found.end()) CHECK_EQ(std::string("127.0.0.1"), app->host);
   }
 }
 
