@@ -157,6 +157,10 @@ SRF_TEST(node_select_is_refused_where_only_apps_are_chosen) {
   CHECK(net::detail::publish_target().any());  // 거절한 뒤에 남지 않는다
   CHECK(!reason([&] { (void)context.services().call<Empty, String>("who", {}, one); }).empty());
   CHECK(!reason([&] { (void)context.services().owners("who", one); }).empty());
+  auto action = std::make_unique<srf_engine::ActionServer<String, String, String>>(node, "wave", [](srf_engine::ServerGoalHandle<String, String>&) { return String{"done"}; });
+  srf_engine::ActionClient<String, String, String> client(node, "wave");
+  CHECK(!reason([&] { (void)client.send_goal(String{"x"}, {}, one); }).empty());
+  CHECK(!reason([&] { (void)client.cancel_all_goals(one); }).empty());
   net::PeerRelay relay;
   relay.filter.apps = {"viz:button"};
   CHECK(!reason([&] { context.peer_network()->set_relay(relay); }).empty());

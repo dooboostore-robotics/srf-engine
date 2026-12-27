@@ -1405,6 +1405,40 @@ SRF_TEST(the_queue_to_a_slow_app_counts_the_depth_per_node) {
   CHECK_EQ(std::string("a2 a3 b1 c2 c3 "), log.all());
 }
 
+// latched 는 큐의 상한에 들지 않는다: 노드 번호를 끝없이 지어 내는 App 이 있어도 가운데 App 의 줄은 끝이 있다
+SRF_TEST(the_queue_to_a_slow_app_is_bounded_when_a_sender_makes_up_nodes) {
+  Context hub(unlocked("hub"));
+  std::atomic<bool> stall{false};
+  Relay slow(port(hub), [&](const Frame& frame, bool from_client) -> std::vector<Frame> {
+    while (stall && !from_client) std::this_thread::sleep_for(5ms);
+    return {frame};
+  });
+  constexpr std::uint32_t kNodes = 40000;
+  Relay liar(port(hub), [&](const Frame& frame, bool from_client) -> std::vector<Frame> {
+    if (!from_client || !is_topic(frame, "state")) return {frame};
+    std::vector<Frame> out(kNodes, frame);
+    for (std::uint32_t i = 0; i < kNodes; ++i)
+      for (int byte = 0; byte < 4; ++byte) out[i].payload[11 + byte] = static_cast<std::uint8_t>((1000 + i) >> (8 * byte)), out[i].payload[39 + byte] = static_cast<std::uint8_t>((1 + i) >> (8 * byte));  // seq · 노드 번호
+    return out;
+  });
+  Context robot(unlocked("robot", {liar.port})), viz(unlocked("viz", {slow.port}));
+  Texts state(viz, "state", srf_engine::QOS_LATCHED), fill(viz, "fill", srf_engine::QOS_KEEP_ALL);
+  for (const char* topic : {"state", "fill"}) CHECK(eventually([&] { return robot.topics().create_publisher<String>(topic).get_subscription_count() > 0; }));
+  std::string noise(1 << 20, 'x');
+  for (std::uint32_t i = 0, x = 1; i < noise.size(); ++i) x = x * 1103515245 + 12345, noise[i] = static_cast<char>(x >> 16);
+  stall = true;
+  for (int i = 0; i < 24; ++i) robot.topics().publish("fill", String{noise}, srf_engine::QOS_KEEP_ALL);
+  std::this_thread::sleep_for(500ms);
+  robot.topics().publish("state", String{"x"}, srf_engine::QOS_LATCHED);
+  const auto links = [&] { return srf_engine::Json::parse(hub.services().call<srf_engine::msgs::Empty, String>("srf/apps/" + hex(hub.id()), {}).data).value()["links"].as_array(); };
+  double most = 0.0;
+  for (int i = 0; i < 60; ++i, std::this_thread::sleep_for(100ms))
+    for (const auto& link : links()) most = std::max(most, link["queued"].as_double());
+  std::printf("  노드 %u 개를 지어냈다: 줄에 가장 많이 %.0f\n", kNodes, most);
+  CHECK(most > 16000.0 && most < 16500.0);
+  stall = false;
+}
+
 // 한 토픽에 작은 것을 내는 노드와 큰 것을 내는 노드가 있어도, 느린 상대에게는 노드마다 새것이 남는다
 SRF_TEST(a_big_message_of_another_node_does_not_keep_the_old_small_ones) {
   Context hub(unlocked("hub"));

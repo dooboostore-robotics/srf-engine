@@ -182,6 +182,8 @@ SRF_TEST(app_node_says_why_it_could_not_attach) {
     refused({"127.0.0.1", port(closed), "srf-key:garbage-value"}, "public key");
     refused({"127.0.0.1", port(closed), secret_key("x")}, "public key");  // 비밀키를 잘못 넣었다
     CHECK(attached(a) == (std::set<std::string>{"robot", "pc"}));
+    const auto relay = pc.app.context().services().call<srf_engine::msgs::RelayRequest, TriggerResponse>("app/set_relay", {true, {"viz:panel"}, {}, false}, app_named("robot"));
+    CHECK(!relay.success && has(relay.message, "viz:panel"));  // 넘겨주기는 App 만 고른다
     log = console.text();
   }
   for (const auto& text : {log, [&] { std::string all; for (const auto& one : said) all += one; return all; }()})

@@ -419,8 +419,10 @@ std::string_view view(const std::vector<std::uint8_t>& data) { return {reinterpr
 //   한 큐에 넣어도 서로 밀어내지 않게 — 토픽만 보면 나중에 붙은 App 이 로봇 하나 것만 받았다
 //   그 App 의 노드마다 센다 (ROS 의 depth 는 발행자마다): 한 App 의 노드가 모두 내는 토픽 (diagnostics · latched) 에서 서로 밀어내지 않게. counts_by_node 와 같은 규칙 —
 //   depth 1 인 명령만 App 마다다. 노드 이름 대신 프레임의 번호로 가린다: 이름표가 늦게 와도 넣을 때와 뺄 때의 열쇠가 같다
+//   번호는 상대가 주는 것이라 묶는다: 그 뒤의 노드들은 하나로 센다 (latched 는 큐의 상한에 들지 않는다)
+constexpr std::uint32_t kMaxKnownNodes = 16384;
 std::string keep_key(const Frame& frame) {
-  return queue_topic(frame.topic) + '\0' + std::to_string(read_origin(frame).first) + (must_arrive(frame) || queue_keep(frame) > 1 ? ":" + std::to_string(read_node(frame)) : "");
+  return queue_topic(frame.topic) + '\0' + std::to_string(read_origin(frame).first) + (must_arrive(frame) || queue_keep(frame) > 1 ? ":" + std::to_string(std::min(read_node(frame), kMaxKnownNodes)) : "");
 }
 bool newer(std::uint32_t a, std::uint32_t b) { return static_cast<std::int32_t>(a - b) > 0; }  // 순번이 한 바퀴 돌아도
 
@@ -2904,7 +2906,7 @@ struct PeerNetwork::Impl {
   // ---- 노드 이름표 (__nodes: "App id\t번호\t노드\t클래스" 줄들) ----
   // 토픽 프레임은 낸 노드를 번호로만 싣는다. 번호는 그 App 이 1 부터 붙이고 다시 쓰지 않으며, 뜻은 처음 쓰기 전과 연결될 때 한 번 알린다.
   //   이름표를 보내는 일은 모두 nodes_mutex 안에서: 번호를 아는 스레드가 이름표보다 먼저 프레임을 보내지 않게
-  static constexpr std::size_t kMaxKnownNodes = 16384, kMaxNodeText = 256;  // 상대가 주는 것이라 묶는다 (넘으면 이름 없이 받는다)
+  static constexpr std::size_t kMaxNodeText = 256;  // 상대가 주는 것이라 묶는다. kMaxKnownNodes 도 (넘으면 이름 없이 받는다)
   std::mutex nodes_mutex;  // 아래 둘. 이 안에서 peers_mutex 를 잡는다 (거꾸로는 안 된다)
   std::unordered_map<const detail::NodeName*, std::uint32_t> my_nodes;
   std::map<std::pair<std::uint64_t, std::uint32_t>, const detail::NodeName*> other_nodes;  // (App, 번호) →

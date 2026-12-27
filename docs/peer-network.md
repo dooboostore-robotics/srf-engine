@@ -543,7 +543,7 @@ flowchart TD
 - **Peers whose list hasn't arrived yet** (before `__discover`) get it anyway — so values sent right after connecting aren't missed.
 - **Latched (TransientLocal)**: values that must reach late joiners, like the map, robot model and `tf_static`. The last frames, up to the publisher's depth,
   are remembered and resent **the moment a peer newly subscribes** to that topic. Topics where each publisher sends a different message, like `tf_static`, all stay within the depth.
-  Only the App that published a latched value keeps it, and sends it to each new subscriber, also through relay Apps. A late subscriber never receives values of a robot that is gone. What had already arrived is still delivered to the callback, also a command of an App that has just left (as in DDS); what gone Apps left waiting is limited to one queue depth for all of them together. With `KEEP_ALL` nothing is dropped.
+  Only the App that published a latched value keeps it, and sends it to each new subscriber, also through relay Apps. A late subscriber never receives values of a robot that is gone. What had already arrived is still delivered to the callback, also a command of an App that has just left (as in DDS); what gone Apps left waiting is limited to one queue depth for each node name, and for commands (depth 1) to one for all of them together. With `KEEP_ALL` nothing is dropped.
   The depth counts for each node by itself: when two nodes of one App publish the same latched topic, a late subscriber gets the last value of **both**, in the order they were published, as in ROS 2. The value of a node that is gone stays until its App leaves. What is published without a node counts as one.
   When a link on the way to a subscriber breaks, the publisher sends its latched values again: over another link at once, otherwise when the subscriber is back (with security on within 2 s). It notices when the subscriber can no longer be reached over a neighbour, or only over more hops. An App that has them already drops them.
   A latched message published `to` chosen Apps waits for those Apps; the depth counts for each choice by itself. An App that fits several choices may get only the newest of them.
@@ -590,7 +590,7 @@ The rules, one by one:
 | **Frames that can't be dropped (KEEP_ALL topics, RPC) make the publisher wait up to 2 s** — if there's still no room, drop and warn | Tries not to lose data, like ROS reliable KEEP_ALL, but a dead peer never blocks the publisher forever |
 | **Small frames are batched into one `sendmsg`** (only headers are gathered; payloads aren't copied) | Fewer system calls |
 | **Fast path**: if the queue is empty, the publishing thread writes directly, non-blocking. But within 20 µs of the last direct write, it goes to the queue (a burst is in progress) | Minimal latency for a single message, batching during bursts |
-| **Latched messages waiting to go out are never dropped for lack of room**, only replaced by a newer one of the same topic and node (also half sent); their bytes are not counted in the cap, since at most `depth` of each wait | A map, mesh or `robot_description` missed once does not come again |
+| **Latched messages waiting to go out are never dropped for lack of room**, only replaced by a newer one of the same topic and node (also half sent); their bytes are not counted in the cap, since at most `depth` of each wait (nodes after the first 16384 of an App count as one) | A map, mesh or `robot_description` missed once does not come again |
 | **Fragmenting large frames**: anything over `fragment_threshold` is split into 64 KiB fragments; each loop does "all small frames → one fragment", and the kernel keeps at most 128 KiB unsent (`TCP_NOTSENT_LOWAT`, Linux) | Even while a 1 MiB camera image is being sent, `cmd_vel` waits for about 200 KiB of the link instead of the whole image: with a 4 MB message on a 1 MB/s link 0.24 s, before 1.6 s (median) |
 | If the same topic is already in the large queue, it lines up behind it | Order within a topic is preserved |
 | `TCP_NODELAY` · 1 s send timeout · `socket_send_buffer` (optional) | Nagle doesn't hold back small commands. A smaller kernel buffer means less waiting behind large data |
@@ -797,7 +797,7 @@ Where a node may stand. Everywhere else it is an error that says so, at start or
 | `subscribe(…, from)` | yes: only what that node published. `:lidar_front` and `pak:lidar_front` fit nodes of this App too; `pak` alone means another App |
 | `srf topic echo`, `hz`, `relay` and `srf bag record` (`--app`) | yes: only what that node published |
 | `publish(…, to)`, `services().call(…, to)`, `send_goal(…, to)`, `cancel_all_goals(to)` | no: they reach an App |
-| `network.clients`, `network.apps`, `network.servers`, `fallback`, `relay.filter.apps` | no: keys, connections and relaying belong to an App |
+| `network.clients`, `network.apps`, `relay.filter.apps` | no: keys, connections and relaying belong to an App. (`network.servers` and `fallback` name servers, not Apps) |
 
 | Where | More than one App fits |
 |---|---|
