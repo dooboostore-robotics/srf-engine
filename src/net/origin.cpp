@@ -91,7 +91,7 @@ struct NameRegex {
   std::regex regex;
   mutable std::mutex mutex;
   mutable std::unordered_map<std::uint64_t, std::pair<std::string, bool>> results;
-  bool matches(std::uint64_t app, const std::string& name) const {
+  bool matches(std::uint64_t app, const std::string& name) const {  // app: 결과를 적어 둘 칸 (노드 이름은 그 글의 해시)
     if (name.empty() || name.size() > kMaxMatchedName) return false;
     std::lock_guard<std::mutex> lock(mutex);
     if (results.size() >= kMaxResults && results.count(app) == 0) results.clear();
@@ -107,9 +107,13 @@ bool AppEntry::matches(std::uint64_t app, const std::string& app_name) const {
   if (id_digits > 0 && ((app ^ id) >> (4 * (16 - id_digits))) != 0) return false;
   return name.empty() || app_name == name;
 }
+bool AppEntry::matches(std::uint64_t app, const std::string& app_name, const std::string& node_name) const {
+  if (!matches(app, app_name)) return false;
+  return node_regex ? node_regex->matches(std::hash<std::string>{}(node_name), node_name) : node.empty() || node == node_name;
+}
 
 namespace {
-AppEntry read_entry(std::string_view text) {
+AppEntry read_app(std::string_view text) {
   if (text.empty()) throw i18n::ErrorOf<std::invalid_argument>("srf-engine.origin.the_app_selector_is_empty");
   if (auto regex = parse_name_regex(std::string(text), "App selector")) {
     auto shared = std::make_shared<NameRegex>();
@@ -125,6 +129,24 @@ AppEntry read_entry(std::string_view text) {
   std::string padded(digits);
   padded.resize(16, '0');
   return {std::stoull(padded, nullptr, 16), std::string(text.substr(0, mark)), static_cast<int>(digits.size()), nullptr};
+}
+AppEntry read_entry(std::string_view text) {
+  // regex 안의 ":" ("/(?:pak|pa23)/") 는 가름표가 아니다: "/" 로 시작하면 regex 를 닫는 "/" 바로 뒤의 ":" 이 가름표다
+  const auto closed = text.substr(0, 1) == "/" ? text.find("/:", 1) : std::string_view::npos;
+  const auto mark = closed != std::string_view::npos ? closed + 1 : text.substr(0, 1) == "/" ? closed : text.find(':');
+  if (mark == std::string_view::npos) return read_app(text);
+  const std::string node(text.substr(mark + 1));
+  if (node.empty()) throw i18n::ErrorOf<std::invalid_argument>("srf-engine.origin.after_comes_a_node", std::string(text).c_str());
+  AppEntry entry = mark == 0 ? AppEntry{} : read_app(text.substr(0, mark));
+  if (auto regex = parse_name_regex(node, "Node selector")) {
+    auto shared = std::make_shared<NameRegex>();
+    shared->regex = std::move(*regex);
+    entry.node_regex = std::move(shared);
+  } else {
+    check_node_name(node);
+  }
+  entry.node = node;
+  return entry;
 }
 template <class Texts>
 std::shared_ptr<const std::vector<AppEntry>> read_entries(const Texts& texts) {
@@ -151,7 +173,19 @@ bool AppFilter::matches(std::uint64_t app, const std::string& app_name) const {
   return any() || std::any_of(entries_->begin(), entries_->end(), [&](const AppEntry& entry) { return entry.matches(app, app_name); });
 }
 bool AppFilter::matches(std::uint64_t app) const { return any() || (app != 0 && matches(app, exact() != 0 ? std::string() : app_name(app))); }
-std::uint64_t AppFilter::exact() const { return entries_ && entries_->size() == 1 && entries_->front().id_digits == 16 && entries_->front().name.empty() ? entries_->front().id : 0; }
+bool AppFilter::matches(std::uint64_t app, const std::string& app_name, const std::string& node) const {
+  return any() || std::any_of(entries_->begin(), entries_->end(), [&](const AppEntry& entry) { return entry.matches(app, app_name, node); });
+}
+bool AppFilter::matches_own(std::uint64_t self, const std::string& self_name, const std::string& node) const {
+  return any() || std::any_of(entries_->begin(), entries_->end(), [&](const AppEntry& entry) { return !entry.node.empty() && entry.matches(self, self_name, node); });
+}
+bool AppFilter::names_node() const {
+  return entries_ && std::any_of(entries_->begin(), entries_->end(), [](const AppEntry& entry) { return !entry.node.empty(); });
+}
+bool AppFilter::names_apps() const {
+  return entries_ && std::all_of(entries_->begin(), entries_->end(), [](const AppEntry& entry) { return !entry.name.empty() || entry.id_digits > 0; });
+}
+std::uint64_t AppFilter::exact() const { return entries_ && entries_->size() == 1 && entries_->front().id_digits == 16 && entries_->front().name.empty() && entries_->front().node.empty() ? entries_->front().id : 0; }
 
 AppFilter parse_app(std::string_view text) { return AppFilter(std::vector<AppEntry>{read_entry(text)}); }
 
@@ -164,7 +198,9 @@ std::string hex16(std::uint64_t id) {
 }  // namespace
 
 namespace {
-std::string entry_text(const AppEntry& entry) { return entry.name + (entry.id_digits > 0 ? "#" + hex16(entry.id).substr(0, static_cast<std::size_t>(entry.id_digits)) : ""); }
+std::string entry_text(const AppEntry& entry) {
+  return entry.name + (entry.id_digits > 0 ? "#" + hex16(entry.id).substr(0, static_cast<std::size_t>(entry.id_digits)) : "") + (entry.node.empty() ? "" : ":" + entry.node);
+}
 }  // namespace
 
 std::string to_string(const AppFilter& app) {
@@ -210,10 +246,14 @@ void refuse_many(const std::string& service, const AppFilter& to, const std::set
 }  // namespace detail
 
 void check_app_name(std::string_view name) {
-  if (name.find('#') != std::string_view::npos) {
-    throw i18n::ErrorOf<std::invalid_argument>("srf-engine.origin.the_app_name_has_a", std::string(name).c_str());
-  }
+  if (name.find_first_of("#:") != std::string_view::npos) throw i18n::ErrorOf<std::invalid_argument>("srf-engine.origin.the_app_name_has_a", std::string(name).c_str());
   if (name.substr(0, 1) == "/") throw i18n::ErrorOf<std::invalid_argument>("srf-engine.origin.the_app_name_starts_with", std::string(name).c_str());
+}
+void check_node_name(std::string_view name) {
+  if (name.find_first_of("#:") != std::string_view::npos || name.substr(0, 1) == "/") throw i18n::ErrorOf<std::invalid_argument>("srf-engine.origin.the_node_name_has_a", std::string(name).c_str());
+}
+void refuse_nodes(const AppFilter& apps, const std::string& where) {
+  if (apps.names_node()) throw i18n::ErrorOf<std::invalid_argument>("srf-engine.origin.takes_no_node", where.c_str(), to_string(apps).c_str());
 }
 
 MessageOrigin message_origin() {

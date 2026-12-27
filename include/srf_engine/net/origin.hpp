@@ -30,18 +30,23 @@ struct MessageOrigin {
 
 struct NameRegex;
 
-// App 을 고르는 한 항목. 글로는 "이름" · "이름#id" · "#id" · "/regex/" 넷 중 하나 (읽는 곳은 parse_app 하나)
+// App 이나 그 App 의 노드를 고르는 한 항목. 글로는 "이름" · "이름#id" · "#id" · "/regex/", 그 뒤에 ":노드" · ":/regex/" (읽는 곳은 parse_app 하나)
+//   "pak" = 그 App 전체, "pak:lidar_front" = 그 노드가 낸 것만, ":lidar_front" = 어느 App 이든 그 이름의 노드. ":" 앞이 App, 뒤가 노드
 //   id 는 16 진 앞자리 6 자리 이상 — 그 실행 하나다 (App 을 다시 켜면 바뀐다). regex 는 이름 전체에 맞아야 한다 (std::regex_match, ECMAScript, 역참조 없이): "/viz/" 는 "viz" 뿐
 struct AppEntry {
   std::uint64_t id = 0;  // 앞의 id_digits 자리만 맞춘 값 (나머지 자리는 0)
   std::string name;
   int id_digits = 0;     // 0 = id 를 보지 않는다, 16 = 전부
   std::shared_ptr<const NameRegex> regex;  // 있으면 name 은 적은 글 그대로 ("/pa.*/")
-  [[nodiscard]] bool matches(std::uint64_t app, const std::string& app_name) const;
+  std::string node{};                              // "" = 노드를 보지 않는다
+  std::shared_ptr<const NameRegex> node_regex{};  // 있으면 node 는 적은 글 그대로
+  [[nodiscard]] bool matches(std::uint64_t app, const std::string& app_name) const;  // App 부분만
+  [[nodiscard]] bool matches(std::uint64_t app, const std::string& app_name, const std::string& node_name) const;
 };
 
 // App 고르기: 항목의 목록. 하나라도 맞으면 맞는다. 빈 목록 = 모두. 토픽을 받을 · 보낼 App, 서비스 · 액션의 주인, relay.filter.apps 가 다 이것이다
 //   publish(topic, message, qos, {"viz", "/robot.*/"}) · subscribe<T>(topic, cb, qos, {"pak"}) · services().call<Req, Res>(name, req, {"pak#e2a643"})
+//   노드까지 고르는 항목 ("pak:lidar_front") 은 구독의 from 만 받는다. App 만 고르는 자리는 refuse_nodes 로 까닭을 적은 오류를 낸다
 //   여러 항목에 맞는 App 도 하나로 센다. 토픽은 맞는 App 모두에게, 서비스 · goal 은 주인이 둘 이상 맞으면 후보를 적은 std::invalid_argument
 //   이름은 보안 (PeerNetworkOptions::security) 을 켰으면 열쇠로 확인된 것이고, 끄면 상대가 스스로 밝힌 것이다 (실수 방지용)
 class AppFilter {
@@ -55,6 +60,11 @@ class AppFilter {
   // app: 보낸 App 의 id. 0 (이 App 안에서 낸 것) 은 빈 목록에만 맞는다
   [[nodiscard]] bool matches(std::uint64_t app) const;
   [[nodiscard]] bool matches(std::uint64_t app, const std::string& app_name) const;  // 이름을 따로 알 때 (아직 붙지 않은 App)
+  [[nodiscard]] bool matches(std::uint64_t app, const std::string& app_name, const std::string& node) const;
+  // 이 App 의 노드가 낸 것: 노드를 적은 항목만 맞는다 (App 부분은 이 App 의 id · 이름과 견준다). App 만 적은 항목은 다른 App 을 고르는 것이다
+  [[nodiscard]] bool matches_own(std::uint64_t self, const std::string& self_name, const std::string& node) const;
+  [[nodiscard]] bool names_node() const;  // 노드를 적은 항목이 있다
+  [[nodiscard]] bool names_apps() const;  // 항목마다 App 을 적었다 (":lidar_front" 가 없다)
   [[nodiscard]] std::uint64_t exact() const;  // id 를 다 적은 항목 하나뿐이면 그 id, 아니면 0
 
  private:
@@ -70,8 +80,11 @@ class AppFilter {
 [[nodiscard]] std::string to_string(const AppFilter& app);
 // App 을 보이는 글 "이름#id". digits 0 = 앞 6 자리 (아는 App 과 겹치면 겹치지 않을 만큼 길게), 16 = 전부 (기계가 되읽는 꼬리표). id 0 = 이름만
 [[nodiscard]] std::string app_tag(std::string_view name, std::uint64_t id, int digits = 0);
-// App 이름으로 쓸 수 있나: '#' 이 들거나 '/' 로 시작하면 고르는 글과 헷갈려 std::invalid_argument
+// App 만 고르는 자리에 노드를 적었으면 std::invalid_argument. where: 그 자리 ("relay.filter.apps")
+void refuse_nodes(const AppFilter& apps, const std::string& where);
+// App · 노드 이름으로 쓸 수 있나: '#' 이나 ':' 이 들거나 '/' 로 시작하면 고르는 글과 헷갈려 std::invalid_argument
 void check_app_name(std::string_view name);
+void check_node_name(std::string_view name);
 
 namespace detail {
 // 노드 하나의 이름과 클래스. 한 번 만들면 지우지 않아 (이름은 되풀이된다) 포인터로 나른다 — 노드가 사라진 뒤의 latched 메시지에서도 읽힌다.
@@ -111,7 +124,7 @@ void refuse_many(const std::string& service, const AppFilter& to, const std::set
 
 class PublishTargetScope {
  public:
-  explicit PublishTargetScope(const AppFilter& to) : previous_(publish_target()) { publish_target() = to; }
+  explicit PublishTargetScope(const AppFilter& to) : previous_(publish_target()) { refuse_nodes(to, "publish"), publish_target() = to; }
   ~PublishTargetScope() { publish_target() = previous_; }
   PublishTargetScope(const PublishTargetScope&) = delete;
   PublishTargetScope& operator=(const PublishTargetScope&) = delete;

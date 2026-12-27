@@ -22,6 +22,7 @@ std::atomic<std::uint64_t> next_node_id{1};
 
 Node::Node(Context& context, std::string name, std::map<std::string, ParamValue> parameters)
     : context_(context), name_(name.empty() ? "node_" + std::to_string(next_node_id.fetch_add(1)) : std::move(name)) {
+  net::check_node_name(name_);
   context_.register_node(name_);
   if (!parameters.empty()) {
     context_.parameters().set_node_overrides(name_, std::move(parameters));

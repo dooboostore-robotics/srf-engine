@@ -41,6 +41,7 @@ std::optional<std::regex> parse_name_regex(const std::string& text, const std::s
   if (text.empty() || text.front() != '/') return std::nullopt;
   if (text.size() < 2 || text.back() != '/') throw i18n::ErrorOf<std::invalid_argument>("srf-engine.session.a_text_that_starts_with", where.c_str(), text.c_str());
   if (text.size() == 2) throw i18n::ErrorOf<std::invalid_argument>("srf-engine.session.the_regex_is_empty_all", where.c_str(), text.c_str());
+  if (text.find("/:", 1) != std::string::npos) throw i18n::ErrorOf<std::invalid_argument>("srf-engine.session.takes_no_node", where.c_str(), text.c_str());  // "/pa.*/:/lidar.*/" 를 regex 하나로 읽으면 아무것도 맞지 않는다
   auto flags = std::regex::ECMAScript | std::regex::optimize;
 #ifdef __GLIBCXX__
   flags |= std::regex_constants::__polynomial;  // 이름은 상대가 보내는 글이다: "(a+)+b" 같은 regex 에도 지수 시간이 걸리지 않게 (역참조는 오류). libc++ 는 스스로 멈춘다 (error_complexity)
