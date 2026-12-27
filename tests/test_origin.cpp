@@ -244,6 +244,26 @@ SRF_TEST(origin_of_what_a_callback_publishes_is_its_own_node) {
   CHECK_EQ(0, from_viz.load());
 }
 
+SRF_TEST(origin_a_callback_may_publish_on_the_topic_it_got) {
+  // 조장이 다른 조장에게서 받은 계획을 제 드론에게 같은 토픽으로 나눠 준다. 콜백이 받는 스레드에서 돌든 (inline) 다른 스레드에서 돌든 나가야 한다
+  Context leader(peer("leader"));
+  std::atomic<int> got{0};
+  const auto passed = leader.topics().subscribe<String>("plans", [&](const String& message) {
+    if (!srf_engine::net::message_origin().remote()) return;
+    ++got;
+    leader.topics().publish("plans", String{"mine " + message.data}, srf_engine::QOS_LATCHED);
+  }, srf_engine::QOS_LATCHED);
+  Context other(peer("other", {port(leader)})), drone(peer("drone", {port(leader)}));
+  Heard heard(drone, "plans");
+  CHECK(eventually([&] { return heard_by(other, "plans") && heard_by(leader, "plans"); }));
+  for (int i = 0; i < 20; ++i) {
+    const std::string text = std::to_string(i);
+    other.topics().publish("plans", String{text}, srf_engine::QOS_LATCHED);
+    CHECK(eventually([&] { return got.load() > i; }));
+    CHECK(eventually([&] { std::lock_guard<std::mutex> lock(heard.mutex); return heard.got.count("mine " + text) != 0; }, 2000ms));
+  }
+}
+
 SRF_TEST(origin_of_a_republishing_hook_is_the_app_without_a_node) {
   // srf topic relay 처럼: 발행 훅에서 받은 메시지를 다른 이름으로 바로 다시 낸다
   Context hub(peer("hook_hub"));

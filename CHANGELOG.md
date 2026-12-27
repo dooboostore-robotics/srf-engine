@@ -93,6 +93,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A callback may publish on the topic that it just received from another App. Without executor threads (`executor_threads: 0`) such a message stayed inside the App: it was taken for the received one.
 - macOS: publishing waited for a peer that read slowly. The system ignores `MSG_DONTWAIT` when sending; such a frame now goes to the queue at once, as on Linux.
 - macOS: of several programs looking for apps at once, one alone found an app open only to this PC (`host: 127.0.0.1`).
 - An error of `srf_engine::http` no longer shows the user, password and query of the address: it goes into service answers, action results and status topics. `http::shown_url` gives the address to show or log.

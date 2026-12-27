@@ -3604,7 +3604,7 @@ struct PeerNetwork::Impl {
     if (stopping.load()) {
       return;
     }
-    if (t_origin_peer != nullptr && t_origin_topic == topic) {
+    if (t_origin_peer != nullptr && t_origin_topic == topic && detail::receiving_origin() != 0) {  // 0 = 그것을 받은 콜백이 같은 토픽에 낸 것 (OriginScope): 이 App 의 것이라 보낸다
       return;  // 받은 프레임을 로컬로 다시 발행한 것: 다른 peer 에게는 on_frame 이 받은 그대로 이미 넘겼다 (forward)
     }
     {  // 이 앱이 내는 토픽 (srf app graph — 같은 토픽을 여러 앱이 내는지)
