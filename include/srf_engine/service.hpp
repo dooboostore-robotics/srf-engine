@@ -218,6 +218,7 @@ class ServiceRegistry {
   Res call(const std::string& name, const Req& request, const net::AppFilter& to) {
     auto state = state_;
     const auto* node = std::exchange(net::detail::calling_node(), nullptr);  // Node::call_service 가 건 것. 아래의 두 길이 꺼내 간다
+    net::refuse_nodes(to, "service");
     std::shared_ptr<detail::ServiceBase> service;
     detail::RemoteServiceCall remote;
     {
@@ -265,6 +266,8 @@ class ServiceRegistry {
                              std::string(msgs::message_type_name<Req>()) + " -> " +
                              std::string(msgs::message_type_name<Res>()));
     }
+    std::optional<net::detail::OriginScope> caller;  // 핸들러의 message_origin().node. 다른 App 의 메시지를 처리하던 중이면 그 App 그대로 둔다 (액션의 goal 도 같은 규칙)
+    if (net::detail::handling_origin() == 0) caller.emplace(0, node);
     net::detail::calling_node() = node;
     std::any response = service->invoke(std::any(request));
     if (response.type() != typeid(Res)) {

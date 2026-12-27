@@ -154,6 +154,7 @@ void ServiceRegistry::set_remote_owners(detail::RemoteOwners hook) {
 }
 
 std::set<std::uint64_t> ServiceRegistry::owners(const std::string& name, const net::AppFilter& to) const {
+  net::refuse_nodes(to, "service");
   detail::RemoteOwners remote;
   {
     std::lock_guard<std::mutex> lock(state_->mutex);
