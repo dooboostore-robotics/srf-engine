@@ -335,13 +335,15 @@ std::vector<TopicEndpoint> TopicRegistry::endpoints() const {
     std::lock_guard<std::mutex> channel_lock(channel->mutex);
     for (const auto& [cell, qos] : channel->publishers) {
       const auto [node, node_class, id] = named(cell);
-      TopicEndpoint endpoint{name, channel->type_name, node, node_class, id, true, qos};
+      TopicEndpoint endpoint{name, channel->type_name, node, node_class, true, qos};
+      endpoint.node_id = id;
       if (const auto gate = state_->gate_locked(name, node)) endpoint.parameter = gate->parameter, endpoint.on = gate->on.load();
       result.push_back(std::move(endpoint));
     }
     for (const auto& subscriber : *channel->subscribers) {
       const auto [node, node_class, id] = named(subscriber->node());
-      result.push_back({name, channel->type_name, node, node_class, id, false, subscriber->qos(), subscriber->stats()});
+      result.push_back({name, channel->type_name, node, node_class, false, subscriber->qos(), subscriber->stats()});
+      result.back().node_id = id;
     }
   }
   return result;
