@@ -20,6 +20,7 @@
 #include "srf_engine/service.hpp"
 #include "srf_engine/time/timer.hpp"
 #include "srf_engine/topic.hpp"
+#include "srf_engine/util/hash.hpp"
 
 namespace srf_engine {
 
@@ -43,6 +44,8 @@ class Node {
   Node& operator=(const Node&) = delete;
 
   [[nodiscard]] const std::string& name() const { return name_; }
+  // 만들 때 무작위로 정하는 64 비트 (0 이 아니다): App 을 다시 켜면 이름은 같고 id 는 바뀐다. 다른 App 은 net::message_origin().node_id 로 본다
+  [[nodiscard]] std::uint64_t id() const { return id_; }
   [[nodiscard]] Context& context() { return context_; }
   [[nodiscard]] const Context& context() const { return context_; }
   [[nodiscard]] double now() const { return context_.now(); }
@@ -82,7 +85,7 @@ class Node {
                             QoS qos = QOS_DEFAULT, CallbackGroup group = CallbackGroup::MutuallyExclusive) {
     const std::string& resolved = context_.resolve_name(name_, topic);
     record_interface("subscriber", resolved, msgs::message_type_name<T>());
-    auto subscription = context_.topics().subscribe<T>(resolved, std::move(callback), qos, strand_for(group));
+    auto subscription = context_.topics().subscribe<T>(resolved, std::move(callback), qos, net::AppFilter{}, {}, strand_for(group), name_);
     // 타입 소거해 두었다가 Node가 소멸할 때 정리한다. (TopicRegistry도 자체적으로 구독을 보관한다)
     keep_subscription(subscription.base());
     return subscription;
@@ -100,7 +103,7 @@ class Node {
     const std::string& resolved = context_.resolve_name(name_, topic);
     record_interface("subscriber", resolved, msgs::message_type_name<T>());
     auto subscription =
-        context_.topics().subscribe<T>(resolved, std::move(callback), qos, std::move(from), std::move(where), strand_for(group));
+        context_.topics().subscribe<T>(resolved, std::move(callback), qos, std::move(from), std::move(where), strand_for(group), name_);
     keep_subscription(subscription.base());
     return subscription;
   }
@@ -122,7 +125,7 @@ class Node {
     context_.topics().publish<T>(resolved, std::move(message), qos, name_);
   }
 
-  // 특정 App 에게만 (net::app_named("robot1") · net::app_id): 연결된 peer 중 맞는 것에게만 나간다
+  // 고른 App · 노드에게만 ({"pak"} · {"pak:arm"} · net::app_id — TopicRegistry::publish 와 같다)
   template <class T>
   void publish(const std::string& topic, T message, QoS qos, const net::AppFilter& to) {
     const std::string& resolved = context_.resolve_name(name_, topic);
@@ -156,7 +159,7 @@ class Node {
                                CallbackGroup group = CallbackGroup::MutuallyExclusive) {
     const std::string& resolved = context_.resolve_name(name_, service_name);
     record_interface("service", resolved, msgs::message_type_name<Req>());
-    ServiceServer server = context_.services().create_service<Req, Res>(resolved, std::move(handler), introspection, group);
+    ServiceServer server = context_.services().create_service<Req, Res>(resolved, std::move(handler), introspection, group, net::detail::node_name(name_, {}, id_));
     services_.push_back(server);
     return server;
   }
@@ -165,7 +168,7 @@ class Node {
   Res call_service(const std::string& service_name, const Req& request) {
     const std::string& resolved = context_.resolve_name(name_, service_name);
     record_interface("client", resolved, msgs::message_type_name<Req>());
-    net::detail::calling_node() = net::detail::node_name(name_, {});
+    net::detail::calling_node() = net::detail::node_name(name_, {}, id_);
     return context_.services().call<Req, Res>(resolved, request);
   }
 
@@ -255,6 +258,7 @@ class Node {
   Context& context_;
   std::shared_ptr<Strand> strand_ = std::make_shared<Strand>(context_.executor());
   std::string name_;
+  const std::uint64_t id_ = hash::random_id();
   Parameter<std::string> log_level_;
   std::unique_ptr<NodeLogger> logger_;
   std::vector<std::shared_ptr<detail::SubscriptionBase>> subscriptions_;  // interfaces_mutex_

@@ -52,6 +52,7 @@ struct TopicEndpoint {
   std::string type;
   std::string node;        // 노드를 거치지 않고 context().topics() 로 바로 내거나 받으면 "" (어느 노드인지 모른다)
   std::string node_class;  // 그 노드의 C++ 클래스, 이름공간까지 (모르면 "")
+  std::uint64_t node_id = 0;  // Node::id() (0 = 모른다)
   bool publisher = false;  // 아니면 구독
   QoS qos;                 // 발행자는 마지막으로 낸 것의 QoS
   SubscriptionStats stats{};  // 구독만
@@ -81,6 +82,7 @@ struct Delivery {
   bool age_known = true;
   const net::detail::NodeName* node = nullptr;  // 보낸 노드 (nullptr = 모른다)
   bool gone = false;         // 큐에서 기다리는 사이 보낸 App 이 떠났다
+  net::AppFilter to{};       // 노드까지 고른 publish 의 to: 맞는 노드의 구독에만 준다 (비면 모두 — App 만 골랐으면 이 App 의 구독은 다 받는다)
 };
 // node: 이 App 이 낸다면 그 노드. 다른 App 의 것을 다시 내는 중이면 처음 낸 노드를 쓴다
 [[nodiscard]] Delivery make_delivery(const void* message, const QoS& qos, double now, const NodeCell& node);
@@ -139,6 +141,22 @@ std::size_t keep_last(Queue& queue, const Delivery& last, std::size_t depth, boo
   return dropped;
 }
 
+// latched 기록: 낸 노드마다, 고른 노드 (to) 마다 마지막 depth 개 — 한 노드에게 남긴 값이 다른 노드의 것을 밀어내지 않게
+//   고르는 글은 상대가 짓는 것이라 낸 노드마다 kMaxKeptTargets 가지까지만 따로 센다
+inline constexpr std::size_t kMaxKeptTargets = 64;
+template <class History>
+void keep_history(History& history, const Delivery& last, std::size_t depth) {
+  const std::string target = net::to_string(last.to);
+  std::size_t same = 0, all = 0;
+  for (auto it = history.rbegin(); it != history.rend(); ++it) {
+    if (it->second.origin != last.origin || !same_node(it->second, last)) continue;
+    if (++all > depth * kMaxKeptTargets || (net::to_string(it->second.to) == target && ++same > depth)) {
+      history.erase(std::next(it).base());
+      return;
+    }
+  }
+}
+
 struct TopicState;
 struct ChannelBase;
 
@@ -161,6 +179,7 @@ class SubscriptionBase : public std::enable_shared_from_this<SubscriptionBase> {
   [[nodiscard]] QoS qos() const { return qos_; }
   void set_node(NodeCell node);  // 구독한 노드 (Node 가 알린다)
   [[nodiscard]] NodeCell node() const;
+  [[nodiscard]] bool addressed(const Delivery& delivery) const;  // 보낸 쪽이 고른 노드 (Delivery::to) 의 구독인가
   [[nodiscard]] bool last_had_lifespan() const { return lifespan_.load(std::memory_order_relaxed); }  // 마지막 메시지에 lifespan 이 있었다
 
   virtual void push(const std::shared_ptr<const void>& message, const Delivery& delivery, double now) = 0;
@@ -215,6 +234,7 @@ class SubscriptionImpl final : public SubscriptionBase {
         callback_(std::move(callback)), filter_(std::move(filter)) {}
 
   void push(const std::shared_ptr<const void>& message, const Delivery& delivery, double now) override {
+    if (!addressed(delivery)) return;
     auto typed = std::shared_ptr<const T>(message, static_cast<const T*>(message.get()));
     if (filter_ && !filter_(*typed, delivery)) {
       return;  // 큐에 넣기 전에 거른다: 걸러질 메시지가 KEEP_LAST 자리를 밀어내지 않게
@@ -398,7 +418,7 @@ struct TopicState {
   NodeCell node_locked(std::string_view node) {
     if (node.empty()) return nullptr;
     auto found = nodes.find(node);
-    if (found == nodes.end()) found = nodes.emplace(node, std::make_shared<NodeCell::element_type>(net::detail::node_name(std::string(node), {}))).first;
+    if (found == nodes.end()) found = nodes.emplace(node, std::make_shared<NodeCell::element_type>(net::detail::node_name(std::string(node), {}, 0))).first;
     return found->second;
   }
   std::shared_ptr<PublishGate> gate_locked(const std::string& topic, std::string_view node) const {
@@ -441,7 +461,7 @@ void publish_to(TopicState& state, Channel<T>& channel, const std::string& topic
     if (qos.latched()) {
       channel.history.emplace_back(message, delivery);
       channel.kept_qos = qos;
-      keep_last(channel.history, delivery, qos.depth.value_or(1), true);
+      keep_history(channel.history, delivery, qos.depth.value_or(1));
     }
     subscribers = channel.subscribers;
   }
@@ -627,7 +647,7 @@ class TopicRegistry {
   template <class T>
   Subscription<T> subscribe(const std::string& topic, std::function<void(const T&)> callback, QoS qos,
                             net::AppFilter from, std::function<bool(const T&)> where = {},
-                            std::shared_ptr<Strand> strand = nullptr) {
+                            std::shared_ptr<Strand> strand = nullptr, std::string_view node = {}) {
     auto state = state_;
     std::function<bool(const T&, const detail::Delivery&)> filter;
     const bool narrowed = from.names_apps();  // ":lidar_front" 는 App 을 고른 것이 아니다 (only_from_chosen_apps)
@@ -647,6 +667,7 @@ class TopicRegistry {
       impl = std::make_shared<detail::SubscriptionImpl<T>>(topic, qos, executor_, std::move(strand), state, channel,
                                                            std::move(callback), std::move(filter));
       impl->only_from = narrowed;
+      impl->set_node(state->node_locked(node));  // 아래의 남은 값이 이 노드의 것인지 보기 전에
       std::lock_guard<std::mutex> channel_lock(channel->mutex);
       {
         auto subscribers = std::make_shared<detail::SubscriberList>(*channel->subscribers);
@@ -656,12 +677,14 @@ class TopicRegistry {
       if (qos.latched()) {
         const double now = state->time->monotonic();
         const std::size_t depth = qos.depth.value_or(1);
-        const auto& history = channel->history;
-        for (std::size_t i = 0; i < history.size(); ++i) {
+        std::vector<const typename decltype(channel->history)::value_type*> mine;
+        for (const auto& kept : channel->history)
+          if (impl->addressed(kept.second)) mine.push_back(&kept);
+        for (std::size_t i = 0; i < mine.size(); ++i) {
           std::size_t newer = 0;  // App 의 노드마다 마지막 depth 개만, 낸 차례로 다시 준다
-          for (std::size_t j = i + 1; j < history.size(); ++j) newer += history[j].second.origin == history[i].second.origin && detail::same_node(history[j].second, history[i].second) ? 1 : 0;
+          for (std::size_t j = i + 1; j < mine.size(); ++j) newer += mine[j]->second.origin == mine[i]->second.origin && detail::same_node(mine[j]->second, mine[i]->second) ? 1 : 0;
           if (newer >= depth) continue;
-          impl->push(history[i].first, history[i].second, now);  // paused 상태라 큐에만 쌓인다 (lifespan 이 지난 것은 스스로 버린다)
+          impl->push(mine[i]->first, mine[i]->second, now);  // paused 상태라 큐에만 쌓인다 (lifespan 이 지난 것은 스스로 버린다)
         }
       }
       subscription_hook = state->subscription_hook;
@@ -673,7 +696,7 @@ class TopicRegistry {
     return Subscription<T>(std::move(impl));
   }
 
-  // node: 내는 노드의 이름 (Node 가 넘긴다 — endpoints() 에 보인다)
+  // node: 내는 노드의 이름 (Node 가 넘긴다 — endpoints() 에 보인다). subscribe 의 node 는 구독하는 노드: 노드를 골라 보낸 것은 그 이름으로 받는다
   template <class T>
   void publish(const std::string& topic, T message, QoS qos = QOS_DEFAULT, std::string_view node = {}) {
     publish<T>(topic, std::make_shared<const T>(std::move(message)), qos, node);
@@ -699,7 +722,8 @@ class TopicRegistry {
     detail::publish_gated<T>(state_, channel, topic, message, qos, cell, gate.get());
   }
 
-  // to 의 어느 항목에든 맞는 App 에게만, 저마다 한 번 보낸다 (중계 너머도). latched 면 그 App 이 나중에 구독해도 받는다. 이 App 안의 구독자는 그대로 받는다.
+  // to 의 어느 항목에든 맞는 App 에게만, 저마다 한 번 보낸다 (중계 너머도). latched 면 그 App 이 나중에 구독해도 받는다. App 만 고르면 이 App 안의 구독자는 그대로 받는다.
+  //   노드까지 적으면 ("pak:arm") 그 App 안에서도 그 노드의 구독만 받는다. 이 App 의 노드도 이름으로 고른다. 노드 없이 만든 구독은 받지 않는다
   template <class T>
   void publish(const std::string& topic, T message, QoS qos, const net::AppFilter& to, std::string_view node = {}) {
     const net::detail::PublishTargetScope scope(to);
@@ -845,9 +869,9 @@ class TopicRegistry {
   [[nodiscard]] bool silenced(const std::string& topic) const;
   // 끝난 노드를 발행자에서 뺀다 (Node::shutdown)
   void forget_publisher(std::string_view node);
-  // 노드의 이름칸 (구독에 단다) · 그 노드의 클래스가 정해졌다 (Node 가 부른다)
+  // 노드의 이름칸 (구독에 단다) · 그 노드의 id 와 클래스가 정해졌다 (Node 가 부른다)
   [[nodiscard]] detail::NodeCell node_cell(std::string_view node);
-  void set_node_class(std::string_view node, std::string node_class);
+  void set_node(std::string_view node, std::string node_class, std::uint64_t id);
 
  private:
   void install_hooks_locked(std::shared_ptr<const detail::PublishHooks> hooks) {

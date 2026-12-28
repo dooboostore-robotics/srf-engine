@@ -1,4 +1,5 @@
 // 노드 고르기 ("App:노드") 와 그 바탕: 노드 이름이 어디까지 건너오는지, 같은 토픽을 두 노드가 낼 때, 서비스 · 액션의 노드
+#include <atomic>
 #include <chrono>
 #include <map>
 #include <memory>
@@ -10,6 +11,7 @@
 
 #include "srf_engine/action.hpp"
 #include "srf_engine/app.hpp"
+#include "srf_engine/net/rpc.hpp"
 #include "srf_engine/node.hpp"
 #include "srf_engine/util/yaml.hpp"
 #include "test_framework.hpp"
@@ -110,8 +112,30 @@ SRF_TEST(node_select_reads_every_form) {
     if (!ok) std::printf("  '%s'\n", row.text);
     CHECK(ok);
   }
-  for (const char* bad : {":", "pak:", "/pa.*/:", "pak:/", "pak://", "pak:/lidar", "pak:/[/", "pak:a:b", "pak:front#3f2a1c", "pak#e2a64:front", "pak#:front", "/pa.*/#e2a643:front", "/pa.*:front", "pak:/a/:/b/"})
+  for (const char* bad : {":", "pak:", "/pa.*/:", "pak:/", "pak://", "pak:/lidar", "pak:/[/", "pak:a:b", "pak:front#3f2a1", "pak:front#", "pak:/a/#3f2a1c", "pak#e2a64:front", "pak#:front", "/pa.*/#e2a643:front", "/pa.*:front", "pak:/a/:/b/"})
     if (reason([&] { (void)net::parse_app(bad); }).empty()) std::printf("  '%s' 을 받았다\n", bad), CHECK(false);
+  // 노드도 id 앞자리로: 이름은 같고 id 가 다른 노드 (App 을 다시 켰다) 는 맞지 않는다
+  constexpr std::uint64_t front = 0x3f2a1c0000000001;
+  for (const char* text : {"pak:lidar_front#3f2a1c", "pak:#3f2a1c", ":lidar_front#3f2a1c0000000001"}) {
+    const auto one = net::parse_app(text);
+    CHECK_EQ(std::string(text), net::to_string(one));
+    CHECK(one.names_node() && one.exact() == 0);
+    CHECK(one.matches(pak, "pak", "lidar_front", front) && one.matches_own(pak, "pak", "lidar_front", front));
+    CHECK(!one.matches(pak, "pak", "lidar_front", front ^ (1ULL << 60)) && !one.matches(pak, "pak", "lidar_front"));
+  }
+  CHECK_EQ(std::string("lidar_front#3f2a1c"), net::app_tag("lidar_front", front, 6));
+  // App 부분만 · App 하나로 좁히기
+  CHECK_EQ(std::string("pak"), net::to_string(net::AppFilter{"pak:x"}.apps()));
+  CHECK((net::AppFilter{"pak", ":x"}.apps().any()));
+  CHECK_EQ(std::string("#e2a6430000000000:x"), net::to_string(net::parse_app("#e2a643:x").at(0xe2a6430000000000)));
+  // 다른 App 에 보내는 글: 되읽으면 같고, 받는 App 을 괴롭힐 수 있는 것은 거절한다
+  const net::AppFilter sent{"pak:lidar_front#3f2a1c", "/pa.*/:/lidar.*/", "pa23"};
+  CHECK_EQ(net::to_string(sent), net::to_string(net::detail::read_wire(net::detail::wire_text(sent))));
+  for (const std::string& bad : {std::string("pak:/(a?){30000}/"), "pak:" + std::string(300, 'a'), std::string("pak:a\nb")}) {
+    CHECK(!reason([&] { (void)net::detail::wire_text(net::parse_app(bad)); }).empty());
+    CHECK(!reason([&] { (void)net::detail::read_wire(bad); }).empty());
+  }
+  CHECK(!reason([&] { (void)net::detail::read_wire(""); }).empty());
   // 목록이면 하나라도 맞으면 맞는다
   const net::AppFilter several{"pa23", "pak:lidar_front"};
   CHECK(several.matches(pa23, "pa23", "x") && several.matches(pak, "pak", "lidar_front") && !several.matches(pak, "pak", "x") && several.names_node() && several.names_apps());
@@ -149,18 +173,6 @@ SRF_TEST(node_select_is_refused_where_only_apps_are_chosen) {
     CHECK(starts([&](auto& network) { network.security = true, network.clients.push_back({{node}, {key}}); }).find(node) != std::string::npos);
   }
   Context context(peer("pak"));
-  Node node(context, "arm");
-  auto server = node.create_service<Empty, String>("who", [](const Empty&) { return String{"arm"}; });
-  const net::AppFilter one{"pak:arm"};
-  CHECK(!reason([&] { node.publish("scan", String{"x"}, srf_engine::QOS_DEFAULT, one); }).empty());
-  CHECK(!reason([&] { net::detail::PublishTargetScope scope(one); }).empty());
-  CHECK(net::detail::publish_target().any());  // 거절한 뒤에 남지 않는다
-  CHECK(!reason([&] { (void)context.services().call<Empty, String>("who", {}, one); }).empty());
-  CHECK(!reason([&] { (void)context.services().owners("who", one); }).empty());
-  auto action = std::make_unique<srf_engine::ActionServer<String, String, String>>(node, "wave", [](srf_engine::ServerGoalHandle<String, String>&) { return String{"done"}; });
-  srf_engine::ActionClient<String, String, String> client(node, "wave");
-  CHECK(!reason([&] { (void)client.send_goal(String{"x"}, {}, one); }).empty());
-  CHECK(!reason([&] { (void)client.cancel_all_goals(one); }).empty());
   net::PeerRelay relay;
   relay.filter.apps = {"viz:button"};
   CHECK(!reason([&] { context.peer_network()->set_relay(relay); }).empty());
@@ -253,7 +265,7 @@ SRF_TEST(node_latched_value_from_the_constructor_is_replaced) {
   CHECK(heard_by(pak, "state"));
   Slam slam(pak);
   slam.create_publisher<String>("other");
-  pak.topics().set_node_class("slam", "Slam");
+  pak.topics().set_node("slam", "Slam", slam.id());
   slam.publish("state", String{"mapping"}, srf_engine::QOS_LATCHED);
   CHECK(early.is("pak/slam=starting pak/slam=mapping "));
   Heard late(viewer, "state", srf_engine::QOS_LATCHED), own(pak, "state", srf_engine::QOS_LATCHED);
@@ -302,4 +314,204 @@ SRF_TEST(node_of_a_service_caller_is_known) {
   CHECK_EQ(std::string("/panel"), (local.call_service<Empty, String>("who", {}).data));
   CHECK_EQ(std::string("/"), (pak.services().call<Empty, String>("who", {}).data));
   CHECK_EQ(std::string("/panel / /panel"), (local.call_service<Empty, String>("outer", {}).data));  // 안에서 다시 부른 것은 부른 노드의 것이 아니다
+}
+
+namespace {
+// 키로 서로 확인하는 것과 아닌 것 둘 다로 돈다: 고른 노드는 도장이 덮는다
+Context::Options linked(const std::string& name, bool keyed, std::vector<std::uint16_t> servers = {}) {
+  auto options = peer(name, std::move(servers));
+  if (!keyed) return options;
+  options.network.security = true;
+  options.network.secret_key = secret_key(name);
+  for (auto& server : options.network.servers) server.public_key = public_key("router");
+  for (const char* who : {"router", "pak", "pa23", "viewer"}) {
+    if (name == who) continue;
+    options.network.add_client(who, public_key(who));
+    options.network.add_app(who, public_key(who));
+  }
+  return options;
+}
+// 노드 하나의 구독: 받은 글
+struct Ears {
+  Ears(Node& node, const std::string& topic, srf_engine::QoS qos)
+      : subscription(node.subscribe<String>(topic, [this](const String& message) {
+          std::lock_guard<std::mutex> lock(mutex);
+          got += message.data + " ";
+        }, qos)) {}
+  ~Ears() { subscription.cancel(); }
+  std::string all() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return got;
+  }
+  bool is(const std::string& want) {
+    if (!eventually([&] { return all() == want; }, 4000ms)) return std::printf("  받은 것: '%s', 바라는 것: '%s'\n", all().c_str(), want.c_str()), false;
+    std::this_thread::sleep_for(200ms);
+    return all() == want;
+  }
+  std::mutex mutex;
+  std::string got;
+  srf_engine::Subscription<String> subscription;
+};
+std::string hex6(std::uint64_t id) { return net::app_tag("", id, 6); }
+// 글로 주고받는 액션 "wave"
+void register_wave() {
+  net::ActionCodec codec;
+  codec.name = "wave";
+  codec.encode_goal = codec.encode_feedback = codec.encode_result = [](const std::any& value) { const auto text = std::any_cast<String>(value).data; return std::vector<std::uint8_t>(text.begin(), text.end()); };
+  codec.decode_goal = codec.decode_feedback = codec.decode_result = [](const std::uint8_t* data, std::size_t size) -> std::any { return String{std::string(data, data + size)}; };
+  net::register_action_codec(std::move(codec));
+}
+}  // namespace
+
+// 같은 노드의 id 가 토픽 · 서비스 · 액션에서 같고, App 을 다시 켜면 이름은 같고 id 만 바뀐다. 남긴 값은 이름으로 세니 늘지 않는다
+SRF_TEST(node_id_comes_with_topics_services_and_actions) {
+  using Wave = srf_engine::ActionServer<String, String, String>;
+  register_wave();
+  Context router(peer("router")), viewer(peer("viewer", {port(router)}));
+  Node button(viewer, "button");
+  std::mutex mutex;
+  std::vector<std::uint64_t> topic_ids;
+  auto heard = viewer.topics().subscribe<String>("state", [&](const String&) {
+    std::lock_guard<std::mutex> lock(mutex);
+    topic_ids.push_back(net::message_origin().node_id);
+  }, srf_engine::QOS_LATCHED);
+  const auto count = [&] { std::lock_guard<std::mutex> lock(mutex); return topic_ids.size(); };
+  std::vector<std::uint64_t> made;
+  for (std::size_t run = 1; run <= 2; ++run) {
+    Context pak(peer("pak", {port(router)}));
+    Node arm(pak, "arm"), base(pak, "base");
+    CHECK(arm.id() != 0 && base.id() != 0 && arm.id() != base.id());
+    made.push_back(arm.id());
+    const auto who = [] { const auto from = net::message_origin(); return from.name + "/" + from.node + hex6(from.node_id); };
+    auto server = arm.create_service<Empty, String>("who", [&](const Empty&) { return String{who()}; });
+    std::string executed;
+    Wave wave(arm, "wave", [&](srf_engine::ServerGoalHandle<String, String>&) { std::lock_guard<std::mutex> lock(mutex); executed = who(); return String{"done"}; });
+    CHECK(heard_by(pak, "state"));
+    arm.publish("state", String{"on"}, srf_engine::QOS_LATCHED);
+    CHECK(eventually([&] { return count() == run; }));
+    CHECK(eventually([&] { return viewer.services().owners("who").size() == 1 && viewer.services().owners("wave/send_goal").size() == 1; }));
+    const std::string me = "viewer/button" + hex6(button.id());
+    CHECK_EQ(me, (button.call_service<Empty, String>("who", {}).data));
+    CHECK_EQ("/base" + hex6(base.id()), (base.call_service<Empty, String>("who", {}).data));
+    srf_engine::ActionClient<String, String, String> client(button, "wave");
+    const auto goal = client.send_goal(String{"x"});
+    CHECK(goal->result(5.0).status == srf_engine::GoalStatus::Succeeded);
+    std::lock_guard<std::mutex> lock(mutex);
+    CHECK_EQ(me, executed);
+    CHECK_EQ(made.back(), topic_ids.back());
+  }
+  CHECK(made[0] != made[1]);
+  Heard late(viewer, "state", srf_engine::QOS_LATCHED);
+  std::this_thread::sleep_for(200ms);
+  CHECK(late.all().size() <= std::string("pak/arm=on ").size());
+}
+
+SRF_TEST(node_to_gives_a_message_only_to_the_chosen_nodes) {
+  for (const bool keyed : {false, true}) {
+    Context router(linked("router", keyed));
+    Context pak(linked("pak", keyed, {port(router)})), pa23(linked("pa23", keyed, {port(router)})), viewer(linked("viewer", keyed, {port(router)}));
+    Node arm(pak, "arm"), base(pak, "base"), other(pa23, "arm"), button(viewer, "button");
+    const auto qos = srf_engine::QOS_KEEP_ALL;
+    Ears at_arm(arm, "cmd", qos), at_base(base, "cmd", qos), at_other(other, "cmd", qos);
+    Heard nameless(pak, "cmd", qos);
+    CHECK(eventually([&] { return button.create_publisher<String>("cmd").get_subscription_count() == 2; }));
+    const auto say = [&](const std::string& text, const net::AppFilter& to) { button.publish("cmd", String{text}, qos, to); };
+    say("1", {"pak:arm"});
+    say("2", {"/pa.*/:arm"});
+    say("3", {":base"});
+    say("4", {"pa23", "pak:base"});
+    say("5", {"pak:arm" + hex6(arm.id())});
+    say("6", {"pak:arm" + hex6(~arm.id())});
+    say("7", {"pak:/.*/"});
+    say("8", {"pak"});
+    // 이 App 의 노드도 고른다. App 만 적으면 지금처럼 이 App 의 구독은 모두 받는다
+    CHECK(at_arm.is("1 2 5 7 8 ") && at_base.is("3 4 7 8 ") && at_other.is("2 4 "));
+    CHECK(eventually([&] { return base.create_publisher<String>("cmd").get_subscription_count() == 4; }));
+    base.publish("cmd", String{"9"}, qos, {"pak:arm"});
+    base.publish("cmd", String{"10"}, qos, {"pa23:arm"});
+    base.publish("cmd", String{"11"}, qos, {"pa23"});
+    CHECK(at_arm.is("1 2 5 7 8 9 11 ") && at_base.is("3 4 7 8 11 ") && at_other.is("2 4 10 11 "));
+    CHECK_EQ(std::string("viewer/button=8 /base=11 "), nameless.all());  // 노드 없이 만든 구독은 노드를 고른 것을 받지 않는다
+    CHECK(!reason([&] { say("x", {"pak:/a{2}/"}); }).empty());
+  }
+}
+
+// 노드마다 다른 값을 남긴다: 늦게 온 App 도, 늦게 만든 구독도 자기 노드의 마지막 것만 받는다
+SRF_TEST(node_to_keeps_a_latched_value_for_each_node) {
+  Context router(peer("router")), viewer(peer("viewer", {port(router)}));
+  Node button(viewer, "button");
+  const auto qos = srf_engine::QOS_LATCHED;
+  for (const char* text : {"old", "arm"}) button.publish("mode", String{text}, qos, {"pak:arm"});
+  button.publish("mode", String{"base"}, qos, {"pak:base"});
+  Context pak(peer("pak", {port(router)}));
+  Node arm(pak, "arm"), base(pak, "base"), third(pak, "third");
+  Ears at_arm(arm, "mode", qos), at_base(base, "mode", qos), at_third(third, "mode", qos);
+  CHECK(at_arm.is("arm ") && at_base.is("base "));
+  Ears late_arm(arm, "mode", qos), late_base(base, "mode", qos);
+  CHECK(late_arm.is("arm ") && late_base.is("base ") && at_third.all().empty());
+  button.publish("mode", String{"next"}, qos, {"pak:arm"});
+  CHECK(at_arm.is("arm next ") && at_base.is("base "));
+  Ears later(arm, "mode", qos);
+  CHECK(later.is("next "));
+}
+
+// depth 1 인 명령이 보내는 줄에서 다른 노드로 가는 것을 밀어내지 않는다
+SRF_TEST(node_to_commands_for_two_nodes_do_not_push_each_other_out) {
+  Context router(peer("router")), pak(peer("pak", {port(router)})), viewer(peer("viewer", {port(router)}));
+  Node arm(pak, "arm"), base(pak, "base"), button(viewer, "button");
+  Ears at_arm(arm, "cmd", srf_engine::QOS_COMMAND), at_base(base, "cmd", srf_engine::QOS_COMMAND);
+  CHECK(heard_by(viewer, "cmd"));
+  std::string last;
+  for (int i = 0; i < 300; ++i) {
+    last = std::to_string(i) + " ";
+    button.publish("cmd", String{"a" + std::to_string(i)}, srf_engine::QOS_COMMAND, {"pak:arm"});
+    button.publish("cmd", String{"b" + std::to_string(i)}, srf_engine::QOS_COMMAND, {"pak:base"});
+  }
+  CHECK(eventually([&] { return at_arm.all().ends_with("a" + last) && at_base.all().ends_with("b" + last); }));
+}
+
+SRF_TEST(node_to_checks_who_serves_a_service_or_an_action) {
+  using Wave = srf_engine::ActionServer<String, String, String>;
+  register_wave();
+  const auto fails = [](auto call) -> std::string {
+    try {
+      (void)call();
+    } catch (const std::exception& error) {
+      return error.what();
+    }
+    return "";
+  };
+  for (const bool keyed : {false, true}) {
+    Context router(linked("router", keyed));
+    Context pak(linked("pak", keyed, {port(router)})), pa23(linked("pa23", keyed, {port(router)})), viewer(linked("viewer", keyed, {port(router)}));
+    Node arm(pak, "arm"), base(pak, "base"), other(pa23, "arm"), button(viewer, "button");
+    auto server = arm.create_service<Empty, String>("who", [](const Empty&) { return String{"pak"}; });
+    auto second = other.create_service<Empty, String>("who", [](const Empty&) { return String{"pa23"}; });
+    std::atomic<int> canceled{0};
+    const auto wait_for_cancel = [&](srf_engine::ServerGoalHandle<String, String>& goal) {
+      for (int i = 0; i < 1000 && !goal.is_cancel_requested(); ++i) std::this_thread::sleep_for(5ms);
+      if (goal.is_cancel_requested()) ++canceled;
+      return String{"done"};
+    };
+    Wave wave(arm, "wave", wait_for_cancel), wave2(other, "wave", wait_for_cancel);
+    CHECK(eventually([&] { return viewer.services().owners("who").size() == 2 && viewer.services().owners("wave/cancel_goal").size() == 2 && pak.services().owners("who").size() == 2; }));
+    const auto ask = [](Context& from, const net::AppFilter& to) { return from.services().call<Empty, String>("who", {}, to).data; };
+    for (Context* from : {&viewer, &pak}) {
+      CHECK_EQ(std::string("pak"), ask(*from, {"pak:arm"}));
+      CHECK_EQ(std::string("pak"), ask(*from, {"pak:arm" + hex6(arm.id())}));
+      CHECK_EQ(std::string("pa23"), ask(*from, {"pa23:arm"}));
+      const auto wrong = fails([&] { return ask(*from, {"pak:base"}); });
+      CHECK(wrong.find("pak:base") != std::string::npos && wrong.find(":arm" + hex6(arm.id())) != std::string::npos);
+      for (const net::AppFilter& both : {net::AppFilter{":arm"}, net::AppFilter{"/pa.*/:arm"}}) CHECK(!reason([&] { (void)ask(*from, both); }).empty());  // 주인이 둘이다
+      const net::detail::PublishTargetScope scope(net::AppFilter{"pa23:base"});  // 물려받은 대상은 App 만 본다
+      CHECK_EQ(std::string(from == &pak ? "pak" : "pa23"), ask(*from, {}));
+    }
+    srf_engine::ActionClient<String, String, String> client(button, "wave");
+    CHECK(!fails([&] { return client.send_goal(String{"x"}, {}, {"pak:base"}); }).empty());
+    const auto one = client.send_goal(String{"x"}, {}, {"pak:arm"}), two = client.send_goal(String{"x"}, {}, {"pa23:arm"});
+    CHECK(!client.cancel_all_goals({"/pa.*/:base"}));
+    CHECK(client.cancel_all_goals({"/pa.*/:arm"}));
+    CHECK(one->result(5.0).status == srf_engine::GoalStatus::Canceled && two->result(5.0).status == srf_engine::GoalStatus::Canceled);
+    CHECK_EQ(2, canceled.load());
+  }
 }

@@ -14,6 +14,14 @@ namespace {
 thread_local ServiceCall* t_call = nullptr;
 }
 
+void check_node(const ServiceBase& service, const net::AppFilter& to, std::uint64_t self) {
+  static const net::detail::NodeName none;
+  const auto& node = service.node ? *service.node : none;
+  const std::string app = net::app_name(self);
+  if (!to.names_node() || to.matches(self, app, node.node, node.id)) return;
+  throw i18n::Error("srf-engine.service.another_node_serves_it", service.name.c_str(), net::to_string(to).c_str(), (net::app_tag(app, self) + ":" + (node.node.empty() ? "?" : net::app_tag(node.node, node.id, 6))).c_str());
+}
+
 ServiceCall::ServiceCall(ServiceBase& service) : service_(service), outer_(t_call) {
   std::lock_guard<std::mutex> lock(service.calls_mutex);
   if (service.closed) net::detail::calling_node() = nullptr;  // 부른 노드의 이름을 다음 부름에 남기지 않는다
@@ -154,7 +162,6 @@ void ServiceRegistry::set_remote_owners(detail::RemoteOwners hook) {
 }
 
 std::set<std::uint64_t> ServiceRegistry::owners(const std::string& name, const net::AppFilter& to) const {
-  net::refuse_nodes(to, "service");
   detail::RemoteOwners remote;
   {
     std::lock_guard<std::mutex> lock(state_->mutex);
@@ -216,6 +223,18 @@ std::vector<std::uint8_t> ServiceRegistry::invoke_encoded(
     return {};
   }
   return service->invoke_encoded(request, encoder);
+}
+
+void ServiceRegistry::check_node(const std::string& name, const net::AppFilter& to) const {
+  std::shared_ptr<detail::ServiceBase> service;
+  std::uint64_t self = 0;
+  {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    const auto found = state_->services.find(name);
+    if (found == state_->services.end()) return;
+    service = found->second, self = state_->self_id;
+  }
+  detail::check_node(*service, to, self);
 }
 
 bool ServiceRegistry::has_service(const std::string& name) const {

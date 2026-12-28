@@ -40,6 +40,8 @@ struct RpcEnvelope {
   std::uint64_t target = 0;  // 요청: 이 App (id) 의 서비스만 (0 = 닿는 아무 주인)
   std::uint64_t caller = 0;  // 요청: 처음 부른 App (중계를 거쳐도 그대로 — relay · message_origin)
   std::string caller_node{};  // 요청: 부른 노드 ("" = 노드 없이) — message_origin().node
+  std::uint64_t caller_node_id = 0;
+  std::string to{};  // 요청: 노드까지 고른 글 (detail::wire_text). 주인이 자기 노드와 견준다 ("" = App 만 골랐다)
   std::vector<std::uint8_t> seal{};  // 끝에서 끝까지의 도장 (session.hpp, 28 바이트. 비면 없음) — 가운데 App 은 그대로 넘긴다
 };
 

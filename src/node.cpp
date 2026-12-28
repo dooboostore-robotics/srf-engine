@@ -24,6 +24,7 @@ Node::Node(Context& context, std::string name, std::map<std::string, ParamValue>
     : context_(context), name_(name.empty() ? "node_" + std::to_string(next_node_id.fetch_add(1)) : std::move(name)) {
   net::check_node_name(name_);
   context_.register_node(name_);
+  context_.topics().set_node(name_, {}, id_);
   if (!parameters.empty()) {
     context_.parameters().set_node_overrides(name_, std::move(parameters));
   }
@@ -65,7 +66,7 @@ void Node::note_class() {
   if (known != nullptr && (*known == type || type == typeid(Node))) return;  // 소멸 중에는 다시 Node 로 보인다
   int status = 0;
   const std::unique_ptr<char, decltype(&std::free)> name(abi::__cxa_demangle(type.name(), nullptr, nullptr, &status), &std::free);
-  context_.topics().set_node_class(name_, status == 0 && name ? name.get() : type.name());
+  context_.topics().set_node(name_, status == 0 && name ? name.get() : type.name(), id_);
   class_.store(&type, std::memory_order_release);
 }
 
@@ -178,7 +179,6 @@ msgs::DiagnosticStatus Node::diagnostic_status() const {
 
 void Node::keep_subscription(std::shared_ptr<detail::SubscriptionBase> subscription) {
   note_class();
-  subscription->set_node(context_.topics().node_cell(name_));
   std::lock_guard<std::mutex> lock(interfaces_mutex_);
   subscriptions_.push_back(std::move(subscription));
 }

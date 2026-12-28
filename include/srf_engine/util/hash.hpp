@@ -32,5 +32,6 @@ bool equal(std::string_view a, std::string_view b);
 
 // 운영체제 난수(std::random_device)로 bytes 바이트 → 16진 문자열 (nonce·세션 id)
 std::string random_hex(std::size_t bytes);
+std::uint64_t random_id();  // App · 노드의 id: 0 이 아니다
 
 }  // namespace srf_engine::hash

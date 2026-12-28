@@ -5,10 +5,10 @@
 #include "net/session.hpp"
 #include "srf_engine/net/rpc.hpp"
 #include "srf_engine/sensor/sensor_manager.hpp"
+#include "srf_engine/util/hash.hpp"
 #include "srf_engine/util/i18n.hpp"
 
 #include <memory>
-#include <random>
 #include <stdexcept>
 #include <utility>
 
@@ -17,9 +17,7 @@ namespace srf_engine {
 namespace {
 
 std::uint64_t new_app_id(const net::PeerNetworkOptions& network) {
-  std::random_device device;
-  std::uint64_t id = 0;
-  while (id == 0) id = (static_cast<std::uint64_t>(device()) << 32) ^ device();
+  const std::uint64_t id = hash::random_id();
   if (!network.enabled() || !network.security_on() || network.secret_key.empty()) return id;
   return (id & ~std::uint64_t{0xffffffff}) | net::key_mark(net::key_pair(net::parse_secret_key(network.secret_key, "the secret key of this App")).open);
 }
@@ -62,7 +60,7 @@ Context::Context(Options options, std::uint64_t id)
     if (rule.from.empty() || rule.to.empty()) throw i18n::ErrorOf<std::invalid_argument>("srf-engine.context.remappings_both_from_and_to", rule.from.c_str(), rule.to.c_str());
   }
   if (!artifacts_directory_.empty()) std::filesystem::create_directories(artifacts_directory_);  // 없으면 만든다 (실패하면 예외 — 쓸 수 없는 폴더를 늦게 알지 않게)
-  topics_->set_self(id_, name_);
+  topics_->set_self(id_, options.network.name);  // 다른 App 이 부르는 이름
   topics_->set_time(time_source_, *timers_);
   sensors_->set_time_source(time_source_.get());
   services_->set_self(id_);
@@ -86,7 +84,7 @@ Context::Context(Options options, std::uint64_t id)
     topics_->publish(service + SERVICE_EVENT_SUFFIX, std::move(event), QOS_KEEP_ALL);
   };
   services_->set_events(std::move(events));
-  net::detail::remember_app(id_, name_);  // 내 이름도 이름표에 (peer 들에게 알릴 때 · 필터가 이 App 을 고를 때)
+  net::detail::remember_app(id_, options.network.name);  // 내 이름도 이름표에 (peer 들에게 알릴 때 · 필터가 이 App 을 고를 때)
   if (options.network.enabled()) {
     peer_network_ = std::make_unique<net::PeerNetwork>(*this, std::move(options.network));
   }

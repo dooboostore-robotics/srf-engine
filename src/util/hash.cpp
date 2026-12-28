@@ -139,4 +139,11 @@ std::string random_hex(std::size_t bytes) {
   return hex(reinterpret_cast<const std::uint8_t*>(raw.data()), raw.size());
 }
 
+std::uint64_t random_id() {
+  std::random_device device;
+  std::uint64_t id = 0;
+  while (id == 0) id = (static_cast<std::uint64_t>(device()) << 32) ^ device();
+  return id;
+}
+
 }  // namespace srf_engine::hash

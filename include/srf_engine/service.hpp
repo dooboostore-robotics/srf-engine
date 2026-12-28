@@ -60,6 +60,7 @@ struct ServiceBase {
   std::string type_name;
   ServiceIntrospection introspection = ServiceIntrospection::Contents;
   bool reentrant = false;
+  const net::detail::NodeName* node = nullptr;  // 만든 노드 (nullptr = 노드 없이)
   // 도는 처리기의 수. ServiceServer::destroy 가 기다린다
   std::mutex calls_mutex;
   std::condition_variable calls_cv;
@@ -71,6 +72,9 @@ struct ServiceBase {
   virtual std::vector<std::uint8_t> invoke_encoded(const std::any& request,
                                                    const ServiceResponseEncoder& encoder) = 0;
 };
+
+// to 에 노드가 적혀 있는데 이 서비스를 낸 노드가 아니면 std::runtime_error. self: 이 App 의 id
+void check_node(const ServiceBase& service, const net::AppFilter& to, std::uint64_t self);
 
 // 처리기가 도는 동안. 내려간 서비스면 ServiceNotFoundError
 class ServiceCall {
@@ -193,7 +197,7 @@ class ServiceRegistry {
 
   template <class Req, class Res>
   ServiceServer create_service(const std::string& name, std::function<Res(const Req&)> handler, ServiceIntrospection introspection = ServiceIntrospection::Contents,
-                               CallbackGroup group = CallbackGroup::MutuallyExclusive) {
+                               CallbackGroup group = CallbackGroup::MutuallyExclusive, const net::detail::NodeName* node = nullptr) {
     auto state = state_;
     auto service = std::make_shared<detail::ServiceImpl<Req, Res>>();
     service->name = name;
@@ -204,6 +208,7 @@ class ServiceRegistry {
     service->handler = std::move(handler);
     service->state = state;
     service->introspection = introspection;
+    service->node = node;
     {
       std::lock_guard<std::mutex> lock(state->mutex);
       if (state->stopping) {
@@ -222,12 +227,11 @@ class ServiceRegistry {
   Res call(const std::string& name, const Req& request) {
     return call<Req, Res>(name, request, net::AppFilter{});
   }
-  // 고른 App 의 것만 부른다 ({"pak"} · {"/pa.*/"} · net::app_id). 주인이 둘 이상 맞으면 후보를 적은 std::invalid_argument. 고르지 않으면 이 App 의 것, 없으면 가장 가까운 App 의 것
+  // 고른 App 의 것만 부른다 ({"pak"} · {"/pa.*/"} · net::app_id). 주인이 둘 이상 맞으면 후보를 적은 std::invalid_argument. 노드까지 적었으면 ({"pak:arm"}) App 부분으로 주인을 찾고, 그 서비스를 다른 노드가 내면 std::runtime_error. 고르지 않으면 이 App 의 것, 없으면 가장 가까운 App 의 것
   template <class Req, class Res>
   Res call(const std::string& name, const Req& request, const net::AppFilter& to) {
     auto state = state_;
     const auto* node = std::exchange(net::detail::calling_node(), nullptr);  // Node::call_service 가 건 것. 아래의 두 길이 꺼내 간다
-    net::refuse_nodes(to, "service");
     std::shared_ptr<detail::ServiceBase> service;
     detail::RemoteServiceCall remote;
     {
@@ -243,6 +247,7 @@ class ServiceRegistry {
       }
     }
     if (service && !to.any() && to.exact() == 0) net::detail::refuse_many(name, to, owners(name, to));  // 내 것 말고 다른 App 의 것도 맞나
+    if (service) detail::check_node(*service, to, state->self_id);
     if (!service) {
       if (remote) {
         std::any response;
@@ -290,6 +295,8 @@ class ServiceRegistry {
   [[nodiscard]] std::vector<std::string> names() const;
   [[nodiscard]] std::optional<std::pair<std::type_index, std::type_index>> service_types(
       const std::string& name) const;
+  // 다른 App 이 노드까지 골라 불렀다: 이 서비스를 그 노드가 내지 않으면 std::runtime_error
+  void check_node(const std::string& name, const net::AppFilter& to) const;
   // 네트워크에서 받은 요청을 로컬 서비스로 실행한다. 없거나 타입이 다르면 빈 any.
   [[nodiscard]] std::any invoke_any(const std::string& name, const std::any& request) const;
   // 응답을 바로 인코딩한다. 서비스가 없거나 요청 타입이 다르면 빈 벡터.

@@ -29,6 +29,7 @@ Delivery make_delivery(const void* message, const QoS& qos, double now, const No
   Delivery delivery;
   delivery.origin = net::detail::receiving_origin();
   delivery.node = delivery.origin != 0 ? net::detail::receiving_node() : node_of(node);  // App 과 노드는 늘 한 짝
+  if (const auto& to = delivery.origin != 0 ? net::detail::receiving_to() : net::detail::publish_target(); to.names_node()) delivery.to = to;
   delivery.sent = now;
   delivery.deadline = qos.deadline;
   double slack = 0.0;
@@ -42,8 +43,9 @@ Delivery make_delivery(const void* message, const QoS& qos, double now, const No
 
 bool from_chosen(const net::AppFilter& from, const Delivery& delivery, std::uint64_t self_id, const std::string& self_name) {
   if (!from.names_node()) return from.matches(delivery.origin);
-  const std::string node = delivery.node ? delivery.node->node : std::string();
-  return delivery.origin == 0 ? from.matches_own(self_id, self_name, node) : from.matches(delivery.origin, net::app_name(delivery.origin), node);
+  static const net::detail::NodeName unknown;
+  const auto& node = delivery.node ? *delivery.node : unknown;
+  return delivery.origin == 0 ? from.matches_own(self_id, self_name, node.node, node.id) : from.matches(delivery.origin, net::app_name(delivery.origin), node.node, node.id);
 }
 
 void DeadlineWatch::touch(double now) {
@@ -161,6 +163,15 @@ void SubscriptionBase::set_node(NodeCell node) {
 NodeCell SubscriptionBase::node() const {
   std::lock_guard<std::mutex> lock(mutex_);
   return node_;
+}
+
+bool SubscriptionBase::addressed(const Delivery& delivery) const {
+  if (delivery.to.any()) return true;
+  static const net::detail::NodeName unknown;
+  const auto* named = node_of(node());
+  const auto& mine = named ? *named : unknown;
+  const auto state = state_.lock();
+  return state && delivery.to.matches(state->self_id, state->self_name, mine.node, mine.id);
 }
 
 void SubscriptionBase::on_deadline_missed(DeadlineCallback callback) {
@@ -323,14 +334,14 @@ std::vector<TopicEndpoint> TopicRegistry::endpoints() const {
   for (const auto& [name, channel] : state_->channels) {
     std::lock_guard<std::mutex> channel_lock(channel->mutex);
     for (const auto& [cell, qos] : channel->publishers) {
-      const auto [node, node_class] = named(cell);
-      TopicEndpoint endpoint{name, channel->type_name, node, node_class, true, qos};
+      const auto [node, node_class, id] = named(cell);
+      TopicEndpoint endpoint{name, channel->type_name, node, node_class, id, true, qos};
       if (const auto gate = state_->gate_locked(name, node)) endpoint.parameter = gate->parameter, endpoint.on = gate->on.load();
       result.push_back(std::move(endpoint));
     }
     for (const auto& subscriber : *channel->subscribers) {
-      const auto [node, node_class] = named(subscriber->node());
-      result.push_back({name, channel->type_name, node, node_class, false, subscriber->qos(), subscriber->stats()});
+      const auto [node, node_class, id] = named(subscriber->node());
+      result.push_back({name, channel->type_name, node, node_class, id, false, subscriber->qos(), subscriber->stats()});
     }
   }
   return result;
@@ -430,8 +441,8 @@ detail::NodeCell TopicRegistry::node_cell(std::string_view node) {
   return state_->node_locked(node);
 }
 
-void TopicRegistry::set_node_class(std::string_view node, std::string node_class) {
-  if (const auto cell = node_cell(node)) cell->store(net::detail::node_name(std::string(node), std::move(node_class)), std::memory_order_release);
+void TopicRegistry::set_node(std::string_view node, std::string node_class, std::uint64_t id) {
+  if (const auto cell = node_cell(node)) cell->store(net::detail::node_name(std::string(node), std::move(node_class), id), std::memory_order_release);
 }
 
 std::vector<TopicRegistry::TopicInfo> TopicRegistry::topic_info() const {

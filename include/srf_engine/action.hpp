@@ -53,14 +53,15 @@ class ServerGoalHandle {
  public:
   using FeedbackPublisher = std::function<void(const std::string&, const Feedback&)>;
 
-  ServerGoalHandle(std::string goal_id, Goal goal, FeedbackPublisher publish, std::uint64_t origin = 0)
-      : goal_id_(std::move(goal_id)), goal_(std::move(goal)), publish_(std::move(publish)), origin_(origin) {}
+  ServerGoalHandle(std::string goal_id, Goal goal, FeedbackPublisher publish, std::uint64_t origin = 0, const net::detail::NodeName* node = nullptr)
+      : goal_id_(std::move(goal_id)), goal_(std::move(goal)), publish_(std::move(publish)), origin_(origin), node_(node) {}
 
   [[nodiscard]] const std::string& goal_id() const { return goal_id_; }
   [[nodiscard]] const Goal& goal() const { return goal_; }
-  // 이 goal 을 처음 보낸 App 의 id (중계를 거쳐도 처음 보낸 App). 0 = 이 App 안에서 보냈다. 실행 (execute) 중에는 net::message_origin() 이 이름까지 준다
+  // 이 goal 을 처음 보낸 App 의 id (중계를 거쳐도 처음 보낸 App). 0 = 이 App 안에서 보냈다. 실행 (execute) 중에는 net::message_origin() 이 이름과 노드까지 준다
   //   message_origin 과 같은 규칙이라, 다른 App 의 메시지를 받은 콜백 안에서 이 App 이 보낸 goal 도 그 App 이 된다
   [[nodiscard]] std::uint64_t origin() const { return origin_; }
+  [[nodiscard]] const net::detail::NodeName* node() const { return node_; }  // 보낸 노드 (nullptr = 모른다)
   [[nodiscard]] bool is_cancel_requested() const { return cancel_.load(std::memory_order_acquire); }
   void request_cancel() { cancel_.store(true, std::memory_order_release); }
   // execute 가 돌려줄 결과를 담아 실패로 끝낸다: 보낸 쪽은 Aborted 와 결과 (error_code · 까닭) 를 함께 받는다 (rclcpp_action 의 abort(result)). 취소를 부탁받은 뒤여도 Aborted 다
@@ -77,6 +78,7 @@ class ServerGoalHandle {
   Goal goal_;
   FeedbackPublisher publish_;
   std::uint64_t origin_ = 0;
+  const net::detail::NodeName* node_ = nullptr;
   std::atomic<bool> cancel_{false};
   std::atomic<bool> aborted_{false};
 };
@@ -90,12 +92,12 @@ class ActionServer {
   // introspection: Metadata 면 녹화와 <액션>/send_goal/_service_event 에 goal · 피드백 · 결과를 담지 않는다 (누가 언제 보냈고 어떻게 끝났는지만)
   ActionServer(Context& context, std::string name, Execute execute, GoalCallback goal_callback = {},
                std::size_t workers = 1, ServiceIntrospection introspection = ServiceIntrospection::Contents)
-      : ActionServer(context, std::string(), std::move(name), std::move(execute), std::move(goal_callback), workers, introspection) {}
+      : ActionServer(context, nullptr, std::move(name), std::move(execute), std::move(goal_callback), workers, introspection) {}
 
   // 노드 안에서 만들 때: 그 노드의 diagnostics 에 action_server 로 나오고, 이름 바꾸기 (remappings) 가 액션 이름에 걸린다.
   ActionServer(Node& node, std::string name, Execute execute, GoalCallback goal_callback = {}, std::size_t workers = 1,
                ServiceIntrospection introspection = ServiceIntrospection::Contents)
-      : ActionServer(node.context(), node.name(), node.resolve_name(name), std::move(execute), std::move(goal_callback), workers, introspection) {
+      : ActionServer(node.context(), net::detail::node_name(node.name(), {}, node.id()), node.resolve_name(name), std::move(execute), std::move(goal_callback), workers, introspection) {
     node.record_interface("action_server", name_, msgs::message_type_name<Goal>());
   }
 
@@ -135,18 +137,18 @@ class ActionServer {
   }
 
  private:
-  // node: 이 서버를 만든 노드의 이름 (이벤트를 낸 노드로 보인다. "" = 노드 없이)
-  ActionServer(Context& context, std::string node, std::string name, Execute execute, GoalCallback goal_callback, std::size_t workers, ServiceIntrospection introspection)
+  // node: 이 서버를 만든 노드 (이벤트를 낸 노드로 보이고, to 로 고를 때 견준다. nullptr = 노드 없이)
+  ActionServer(Context& context, const net::detail::NodeName* node, std::string name, Execute execute, GoalCallback goal_callback, std::size_t workers, ServiceIntrospection introspection)
       : context_(context),
-        node_(std::move(node)),
+        node_(node),
         name_(std::move(name)),
         execute_(std::move(execute)),
         goal_callback_(std::move(goal_callback)),
         withheld_(introspection == ServiceIntrospection::Metadata) {
     send_service_ = context_.services().template create_service<SendGoalRequest, SendGoalResponse>(
-        name_ + "/send_goal", [this](const SendGoalRequest& request) { return on_send_goal(request); }, introspection);
+        name_ + "/send_goal", [this](const SendGoalRequest& request) { return on_send_goal(request); }, introspection, CallbackGroup::MutuallyExclusive, node_);
     cancel_service_ = context_.services().template create_service<CancelGoalRequest, CancelGoalResponse>(
-        name_ + "/cancel_goal", [this](const CancelGoalRequest& request) { return on_cancel_goal(request); });
+        name_ + "/cancel_goal", [this](const CancelGoalRequest& request) { return on_cancel_goal(request); }, ServiceIntrospection::Contents, CallbackGroup::MutuallyExclusive, node_);
     for (std::size_t i = 0; i < (workers == 0 ? 1 : workers); ++i) {
       workers_.emplace_back([this] { run(); });
     }
@@ -176,7 +178,7 @@ class ActionServer {
           event.feedback = feedback;
           publish(event);
         },
-        net::message_origin().id);
+        net::detail::handling_origin(), net::detail::handling_node());
     {
       std::lock_guard<std::mutex> lock(mutex_);
       handles_[request.goal_id] = handle;
@@ -218,7 +220,7 @@ class ActionServer {
       }
       if (!handle->is_cancel_requested()) {
         try {
-          const net::detail::OriginScope scope(handle->origin());  // 실행 스레드에서도 net::message_origin() = goal 을 보낸 App
+          const net::detail::OriginScope scope(handle->origin(), handle->node());  // 실행 스레드에서도 net::message_origin() = goal 을 보낸 App · 노드
           Result result = execute_(*handle);
           {
             std::lock_guard<std::mutex> lock(mutex_);
@@ -253,11 +255,11 @@ class ActionServer {
   void publish(ActionEvent event) {
     event.withheld = withheld_;
     // 상태/결과가 이 토픽 하나로 온다. ROS는 결과를 서비스로 받아 잃지 않으므로 여기도 KEEP_ALL.
-    context_.topics().publish(name_ + "/_action/event", std::move(event), QOS_KEEP_ALL, node_);
+    context_.topics().publish(name_ + "/_action/event", std::move(event), QOS_KEEP_ALL, node_ ? std::string_view(node_->node) : std::string_view());
   }
 
   Context& context_;
-  std::string node_;
+  const net::detail::NodeName* node_;
   std::string name_;
   Execute execute_;
   GoalCallback goal_callback_;
@@ -311,7 +313,7 @@ class ActionClient {
 
   [[nodiscard]] const std::string& name() const { return name_; }
 
-  // to: 고른 App 의 서버로만 (로봇 여럿이 같은 액션을 낼 때 — 둘 이상 맞으면 std::invalid_argument). 비면 아무 서버나. 이 goal 의 취소는 goal 을 받은 App 에게 간다
+  // to: 고른 App 의 서버로만, 노드까지 적었으면 그 서버가 그 노드의 것이 아닐 때 std::runtime_error (로봇 여럿이 같은 액션을 낼 때 — 둘 이상 맞으면 std::invalid_argument). 비면 아무 서버나. 이 goal 의 취소는 goal 을 받은 App 에게 간다
   std::shared_ptr<ClientGoalHandle<Goal, Feedback, Result>> send_goal(const Goal& goal,
                                                                       FeedbackCallback feedback = {},
                                                                       const net::AppFilter& to = {}) {
@@ -366,15 +368,15 @@ class ActionClient {
   // 그 서버의 goal 을 모두 취소한다 — 다른 App 이 보낸 것까지 (rclcpp async_cancel_all_goals). 취소한 것이 있으면 true
   //   멈추는 쪽은 막지 않는다: 맞는 App 이 여럿이면 모두에게 한꺼번에 보내고 다 기다린다. 못 받은 App 은 로그에. to 가 비면 (이 스레드에 걸린 대상도 없으면) 가장 가까운 서버 하나
   bool cancel_all_goals(const net::AppFilter& to = {}) {
-    const net::AppFilter chosen = to.any() ? net::detail::publish_target() : to;
+    const net::AppFilter chosen = to.any() ? net::detail::publish_target().apps() : to;  // 물려받은 대상은 App 만 본다: "이 노드에게 보낸다" 가 다른 노드의 액션을 막지 않게
     const auto apps = chosen.any() ? std::set<std::uint64_t>{} : context_.services().owners(name_ + "/cancel_goal", chosen);
     if (apps.size() < 2) return cancel({}, chosen);
     std::vector<std::future<bool>> answers;
     for (const auto app : apps) {
-      answers.push_back(std::async(std::launch::async, [this, app, stop = net::detail::call_stop()] {
+      answers.push_back(std::async(std::launch::async, [this, app, &chosen, stop = net::detail::call_stop()] {
         net::detail::call_stop() = stop;
         try {
-          return cancel({}, net::app_id(app));
+          return cancel({}, chosen.at(app));
         } catch (const std::exception& error) {
           system_log(LogLevel::Warn, "srf.action", "'%s': '%s' did not take the cancel: %s", name_.c_str(), net::app_tag(net::app_name(app), app).c_str(), error.what());
           return false;
