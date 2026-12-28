@@ -197,7 +197,7 @@ SRF_TEST(node_latched_values_of_two_nodes_both_stay) {
   CHECK(heard_by(*pak, "state"));
   front->publish("state", String{"f1"}, qos), back.publish("state", String{"b1"}, qos), front->publish("state", String{"f2"}, qos);
   pak->topics().publish("state", String{"x1"}, qos), pak->topics().publish("state", String{"x2"}, qos);  // 노드 없이 낸 것들은 하나로 센다
-  CHECK(eventually([&] { const auto got = early.all(); return got.find("pak/back=b1") != std::string::npos && got.ends_with("pak/front=f2 pak/=x2 "); }));  // 곧 바뀐 것 (f1 · x1) 은 보내기 줄에서 새것에 밀릴 수 있다
+  CHECK(eventually([&] { const auto got = early.all(); return got.find("pak/back=b1 ") != std::string::npos && got.find("pak/front=f2 ") != std::string::npos && got.ends_with("pak/=x2 "); }));  // 곧 바뀐 것 (f1 · x1) 은 보내기 줄에서 새것에 밀릴 수도, 올 수도 있다
   const std::string kept = "pak/back=b1 pak/front=f2 pak/=x2 ";
   Heard own(*pak, "state", qos), late(viewer, "state", qos), one(viewer, "state", qos, {"pak:front"});
   CHECK(own.is("/back=b1 /front=f2 /=x2 ") && late.is(kept) && one.is("pak/front=f2 "));
