@@ -21,7 +21,7 @@ English · [한국어](app_KO.md)
 | `app/set_fallback` | `FallbackRequest` → `TriggerResponse` | the servers that take over when `server` fails ([fallback](../peer-network.md#when-a-server-fails--fallback)). No `servers`: none any more. Empty `server`: what this App tells the Apps attached to it |
 | `app/set_relay` | `RelayRequest` → `TriggerResponse` | [the relay](../peer-network.md#who-may-talk-to-whom--relay) on or off, with its filter. Replaces all of it |
 
-`srf_msgs/Server_Request`: `host`, `port`, `public_key` (`srf-key:…`) and `name` of the server, and `connect` (adding with `false` only notes the address). `srf_msgs/Fallback_Request`: `server`, `servers`, `silent`, `slow_over`, `slow_for`, `next`, `return_after` (seconds; `slow_over` 0: slowness is not watched). `srf_msgs/Relay_Request`: `enabled`, `apps`, `servers`, `all_servers`.
+`srf_msgs/Server_Request`: `host`, `port`, `public_key` (`mC4v…8Xs=`) and `name` of the server, and `connect` (adding with `false` only notes the address). `srf_msgs/Fallback_Request`: `server`, `servers`, `silent`, `slow_over`, `slow_for`, `next`, `return_after` (seconds; `slow_over` 0: slowness is not watched). `srf_msgs/Relay_Request`: `enabled`, `apps`, `servers`, `all_servers`.
 
 Moving a robot to another server:
 
@@ -61,7 +61,7 @@ When it fails, `success` is false and `message` says why. The log of the App has
 ## Usage
 
 ```bash
-srf app server move pak 192.168.0.20:9000 srf-key:… --server 192.168.0.10:9000 --config pc.yaml
+srf app server move pak 192.168.0.20:9000 mC4v…8Xs= --server 192.168.0.10:9000 --config pc.yaml
 srf app server remove pak 192.168.0.20:9000 --server … --config pc.yaml
 srf app fallback pak leader1 leader2 --silent 3 --slow-over 0.2 --slow-for 10 --server … --config pc.yaml
 srf app relay leader1 on --filter-app viz --server … --config pc.yaml
@@ -70,10 +70,10 @@ srf app relay leader1 on --filter-app viz --server … --config pc.yaml
 ```cpp
 namespace msgs = srf_engine::msgs;
 const auto answer = context.services().call<msgs::ServerRequest, msgs::TriggerResponse>(
-    "app/move_server", {"192.168.0.20", 9000, "srf-key:…"}, srf_engine::net::app_named("pak"));
+    "app/move_server", {"192.168.0.20", 9000, "mC4v…8Xs="}, srf_engine::net::app_named("pak"));
 ```
 
-Inside the App itself: `context.peer_network()->add_server({"192.168.0.20:9000", "srf-key:…"})`, `remove_server("192.168.0.20:9000")`, `move_server(…)`, `connect_server("leader2")`, `disconnect_server(…)`, `set_fallback("leader1", {{{"leader2"}}})`, `set_relay(…)`. They throw with the same reasons, and work with security off too (without a key).
+Inside the App itself: `context.peer_network()->add_server({"192.168.0.20:9000", "mC4v…8Xs="})`, `remove_server("192.168.0.20:9000")`, `move_server(…)`, `connect_server("leader2")`, `disconnect_server(…)`, `set_fallback("leader1", {{{"leader2"}}})`, `set_relay(…)`. They throw with the same reasons, and work with security off too (without a key).
 
 ## Related
 

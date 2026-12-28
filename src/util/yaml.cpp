@@ -379,8 +379,8 @@ std::string resolve_path(const std::string& value, const std::string& file, cons
   std::string known;
   for (const auto& [name, folder] : paths.packages) known += " " + name;
   const std::string at = file + (found ? ":" + std::to_string(found) : std::string());
-  if (known.empty()) throw i18n::Error("srf-engine.yaml.unknown_package_the_app_gives", at.c_str(), value.c_str());
-  throw i18n::Error("srf-engine.yaml.unknown_package_known", at.c_str(), value.c_str(), known.c_str());
+  if (known.empty()) throw i18n::Error("srf-engine.yaml.unknown_package_the_app_gives", at.c_str(), strings::hide_keys_in_path(value).c_str());
+  throw i18n::Error("srf-engine.yaml.unknown_package_known", at.c_str(), strings::hide_keys_in_path(value).c_str(), known.c_str());
 }
 
 namespace {

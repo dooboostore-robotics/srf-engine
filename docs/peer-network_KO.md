@@ -83,8 +83,8 @@ network.name = "robot";
 network.host = "0.0.0.0";   // on all interfaces
 network.port = 9000;
 network.security = true;    // only the Apps below may attach (section 5)
-network.secret_key = srf_engine::net::read_key_file("secrets/robot.key");   // this App's key
-network.add_client("pc", "srf-key:…");                                      // and who may attach: the name and public key of each App
+network.secret_key = srf_engine::net::read_secret_key_file("secrets/robot.key");   // this App's key
+network.add_client("pc", "mC4v…8Xs=");                                      // and who may attach: the name and public key of each App
 srf_engine::App app(create_nodes, network);
 ```
 
@@ -94,8 +94,8 @@ srf_engine::App app(create_nodes, network);
 srf_engine::net::PeerNetworkOptions network;
 network.name = "pc";
 network.security = true;    // on both sides, or they do not attach
-network.secret_key = srf_engine::net::read_key_file("secrets/pc.key");
-network.add_server("192.168.0.12", 9000, "srf-key:…");  // that robot's public key; reconnects every 1 s when dropped
+network.secret_key = srf_engine::net::read_secret_key_file("secrets/pc.key");
+network.add_server("192.168.0.12", 9000, "mC4v…8Xs=");  // that robot's public key; reconnects every 1 s when dropped
 network.receive_remap["cmd_vel"] = "cmd_vel_teleop";   // receive the remote cmd_vel under a different local name
 srf_engine::App app(create_nodes, network);
 ```
@@ -107,7 +107,7 @@ srf app list                                 # SRF apps on the same network (UDP
 srf topic list --server auto                  # auto-connect to the only App and list topics
 srf topic echo scan --server 192.168.0.12:9000
 srf service call prompt/submit "put the can in" --server 192.168.0.12:9000 --timeout 60
-srf topic hz odom --server auto --key-file secrets/pc.key --server-key srf-key:…  # an App that lists its clients
+srf topic hz odom --server auto --secret-key-file secrets/pc.key --server-public-key mC4v…8Xs=  # an App that lists its clients
 ```
 
 명령 전부는 [srf 명령 문서](https://github.com/dooboostore-robotics/srf/blob/main/docs/srf-cli_KO.md)에 있다.
@@ -139,10 +139,10 @@ sequenceDiagram
   participant B as Peer B (듣는 쪽)
   A->>B: TCP 연결
   par 양쪽이 동시에
-    A->>B: __hello  version=18, auth=1, name=pc, id=…, encrypt=1, key=(공개)
-    B->>A: __hello  version=18, auth=1, name=robot, id=…, encrypt=1, key=(공개)
+    A->>B: __hello  version=19, auth=1, name=pc, id=…, encrypt=1, key=(공개)
+    B->>A: __hello  version=19, auth=1, name=robot, id=…, encrypt=1, key=(공개)
   end
-  Note over A,B: 버전이 다르면 → 바로 끊는다<br/>"상대 v17, 이쪽 v18 — 같은 srf 버전으로 빌드하라"
+  Note over A,B: 버전이 다르면 → 바로 끊는다<br/>"상대 v18, 이쪽 v19 — 같은 srf 버전으로 빌드하라"
   A->>B: __auth 1  (Noise IK, B의 열쇠를 가진 쪽만 읽을 수 있다)
   Note over B: 이 이름이 이 열쇠로 목록에 있나? 없으면 답 없이 끊는다
   B->>A: __auth 2  (B의 열쇠를 증명한다)
@@ -200,12 +200,12 @@ flowchart LR
 | `true` | `clients`에 있는 App만. **목록이 비면 아무도 못 들어온다**. App은 시작하고 로그에 그렇게 알린다 | 양쪽이 열쇠를 증명하고, 암호화한다 |
 | `false`, 또는 안 적음 | 포트에 닿는 누구나, 그리고 누구나 명령을 보낼 수 있다. 로그에 "보안 꺼짐"이 나오고, 이 PC 밖에서도 들으면 경고로 나온다 | 확인하지 않고, 암호화하지 않는다 |
 
-- 끄면 파일에 있는 열쇠와 목록을 쓰지 않지만 그대로 두어도 된다. 그래서 다시 켤 수 있다. `key_file`, `clients`, `apps`, `encrypt`(`clients: []`처럼 비어도)나 서버의 `public_key` 가운데 하나라도 적고 `security` 줄이 없으면 App이 시작하지 않고 까닭을 말한다(도는 App에서 `add_server`에 열쇠를 줘도 같은 오류를 던진다). `true`나 `false`를 적는다. 잠근 줄 알고 열어 두는 일이 없게 하려는 것이다.
+- 끄면 파일에 있는 열쇠와 목록을 쓰지 않지만 그대로 두어도 된다. 그래서 다시 켤 수 있다. `secret_key_file`, `clients`, `apps`, `encrypt`(`clients: []`처럼 비어도)나 서버의 `public_key` 가운데 하나라도 적고 `security` 줄이 없으면 App이 시작하지 않고 까닭을 말한다(도는 App에서 `add_server`에 열쇠를 줘도 같은 오류를 던진다). `true`나 `false`를 적는다. 잠근 줄 알고 열어 두는 일이 없게 하려는 것이다.
 - **양쪽이 같아야 한다.** 켠 App과 끈 App은 서로 붙지 않고, 어느 쪽이 꺼져 있는지 양쪽 로그가 말한다. 말없이 낮추는 일은 없다. 중앙 서버도 예외가 아니다: 보안을 켠 App들 사이의 router에도 열쇠와 `clients` 목록이 있어야 한다.
 - 켜면 서버마다 `public_key`가 있어야 한다. 없으면 시작할 때 그 서버를 짚어 주는 오류가 난다.
 - 127.0.0.1이라고 봐주지 않는다: 이 PC의 뷰어나 router가 바깥에서 온 것을 넘겨줄 수 있기 때문이다.
 - **보안은 일부러 App 단위다.** `clients`에 있는 App은 무엇이든 할 수 있다. 토픽, 서비스, 액션마다의 권한은 없다.
-- 붙기만 하는 프로그램(`srf` 명령, `--peer-port` 없는 뷰어)은 받은 것을 따른다: 열쇠를 받으면(`--key-file`, `--server-key`, `--app-key`, 또는 `--config`에 이 칸이 하나라도 있으면) 켜고, 없으면 끈다. 문을 여는 프로그램(`srf app run router`, `--peer-port`를 쓴 뷰어)은 위의 규칙을 따르고, `--security on|off`가 파일을 이긴다.
+- 붙기만 하는 프로그램(`srf` 명령, `--peer-port` 없는 뷰어)은 받은 것을 따른다: 열쇠를 받으면(`--secret-key-file`, `--server-public-key`, `--app-public-key`, 또는 `--config`에 이 칸이 하나라도 있으면) 켜고, 없으면 끈다. 문을 여는 프로그램(`srf app run router`, `--peer-port`를 쓴 뷰어)은 위의 규칙을 따르고, `--security on|off`가 파일을 이긴다.
 
 - 보안이 꺼져 있으면 원격 셸과 `AppNode`(`app/add_server` 같은 서비스)가 없다.
 
@@ -214,7 +214,7 @@ flowchart LR
 1. 로봇에서 `srf key new secrets/robot.key`. 비밀 열쇠는 거기 두고, 나온 공개 열쇠만 옮긴다.
 2. PC에서 `srf key new secrets/pc.key`. 그 공개 열쇠를 로봇 app.yaml의 `clients`에 적는다.
 3. 로봇의 공개 열쇠를 PC app.yaml의 `servers`에 `public_key`로 적는다.
-4. 양쪽에 `security: true`와 `key_file`을 적고 둘 다 다시 켠다. 한쪽만 켜면 서로 붙지 않는다.
+4. 양쪽에 `security: true`와 `secret_key_file`을 적고 둘 다 다시 켠다. 한쪽만 켜면 서로 붙지 않는다.
 
 보안을 켜면 SSH처럼 App마다 **열쇠 한 쌍**이 있고, 듣는 App이 누가 붙을 수 있는지 목록으로 정한다.
 
@@ -225,29 +225,29 @@ srf key new secrets/robot.key    # on the machine it is for; prints the public k
 srf key show secrets/robot.key   # prints the public key again
 ```
 
-- **비밀 열쇠**는 그 파일 하나에만 있다(한 줄, 권한 600. 남이 읽을 수 있으면 App이 시작하지 않는다). 보내는 일도, 다른 컴퓨터로 복사하는 일도 없고, 로그 · 오류 · `srf/apps` · 파라미터 · 명령줄 어디에도 나오지 않는다. `secrets/`는 git에 넣지 않는다.
-- **공개 열쇠**(`srf-key:…`)는 비밀이 아니다. 상대쪽 yaml에 적는다.
+- **비밀 열쇠**는 그 파일 하나에만 있다(한 줄, `secret_key:…`, 권한 600. 남이 읽을 수 있으면 App이 시작하지 않는다). 보내는 일도, 다른 컴퓨터로 복사하는 일도 없고, 로그 · 오류 · `srf/apps` · 파라미터 · 명령줄 어디에도 나오지 않는다. `secrets/`는 git에 넣지 않는다.
+- **공개 열쇠**(44 글자, `mC4v…8Xs=`)는 비밀이 아니다. 상대쪽 yaml에 적는다. 여기에 비밀 열쇠를 잘못 적으면 값을 찍지 않고 거절한다.
 - 한 컴퓨터, 한 사용자의 App들은 열쇠 파일 하나를 함께 써도 된다.
 
 ```yaml
 # app.yaml of the robot
 network:
-  key_file: ../secrets/robot.key
+  secret_key_file: ../secrets/robot.key
   security: true                             # off when not written. false: anyone may attach, the rest is not used
   clients:                                   # who may attach. Empty: nobody
-    - {name: pc, public_key: "srf-key:…"}
-    - {name: "/srf_.*/", public_key: "srf-key:…"}                       # srf commands and viewers of that PC
-    - {name: viz, public_key: ["srf-key:…", "srf-key:…"]}               # the same App on two machines
+    - {name: pc, public_key: "mC4v…8Xs="}
+    - {name: "/srf_.*/", public_key: "mC4v…8Xs="}                       # srf commands and viewers of that PC
+    - {name: viz, public_key: ["mC4v…8Xs=", "mC4v…8Xs="]}               # the same App on two machines
 ```
 ```yaml
 # app.yaml of the PC
 network:
-  key_file: ../secrets/pc.key
+  secret_key_file: ../secrets/pc.key
   security: true                                                        # on both sides, or they do not attach
   servers:
-    robot: {host: 192.168.0.12, port: 9100, public_key: "srf-key:…", connect: true}         # the robot's
+    robot: {host: 192.168.0.12, port: 9100, public_key: "mC4v…8Xs=", connect: true}         # the robot's
   apps:                                                                 # Apps reached through others
-    pak: "srf-key:…"
+    pak: "mC4v…8Xs="
 ```
 
 - **이름이 맞는 첫 줄이 정한다.** `name`은 글 하나 또는 목록이다: `["viz", "/srf_.*/"]`. 빗금 사이의 이름은 이름 전체에 대한 [정규식](#app--노드-고르기)이다. 열쇠가 그 줄의 열쇠가 아니면 App은 거절되고 아래 줄은 보지 않는다. 정확한 이름을 넓은 식보다 위에 적는다. 위의 줄에 가려진 정확한 이름은 시작할 때 오류가 난다.
@@ -255,7 +255,7 @@ network:
 - **App을 내보내려면** 그 줄을 지우고 듣는 App을 다시 시작한다. 다른 App은 영향받지 않고, 여기저기 복사할 것도 없다.
 - 모르는 이름과 틀린 열쇠는 밖에서 보면 똑같다. 까닭은 듣는 App의 로그에, 상대가 쓴 공개 열쇠와 함께 있다. 더하기 전에 그 컴퓨터에서 `srf key show`와 견줘 본다. 로그에서 그냥 베끼지 않는다.
 - 적어 둔 `public_key`와 열쇠가 다른 서버는 거절하고, 두 공개 열쇠를 로그에 남긴다.
-- 명령줄에서는 `--key-file FILE`과 `--server-key srf-key:…`.
+- 명령줄에서는 `--secret-key-file FILE`과 `--server-public-key mC4v…8Xs=`.
 
 열쇠를 만들 때부터 붙을 때까지:
 
@@ -263,7 +263,7 @@ network:
 sequenceDiagram
   participant V as 노트북
   participant R as 로봇
-  Note over V,R: 처음 한 번: 양쪽에서 srf key new 로 열쇠를 만든다<br/>비밀 열쇠는 각자의 key_file 에 있고 밖으로 나가지 않는다
+  Note over V,R: 처음 한 번: 양쪽에서 srf key new 로 열쇠를 만든다<br/>비밀 열쇠는 각자의 secret_key_file 에 있고 밖으로 나가지 않는다
   V-->>R: 노트북의 공개 열쇠를 로봇의 목록 (clients) 에 적는다
   R-->>V: 로봇의 공개 열쇠를 노트북의 설정 (servers) 에 적는다
   Note over V,R: 붙을 때마다
@@ -721,12 +721,12 @@ network:
 ```yaml
 network:
   security: true
-  key_file: ../secrets/robot.key
+  secret_key_file: ../secrets/robot.key
   servers:
     leader1:                                   # 이름은 내가 붙인다
       host: 192.168.0.10
       port: 9000                               # 안 적으면 9000
-      public_key: "srf-key:…"
+      public_key: "mC4v…8Xs="
       connect: true                            # 뜰 때 붙는다. 안 적으면 주소만 안다
       fallback:                                # leader1이 안 되면
         servers: [leader2]                     #   여기로, 차례대로
@@ -736,7 +736,7 @@ network:
             slow: {over: 0.2, for: 10}         #     왕복 0.2초 넘는 것이 10초 이어지면 (안 적으면 느린 것은 안 본다)
           next: 3                              #   한 서버에 3초(기본) 붙어 보고, 안 되면 목록의 다음으로
           return: 10                           #   leader1이 10초 내내 살아 있으면 제자리로 (안 적으면 그대로 머문다)
-    leader2: {host: 192.168.0.11, public_key: "srf-key:…"}   # `connect`가 없다: 알기만 하고 안 붙는다
+    leader2: {host: 192.168.0.11, public_key: "mC4v…8Xs="}   # `connect`가 없다: 알기만 하고 안 붙는다
 ```
 
 ```mermaid
@@ -759,7 +759,7 @@ flowchart LR
   network:
     security: true
     servers:
-      leader2: {host: 192.168.0.11, public_key: "srf-key:…"}
+      leader2: {host: 192.168.0.11, public_key: "mC4v…8Xs="}
     fallback: {servers: [leader2], when: {leave: {silent: 3}}}   # 나에게 붙은 모두에게: 내가 안 되면 여기로
   ```
 
@@ -981,7 +981,7 @@ flowchart TB
 | `fallback` | 없음 | 이 App이 안 되면 여기 붙은 App들이 갈 곳 ([9절](#서버가-안-될-때--fallback)) |
 | `rpc_timeout_sec` | `5.0` | 소식 없는 원격 서비스를 기다리는 시간. 큰 요청이나 답이 움직이는 동안은 세지 않는다 |
 | `security` | 안 정함 (끔) | `true`: 모든 연결을 열쇠로 확인하고 `clients`만 붙는다. `false`: 누구나, 확인 없이. 아래의 열쇠와 목록도 쓰지 않는다. 안 정하면 끔이고, 보안 칸을 하나라도 적었으면 오류다 ([5절](#5-보안)) |
-| `secret_key` | `""` | 이 App의 비밀 열쇠, `read_key_file(path)`로 읽는다. `security`를 켜고 `clients`, `servers`, `apps` 가운데 하나라도 있으면 필요하다 ([5절](#열쇠-app마다-한-쌍)) |
+| `secret_key` | `""` | 이 App의 비밀 열쇠, `read_secret_key_file(path)`로 읽는다. `security`를 켜고 `clients`, `servers`, `apps` 가운데 하나라도 있으면 필요하다 ([5절](#열쇠-app마다-한-쌍)) |
 | `clients` | `[]` | 누가 붙고 말할 수 있나, 처음 맞는 줄이 이긴다: `add_client("pc", public_key)`. `security: true`일 때 비우면 아무도 ([5절](#끝에서-끝까지-clients가-있는-app이-받아-주는-것)) |
 | `encrypt` | `true` | `security`와 함께: 연결을 암호화한다. 양쪽이 같아야 한다 |
 | `apps` | `[]` | 다른 App을 거쳐 닿는 App들의 공개 열쇠: `add_app("pak", public_key)` |
@@ -1005,10 +1005,10 @@ flowchart TB
 | "… 의 키가 network.clients 의 N 째 줄과 다르다" | 이름이 맞는 첫 줄의 열쇠가 다르다: 고치거나, 정확한 이름을 넓은 식보다 위로 옮긴다 |
 | "이 App 을 받지 않고 끊었다" | 상대 App의 목록에 이 App이 없다: 까닭은 그쪽 로그에 있다 |
 | "서버의 공개키가 적어 둔 것과 다르다" | 그 주소에 다른 App이 있거나, 열쇠 파일이 새것이거나, 가짜다. 거기서 `srf key show`와 견준다 |
-| "상대는 보안이 켜져 있는데 이쪽은 꺼져 있다", 또는 그 반대 | 양쪽의 `network.security`를 같게. `srf` 명령과 뷰어에는 `--key-file`과 `--server-key`를 준다 |
+| "상대는 보안이 켜져 있는데 이쪽은 꺼져 있다", 또는 그 반대 | 양쪽의 `network.security`를 같게. `srf` 명령과 뷰어에는 `--secret-key-file`과 `--server-public-key`를 준다 |
 | "보안이 켜져 있고 clients 가 비어 아무도 붙을 수 없다" | App들을 `network.clients`에 적거나 `network.security: false` |
 | "암호화 설정이 다르다" | 양쪽의 `network.encrypt`를 같게 |
-| "이쪽은 그 App 의 공개키를 모른다" / "… 의 공개키를 모른다: … 를 부르지 않았다", 또는 그 App의 토픽이 오지 않는다 | 바로 붙을 때는 `--server-key` / `servers`, 다른 App 뒤에 있으면 `network.apps` |
+| "이쪽은 그 App 의 공개키를 모른다" / "… 의 공개키를 모른다: … 를 부르지 않았다", 또는 그 App의 토픽이 오지 않는다 | 바로 붙을 때는 `--server-public-key` / `servers`, 다른 App 뒤에 있으면 `network.apps` |
 | 토픽이 오지 않는다 | `srf topic info -v <topic>`: 누가 내고, 누가 구독하고, QoS는 무엇이고, 구독자가 무엇을 버렸나. `srf topic list --server …`에 있나? 내 프로세스가 **구독**하나? 사용자 타입이면 양쪽에서 `register_topic_type`을 불렀나(같은 kind)? 로그에 "토픽 코덱이 없어" 경고가 있나 |
 | 시각이 옛날이나 미래로 보이고, PC 둘 사이의 TF가 실패한다 | 시계가 다르다: 뷰어 Apps 화면의 `시계`와 [clock-sync.md](clock-sync_KO.md)를 본다 |
 | 바로 붙으면 되는데 중앙 서버를 거치면 안 된다 | 그 App의 `relay` (`srf app info <app>`) |

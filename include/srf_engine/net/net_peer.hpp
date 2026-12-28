@@ -20,8 +20,8 @@ class Json;
 namespace srf_engine::net {
 
 // 피어 규격 번호. 프레임의 꼴이 바뀌면 올린다 — 다른 번호끼리는 붙지 않는다 (까닭과 역사: net_peer.cpp)
-inline constexpr int kPeerProtocolVersion = 18;
-// 이 App 에 붙을 수 있는 App: 그 이름 (PeerNetworkOptions::name) 이나 "/regex/" (이름 전체에 맞는 App 들) 하나 이상과, 그 App 의 공개키 ("srf-key:…", keys.hpp). 기계가 여럿이면 키도 여럿 — 그중 하나면 된다
+inline constexpr int kPeerProtocolVersion = 19;
+// 이 App 에 붙을 수 있는 App: 그 이름 (PeerNetworkOptions::name) 이나 "/regex/" (이름 전체에 맞는 App 들) 하나 이상과, 그 App 의 공개키 ("mC4v…8Xs=", keys.hpp). 기계가 여럿이면 키도 여럿 — 그중 하나면 된다
 struct PeerClient {
   std::vector<std::string> names;  // id ("이름#id") 는 안 된다: App 을 켤 때마다 바뀐다
   std::vector<std::string> public_keys;
@@ -123,7 +123,7 @@ struct PeerNetworkOptions {
   std::optional<bool> security;
   bool in_file = false;  // 설정 파일에 보안 칸이 적혀 있다 — 값이 비었어도 (clients: []). AppConfig::add_network 가 켠다
   // 아래는 모두 security 를 켰을 때의 것이다.
-  // 이 App 의 비밀키 (글 "srf-secret-key:…" — read_key_file · key_argument). clients · servers · apps 가 하나라도 있으면 있어야 한다. 밖으로 나가지 않는다
+  // 이 App 의 비밀키 (글 "secret_key:…" — read_secret_key_file · secret_key_argument). clients · servers · apps 가 하나라도 있으면 있어야 한다. 밖으로 나가지 않는다
   std::string secret_key;
   // 이 App 에 붙을 수 있는 App 들. 보안을 켜고 비우면 아무도 못 붙는다.
   //   - 목록에 있고 그 키를 가진 App 만 붙는다. 위에서부터 이름이 처음 맞는 줄 하나만 쓴다: 그 줄의 키가 아니면 거절이다.

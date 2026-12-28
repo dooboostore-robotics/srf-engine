@@ -88,4 +88,35 @@ std::string closest(const std::string& word, const std::vector<std::string>& nam
   return best;
 }
 
+namespace {
+constexpr std::string_view kHidden = "<hidden>";
+bool in_key(char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/'; }  // base64
+}  // namespace
+
+std::string hide_keys_in_path(std::string path) {
+  constexpr std::size_t kSize = 43;  // 32 바이트의 base64 에서 '=' 를 뺀 것
+  if (path.size() >= kSize && std::all_of(path.end() - kSize, path.end(), in_key)) path.replace(path.size() - kSize, kSize, kHidden);
+  return hide_keys(std::move(path));
+}
+
+std::string hide_keys(std::string text) {
+  constexpr std::string_view kSecret = "secret_key:";
+  if (const auto at = text.find(kSecret); at != std::string::npos) text.replace(at + kSecret.size(), std::string::npos, kHidden);
+  std::size_t run = 0;
+  for (std::size_t i = 0; i < text.size(); ++i) {
+    const char c = text[i];
+    if (in_key(c)) {
+      ++run;
+      continue;
+    }
+    if (c == '=' && run >= 40) {  // 43 이 아니라 40: 경로를 다듬으며 "//" 가 하나로 준 것도
+      const std::size_t size = std::min<std::size_t>(run, 43);
+      text.replace(i - size, size + 1, kHidden);
+      i += kHidden.size() - size - 1;
+    }
+    run = 0;
+  }
+  return text;
+}
+
 }  // namespace srf_engine::strings

@@ -646,6 +646,29 @@ SRF_TEST(util_app_config_lists_config_files) {
   CHECK_THROWS_AS(srf_engine::AppConfig::load((root / "nothing.yaml").string()), std::runtime_error);
 }
 
+// app.yaml 의 경로는 어디서나 같은 꼴: 상대 · 절대 · package:// · file://. 표에 없는 이름이면 어디의 무엇이고 아는 이름이 무엇인지 말한다
+SRF_TEST(util_app_config_takes_package_paths) {
+  const auto root = yaml_dir("app_packages");
+  put(root / "desc" / "params" / "base.yaml", "width: 424\n");
+  put(root / "desc" / "params" / "camera.yaml", "extends: package://demo/params/base.yaml\nserial: \"7\"\n");
+  put(root / "configs" / "app.yaml", "packages: {demo: ../desc}\nconfigs:\n  near: package://demo/params/camera.yaml\n  file: \"file://" + (root / "desc" / "params" / "base.yaml").string() + "\"\n  lost: package://other/a.yaml\n"
+      "network:\n  security: true\n  secret_key_file: package://demo/robot.key\n");
+  (void)srf_engine::net::create_secret_key_file((root / "desc" / "robot.key").string());
+  const auto app = srf_engine::AppConfig::load((root / "configs" / "app.yaml").string());
+  CHECK_EQ(424, (*app.config("near"))["width"].as_int());  // extends 도
+  CHECK_EQ(424, (*app.config("file"))["width"].as_int());
+  srf_engine::net::PeerNetworkOptions network;
+  app.add_network(network);
+  CHECK(!network.secret_key.empty());
+  try {
+    (void)app.config("lost");
+    CHECK(false);
+  } catch (const std::runtime_error& error) {
+    const std::string why = error.what();
+    CHECK(why.find("app.yaml") != std::string::npos && why.find("package://other/a.yaml") != std::string::npos && why.find("demo") != std::string::npos);
+  }
+}
+
 // network 절: 비밀키는 파일로만 (app.yaml 기준 경로), 공개키는 글로
 SRF_TEST(util_app_config_reads_the_network_keys) {
   const auto root = yaml_dir("keys");
@@ -656,8 +679,8 @@ SRF_TEST(util_app_config_reads_the_network_keys) {
   const std::string pc = public_key("pc"), viz = public_key("viz");
   std::filesystem::create_directories(root / "secrets");
   const auto own = root / "secrets" / "own.key";
-  const std::string mine = srf_engine::net::create_key_file(own.string());
-  const auto app = load("network:\n  key_file: ../secrets/own.key\n  encrypt: false\n  clients:\n    - {name: pc, public_key: \"" + pc + "\"}\n    - name: \"/robot.*/\"\n      public_key:\n        - " + viz + "\n        - \"" + pc + "\"\n  servers:\n    hub:\n      host: 10.0.0.2\n      port: 9100\n      public_key: \"" + viz + "\"\n      connect: true\n      fallback:\n        servers: [spare]\n        when: {leave: {silent: 5, slow: {over: 0.2, for: 10}}, next: 4, return: 7}\n    spare: {host: 10.0.0.3}\n  fallback: {servers: [spare]}\n  relay:\n    enabled: true\n    filter: {apps: [viz], servers: [hub]}\n  apps:\n    pak: " + viz + "\n    \"#e2a643\": " + pc + "\n");
+  const std::string mine = srf_engine::net::create_secret_key_file(own.string());
+  const auto app = load("network:\n  secret_key_file: ../secrets/own.key\n  encrypt: false\n  clients:\n    - {name: pc, public_key: \"" + pc + "\"}\n    - name: \"/robot.*/\"\n      public_key:\n        - " + viz + "\n        - \"" + pc + "\"\n  servers:\n    hub:\n      host: 10.0.0.2\n      port: 9100\n      public_key: \"" + viz + "\"\n      connect: true\n      fallback:\n        servers: [spare]\n        when: {leave: {silent: 5, slow: {over: 0.2, for: 10}}, next: 4, return: 7}\n    spare: {host: 10.0.0.3}\n  fallback: {servers: [spare]}\n  relay:\n    enabled: true\n    filter: {apps: [viz], servers: [hub]}\n  apps:\n    pak: " + viz + "\n    \"#e2a643\": " + pc + "\n");
   srf_engine::net::PeerNetworkOptions options;
   app.add_network(options);
   CHECK(srf_engine::net::public_key_of(options.secret_key) == mine && !options.encrypt);
@@ -683,7 +706,7 @@ SRF_TEST(util_app_config_reads_the_network_keys) {
   CHECK(typed.servers.size() == 2 && typed.servers.at(0).public_key == viz && typed.servers.at(1).public_key == pc);
   CHECK(typed.servers.at(0).name == "hub" && typed.servers.at(0).fallback && typed.servers.at(1).connect);  // 명령줄이 붙으라고 한 것은 붙는다
   // 보안을 끄고 켜도 적어 둔 것은 남는다. 끄면 열쇠 파일은 읽지 않고, 명령줄이 파일보다 먼저다
-  const std::string listed = "\n  key_file: ../secrets/own.key\n  clients: [{name: pc, public_key: \"" + pc + "\"}]\n";
+  const std::string listed = "\n  secret_key_file: ../secrets/own.key\n  clients: [{name: pc, public_key: \"" + pc + "\"}]\n";
   const auto with = [&](const std::string& security, std::optional<bool> typed_security = {}) {
     srf_engine::net::PeerNetworkOptions out;
     load("network:" + security + listed).add_network(out, typed_security);
@@ -693,7 +716,7 @@ SRF_TEST(util_app_config_reads_the_network_keys) {
     const auto got = with(text, said);
     CHECK(got.security == on && got.clients.size() == 1 && got.secret_key.empty() != on);
   }
-  for (const std::string& line : std::vector<std::string>{"clients: []", "encrypt: true", "key_file: ../secrets/own.key", "apps: {pak: \"" + viz + "\"}"}) {  // 적혀 있으면 값이 비었어도 뜨지 않는다. false 를 적으면 뜬다
+  for (const std::string& line : std::vector<std::string>{"clients: []", "encrypt: true", "secret_key_file: ../secrets/own.key", "apps: {pak: \"" + viz + "\"}"}) {  // 적혀 있으면 값이 비었어도 뜨지 않는다. false 를 적으면 뜬다
     for (const bool said : {false, true}) {
       srf_engine::Context::Options out;
       out.network.host = "127.0.0.1", out.network.announce = false;
@@ -729,14 +752,14 @@ SRF_TEST(util_app_config_reads_the_network_keys) {
       return error.what();
     }
   };
-  const std::string secret = secret_key("pc"), part = secret.substr(15, 12);
+  const std::string secret = secret_key("pc"), part = secret.substr(11, 12);
   for (const std::string& text : std::vector<std::string>{std::string("token: ") + part, std::string("token_file: ") + part, std::string("client:\n    - {name: pc}"), std::string("clients:"), std::string("security: maybe"), std::string("clients: {pc: ") + part + "}",
                                   std::string("clients:\n    - {name: pc}"), "clients:\n    - {public_key: \"" + pc + "\"}", "clients:\n    - {name: pc, token_file: " + part + "}", "clients:\n    - {name: pc, public_key: " + part + "}",
                                   "clients:\n    - {name: pc, public_key: \"" + secret + "\"}", std::string("clients:\n    - {name: pc, public_key: []}"), std::string("servers:\n    b: {host: a, public_keys: x}"), std::string("servers:\n    b: {host: a, public_key: }"),
                                   "servers:\n    b: {host: a, token: " + part + "}", std::string("servers:\n    b: {port: 9100}"), std::string("servers:\n    - {host: a}"),
                                   std::string("servers:\n    b: {host: a, connect: yes please}"), std::string("servers:\n    b: {host: a, fallback: {servers: [c]}}"), std::string("servers:\n    b: {host: a, fallback: {servers: [b], wen: {}}}"),
                                   std::string("servers:\n    b: {host: a, fallback: {servers: [b], when: {leave: {silent: soon}}}}"), std::string("servers:\n    b: {host: a, fallback: {servers: [b], when: {leave: {slow: {over: 1}}}}}"), std::string("fallback: {servers: []}"), std::string("servers:\n    b: {host: a, fallback: {servers: [c], when: {next: {for: 3}}}}\n    c: {host: a}"), std::string("servers:\n    b: {host: a, fallback: {servers: [c], when: {return: true}}}\n    c: {host: a}"), std::string("servers:\n    b: {host: a, fallback: {servers: [c], when: {silent: 3}}}\n    c: {host: a}"),
-                                  std::string("relay: true"), std::string("relay: {filter: {apps: [a]}}"), std::string("relay: {enabled: true, filter: {servers: [a]}}"), std::string("relay: {enabled: true, filter: {apps: []}}"), std::string("apps:\n    #e2a643: x"), "apps:\n    pak: " + part, "key_file: ../secrets/missing", std::string("encrypt: maybe")}) {
+                                  std::string("relay: true"), std::string("relay: {filter: {apps: [a]}}"), std::string("relay: {enabled: true, filter: {servers: [a]}}"), std::string("relay: {enabled: true, filter: {apps: []}}"), std::string("apps:\n    #e2a643: x"), "apps:\n    pak: " + part, "secret_key_file: ../secrets/missing", std::string("encrypt: maybe")}) {
     const auto why = reason("network:\n  " + text + "\n");
     if (why.empty()) std::printf("받아들였다: %s\n", text.substr(0, 40).c_str());
     CHECK(!why.empty() && why.find(part) == std::string::npos);
@@ -744,15 +767,15 @@ SRF_TEST(util_app_config_reads_the_network_keys) {
   CHECK_THROWS_AS(load("network: [a]\n"), std::runtime_error);
 }
 
-SRF_TEST(util_key_files_are_private_and_never_overwritten) {
+SRF_TEST(util_secret_key_files_are_private_and_never_overwritten) {
   namespace fs = std::filesystem;
   const auto root = yaml_dir("key_files");
   fs::create_directories(root);
   const std::string path = (root / "pc.key").string();
-  const std::string open = srf_engine::net::create_key_file(path);
-  CHECK(open.rfind("srf-key:", 0) == 0 && open.size() == 52);
+  const std::string open = srf_engine::net::create_secret_key_file(path);
+  CHECK(open.size() == 44 && open.find(':') == std::string::npos);
   CHECK((fs::status(path).permissions() & fs::perms::mask) == (fs::perms::owner_read | fs::perms::owner_write));
-  const std::string secret = srf_engine::net::read_key_file(path);
+  const std::string secret = srf_engine::net::read_secret_key_file(path);
   CHECK(srf_engine::net::public_key_of(secret) == open);
   const auto reason = [](const std::function<void()>& run) -> std::string {
     try {
@@ -762,20 +785,66 @@ SRF_TEST(util_key_files_are_private_and_never_overwritten) {
       return error.what();
     }
   };
-  CHECK(reason([&] { (void)srf_engine::net::create_key_file(path); }).find("already exists") != std::string::npos);
-  CHECK(srf_engine::net::read_key_file(path) == secret);
+  CHECK(reason([&] { (void)srf_engine::net::create_secret_key_file(path); }).find("already exists") != std::string::npos);
+  CHECK(srf_engine::net::read_secret_key_file(path) == secret);
+  // 공개키 자리에 비밀키 · 모자란 글 · 틀린 글자: 어디가 왜 틀렸는지 말하되 값은 안 찍는다
+  const auto refused = [&](const std::string& text, const std::string& why) {
+    const auto said = reason([&] { (void)srf_engine::net::parse_public_key(text, "here"); });
+    return said.rfind("here", 0) == 0 && said.find(why) != std::string::npos && (text.empty() || said.find(text) == std::string::npos) && said.find(secret.substr(11, 12)) == std::string::npos;
+  };
+  CHECK(refused(secret, "a secret key") && refused(" " + secret, "a secret key") && refused("", "0 characters") && refused(open.substr(1), "43 characters") && refused("!" + open.substr(1), "wrong character"));
   fs::permissions(path, fs::perms::group_read, fs::perm_options::add);
-  CHECK(reason([&] { (void)srf_engine::net::read_key_file(path); }).find("chmod 600") != std::string::npos);
+  CHECK(reason([&] { (void)srf_engine::net::read_secret_key_file(path); }).find("chmod 600") != std::string::npos);
   const std::string other = (root / "other").string();
   for (const std::string& text : {std::string(), std::string("hunter2hunter2"), open, secret + "\n" + secret}) {
     put(other, text);
     fs::permissions(other, fs::perms::owner_read | fs::perms::owner_write);
-    const auto why = reason([&] { (void)srf_engine::net::read_key_file(other); });
-    CHECK(!why.empty() && why.find("hunter2") == std::string::npos && why.find(secret.substr(15, 12)) == std::string::npos);
+    const auto why = reason([&] { (void)srf_engine::net::read_secret_key_file(other); });
+    CHECK(!why.empty() && why.find("hunter2") == std::string::npos && why.find(secret.substr(11, 12)) == std::string::npos);
   }
   fs::permissions(path, fs::perms::owner_read | fs::perms::owner_write);
-  CHECK(srf_engine::net::key_argument(srf_engine::Args({"--key-file", path})) == secret && srf_engine::net::key_argument(srf_engine::Args(std::vector<std::string>{})).empty());
-  for (const char* gone : {"--token", "--token-file", "--peer-token-file"}) CHECK(reason([&] { (void)srf_engine::net::key_argument(srf_engine::Args({gone, "x"})); }).find("is gone") != std::string::npos);
+  CHECK(srf_engine::net::secret_key_argument(srf_engine::Args({"--secret-key-file", path})) == secret && srf_engine::net::secret_key_argument(srf_engine::Args(std::vector<std::string>{})).empty());
+  // 비밀키의 글을 다른 자리에 적었다: 명령줄에서도 app.yaml 에서도 값은 안 찍는다. 앞글자 없이 값만 적은 것도
+  const std::string bare = secret.substr(11);
+  const auto hidden = [&](const std::string& why, const std::string& said) { return why.find(said) != std::string::npos && why.find(bare.substr(0, 12)) == std::string::npos && why.find(bare.substr(20, 12)) == std::string::npos; };
+  CHECK(hidden(reason([&] { (void)srf_engine::net::secret_key_argument(srf_engine::Args({"--secret-key-file", secret})); }), "takes the path"));
+  CHECK(hidden(reason([&] { (void)srf_engine::net::secret_key_argument(srf_engine::Args({"--secret-key-file", bare})); }), "cannot read the secret key file"));
+  for (const std::string& key : {secret, bare}) CHECK(srf_engine::Args({"--secret-key=" + key}).unknown() == std::vector<std::string>{"--secret-key"});
+  // '=' 를 빼고 옮긴 43 글자: 경로 자리의 값이면 가린다. 보통의 긴 경로는 그대로 나온다
+  const std::string cut = bare.substr(0, 43);
+  CHECK(hidden(reason([&] { (void)srf_engine::net::secret_key_argument(srf_engine::Args({"--secret-key-file", cut})); }), "cannot read the secret key file"));
+  for (const std::string& text : {cut, "package://" + cut}) {
+    put(root / "app.yaml", "network:\n  security: true\n  secret_key_file: " + text + "\n");
+    CHECK(hidden(reason([&] { srf_engine::net::PeerNetworkOptions options; srf_engine::AppConfig::load((root / "app.yaml").string()).add_network(options); }), "<hidden>"));
+  }
+  const std::string far = "/home/pi/a/very/long/folder/name/for/the/secrets/of/robots/robot.key";
+  CHECK(reason([&] { (void)srf_engine::net::read_secret_key_file(far); }).find(far) != std::string::npos);
+  // 도움말에 없는 옵션
+  const std::string usage = "usage: x [--server HOST:PORT] [--server-public-key KEY] [--secret-key-file FILE]";
+  CHECK(srf_engine::Args({"--server", "a:1", "--key-file=" + bare, "--server-key", "k", "--help", "-v", "word"}).not_in(usage) == std::vector<std::string>({"--key-file", "--server-key"}));
+  CHECK(srf_engine::Args({"--server=a:1", "--secret-key-file", "f"}).not_in(usage).empty() && srf_engine::Args({"--public-key", "k"}).not_in(usage).size() == 1);
+  for (const std::string& text : {secret, "\"" + secret + "\"", "file://" + secret, "secret_key: " + secret.substr(11)}) {
+    put(root / "app.yaml", "network:\n  secret_key_file: " + text + "\n");
+    CHECK(hidden(reason([&] { srf_engine::net::PeerNetworkOptions options; srf_engine::AppConfig::load((root / "app.yaml").string()).add_network(options); }), "takes the path"));
+  }
+  for (const std::string& key : {secret, bare}) {
+    for (const auto& [line, said] : std::vector<std::pair<std::string, std::string>>{
+             {"secret_key_file: " + key, "secret key file"},          // 경로 자리
+             {"secret_key_file: package://" + key + "/a", "package"},  // 모르는 package
+             {"secret_key: \"" + key, "not closed"},                    // yaml 의 오류는 줄이나 값을 싣는다
+             {"secret_key: [" + key, "missing"},
+             {key, "write name: value"},
+             {"secret_key :" + key, "write name: value"},
+             {"secret_key: " + key, "network.secret_key"},  // 모르는 이름
+             {key + ": x", "network."},                       // 이름 자리
+             {"apps:\n    " + key + ": pak", "network.apps."}}) {
+      put(root / "app.yaml", "network:\n  security: true\n  " + line + "\n");
+      const auto why = reason([&] { srf_engine::net::PeerNetworkOptions options; srf_engine::AppConfig::load((root / "app.yaml").string()).add_network(options); });
+      CHECK(hidden(why, said));
+      if (!hidden(why, said)) std::printf("    not hidden or another error: %s\n", said.c_str());
+    }
+  }
+  for (const char* gone : {"--token", "--token-file", "--peer-token-file"}) CHECK(reason([&] { (void)srf_engine::net::secret_key_argument(srf_engine::Args({gone, "x"})); }).find("is gone") != std::string::npos);
 }
 
 // 설정 파일 → 노드 파라미터: 점 이름 · 타입 · extends · 노드가 받는다 (정수는 double 파라미터에 넓혀 받는다)

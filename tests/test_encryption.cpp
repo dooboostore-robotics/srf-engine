@@ -221,7 +221,7 @@ SRF_TEST(encrypted_link_shows_nothing_on_the_wire) {
     CHECK(eventually([&] { try { return viz.services().call<String, String>("plain_service_name", String{"plain request"}).data == "plain request"; } catch (const std::exception&) { return false; } }));
     CHECK_EQ(1, pipe.connections.load());
     for (const char* text : {"plain_topic_name", "plain message text", "plain_service_name", "plain request", "srf/apps", "__subscribe"}) CHECK_EQ(!encrypt, pipe.saw(text));
-    CHECK(pipe.saw("__hello") && !pipe.saw("srf-secret-key"));
+    CHECK(pipe.saw("__hello") && !pipe.saw("secret_key:"));
   }
 }
 

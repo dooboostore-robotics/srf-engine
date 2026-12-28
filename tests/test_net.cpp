@@ -1182,7 +1182,7 @@ SRF_TEST(net_peer_each_server_has_its_own_key) {
   const auto about = [](srf_engine::Context& context) {
     return context.services().call<srf_engine::msgs::Empty, String>("srf/apps/" + srf_engine::net::app_tag("", context.id(), 16).substr(1), {}).data;
   };
-  CHECK(about(hub).find("srf-secret-key") == std::string::npos && about(hub).find(secret_key("tk_hub").substr(15, 12)) == std::string::npos);
+  CHECK(about(hub).find("secret_key:") == std::string::npos && about(hub).find(secret_key("tk_hub").substr(15, 12)) == std::string::npos);
   CHECK((*srf_engine::Json::parse(about(hub)))["links"].as_array().at(0)["encrypted"].as_bool());
   CHECK((*srf_engine::Json::parse(about(hub)))["authenticated"].as_bool());
   CHECK(!(*srf_engine::Json::parse(about(stranger)))["authenticated"].as_bool());  // 누구나 붙는 App 이다

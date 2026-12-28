@@ -37,7 +37,9 @@ class Args {
   [[nodiscard]] bool help() const;  // -h / --help
   // '-' 로 시작하지 않는 인자 (옵션의 값은 뺀다: 알린 플래그가 아닌 '-…' 바로 뒤 인자는 값으로 본다)
   [[nodiscard]] std::vector<std::string> positional() const;
-  [[nodiscard]] std::vector<std::string> unknown() const;  // 아무도 읽지 않은 '-…' 인자
+  [[nodiscard]] std::vector<std::string> unknown() const;  // 아무도 읽지 않은 '-…' 인자 ('=' 뒤는 뺀다)
+  // 도움말 (usage) 에 없는 '--…' 인자의 이름 ('=' 뒤는 뺀다). 값을 읽기 전에 볼 수 있다: 읽는 곳이 흩어진 프로그램이 모르는 옵션으로 문을 열거나 붙기 전에 멈추게
+  [[nodiscard]] std::vector<std::string> not_in(std::string_view usage) const;
   [[nodiscard]] const std::string& program() const { return program_; }
 
  private:

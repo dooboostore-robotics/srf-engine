@@ -9,6 +9,7 @@
 
 #include "srf_engine/util/json.hpp"
 #include "srf_engine/util/i18n.hpp"
+#include "srf_engine/util/strings.hpp"
 
 namespace srf_engine::yaml {
 
@@ -16,10 +17,10 @@ namespace srf_engine::yaml {
 //   지원: 블록 맵(key: value), 블록 목록(- 값 / - key: value …), 흐름 표기 [a, b] {k: v} (중첩 가능),
 //         "…"·'…' 문자열, 숫자, true/false, null/~, # 주석 (줄 처음 또는 공백 뒤).
 //   미지원(오류): 여러 줄 문자열(| >), 앵커·별칭(& *), 태그(!!), 여러 문서(---).
-class Error : public i18n::Error {
+class Error : public i18n::Error {  // 줄의 글을 싣되 비밀키는 뺀다
  public:
   Error(int line, const i18n::Error& why)
-      : i18n::Error(i18n::Both{"yaml line " + std::to_string(line) + ": " + why.what(), i18n::text("srf-engine.yaml.yaml_line", line, why.local().c_str())}), line_(line) {}
+      : i18n::Error(i18n::Both{"yaml line " + std::to_string(line) + ": " + strings::hide_keys(why.what()), i18n::text("srf-engine.yaml.yaml_line", line, strings::hide_keys(why.local()).c_str())}), line_(line) {}
   Error(const std::string& file, const Error& error) : i18n::Error(i18n::Both{file + ": " + error.what(), file + ": " + error.local()}), line_(error.line_) {}
   [[nodiscard]] int line() const { return line_; }
 

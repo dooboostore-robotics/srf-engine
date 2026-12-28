@@ -536,29 +536,29 @@ packages:
   srf_recycling_ws_description: /home/pi/...   # name → path, for package:// (relative paths: from this app.yaml)
 network:
   security: true                               # off when not written. false: anyone may attach and the keys below are not used
-  key_file: ../secrets/robot.key               # this App's secret key (srf key new), the only secret here
+  secret_key_file: ../secrets/robot.key        # this App's secret key (srf key new), the only secret here
   clients:                                     # who may attach, with their public keys. First fitting line wins; empty: nobody
-    - {name: pc, public_key: "srf-key:…"}
-    - {name: [viz, "/srf_.*/"], public_key: ["srf-key:…", "srf-key:…"]}   # names and regular expressions; one key per machine
+    - {name: pc, public_key: "mC4v…8Xs="}
+    - {name: [viz, "/srf_.*/"], public_key: ["mC4v…8Xs=", "mC4v…8Xs="]}   # names and regular expressions; one key per machine
   servers:                                     # Apps this one knows, see peer-network_KO.md section 9
     leader1:                                   #   a name of my own
       host: 192.168.0.10
       port: 9100
-      public_key: "srf-key:…"
+      public_key: "mC4v…8Xs="
       connect: true                            #   attach at start; left out: only known
       fallback: {servers: [leader2], when: {leave: {silent: 3}, return: 10}}   # when it does not work
-    leader2: {host: 192.168.0.11, port: 9100, public_key: "srf-key:…"}
+    leader2: {host: 192.168.0.11, port: 9100, public_key: "mC4v…8Xs="}
   relay:                                       # join the Apps attached to this one
     enabled: true
     filter: {apps: [viz], servers: true}       #   left out: everything
   apps:                                        # Apps reached through others: name, "/regex/" or "#id"
-    pak: "srf-key:…"
+    pak: "mC4v…8Xs="
   encrypt: true                                # the default; both sides of a connection must agree
 ```
 
 - `app.config("realsense")`는 그 파일을 `yaml::load`로 읽어 `Json`으로 준다. 목록에 없는 이름이면 `std::nullopt`, 목록에 있는데 읽지 못하면 예외다. 부를 때마다 다시 읽는다.
 - `app.packages()`는 그 표를 이름 → 경로로 준다. App이 `Context::Options::packages`로 직접 넘긴다. 노드와 viz는 `context.packages()`로 읽고, URDF의 메시는 `srf_engine::resolve_package_uri(packages, uri)`로 찾는다(`package://<pkg>/<rest>` → `packages[<pkg>]/<rest>`, `file://x` → `x`, 그냥 경로는 그대로, 모르는 패키지 → `std::nullopt`).
-- `app.add_network(options.network)`는 `network` 칸을 네트워크 옵션에 넣는다: `security`(두 번째 인자로 준 값이 이긴다. 보통 `net::security_argument(args)`), 아직 비밀 열쇠가 없을 때의 비밀 열쇠(그래서 `--key-file`이 이긴다. 보안을 끄면 읽지 않는다), client들, server들, App들. `app.add_tool_network(options, opens, security)`는 붙기만 하는 프로그램에 같은 일을 한다: `opens = false`면 열쇠를 받았거나 이 칸을 하나라도 적었을 때 보안이 켜진다. `app.clients()`와 `app.servers()`는 따로 준다. 이 칸의 모르는 키, `clients`에 빠진 `public_key`, 남이 읽을 수 있는 열쇠 파일, `security` 줄 없이 적은 `key_file`, `clients`, `apps`, `encrypt`(비어도)나 서버의 `public_key`는 오류다. 아무것도 적지 않은 App은 네트워크의 누구에게나 열려 있다([열쇠 만드는 법](peer-network_KO.md#열쇠-app마다-한-쌍)).
+- `app.add_network(options.network)`는 `network` 칸을 네트워크 옵션에 넣는다: `security`(두 번째 인자로 준 값이 이긴다. 보통 `net::security_argument(args)`), 아직 비밀 열쇠가 없을 때의 비밀 열쇠(그래서 `--secret-key-file`이 이긴다. 보안을 끄면 읽지 않는다), client들, server들, App들. `app.add_tool_network(options, opens, security)`는 붙기만 하는 프로그램에 같은 일을 한다: `opens = false`면 열쇠를 받았거나 이 칸을 하나라도 적었을 때 보안이 켜진다. `app.clients()`와 `app.servers()`는 따로 준다. 이 칸의 모르는 키, `clients`에 빠진 `public_key`, 남이 읽을 수 있는 열쇠 파일, `security` 줄 없이 적은 `secret_key_file`, `clients`, `apps`, `encrypt`(비어도)나 서버의 `public_key`는 오류다. 아무것도 적지 않은 App은 네트워크의 누구에게나 열려 있다([열쇠 만드는 법](peer-network_KO.md#열쇠-app마다-한-쌍)).
 - 노드에 저절로 넘어가는 것은 없다. App이 값을 꺼내 자기가 만드는 노드에 건넨다. 명령줄과 환경 변수가 파일을 이기고, 파일이 코드의 기본값을 이기게 한다.
 - `srf_engine::load_parameters(path)`는 파일을 노드 하나의 파라미터로 읽는다(`Json`이면 `to_parameters(json)`): 안쪽 맵은 점이 붙은 이름이 된다, `matcher: {tracking_device: cpu}` → `matcher.tracking_device`.
 - 바탕 app.yaml에서 물려받은 경로는 실제로 읽은 app.yaml을 기준으로 푼다.

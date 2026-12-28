@@ -222,7 +222,7 @@ SRF_TEST(door_refuses_a_list_that_does_not_mean_what_it_says) {
 #ifdef __GLIBCXX__  // 역참조를 막는 것은 libstdc++ 의 __polynomial 이다. libc++ 는 받고, 오래 걸리면 스스로 멈춘다
   CHECK(has(with("/(a)\\1/"), "wrong regex"));
 #endif
-  CHECK(has(keyed({}), "is missing") && has(keyed({""}), "not a public key") && has(keyed({public_key("pc") + "A"}), "not a public key") && has(keyed({"srf-key:AAAA"}), "not a public key"));
+  CHECK(has(keyed({}), "is missing") && has(keyed({""}), "not a public key") && has(keyed({public_key("pc") + "A"}), "not a public key") && has(keyed({"AAAA"}), "not a public key"));
   const std::string mixed_up = keyed({secret_key("pc")});  // 비밀키를 적었다: 값은 오류에 안 나온다
   CHECK(has(mixed_up, "this is a secret key") && !has(mixed_up, secret_key("pc").substr(15, 8)));
 }
@@ -398,7 +398,7 @@ SRF_TEST(locked_app_works_only_with_listed_apps_through_a_relay) {
   }
   CHECK_EQ(before, robot.drives.load());
   const std::string without = stranger.call("robot/who", "x"), wrong = thief.call("robot/who", "x");
-  CHECK(has(without, "공개키를 모른다") && has(without, "--key-file"));
+  CHECK(has(without, "공개키를 모른다") && has(without, "--secret-key-file"));
   CHECK(has(wrong, "이 App 을 받지 않는다"));
   // 말을 걸 App 도 regex 로 고른다. 이름이 맞지 않거나 공개키가 다르면 말을 걸지 못한다
   for (const auto& [names, whose, works] : {std::tuple{"/robot.*/", "robot", true}, {"/robo/", "robot", false}, {"/robot.*/", "viz", false}}) {
@@ -1041,7 +1041,7 @@ SRF_TEST(clients_let_in_only_the_listed_names_with_their_own_keys) {
   CHECK(first == (std::set<std::string>{"pc", "phone", "robot2"}) && second == (std::set<std::string>{"pc", "robot2"}));
   // 까닭은 로그에, 비밀키는 어디에도
   CHECK(has(log, "'tablet' is not a name in network.clients") && has(log, "'pc' has another key than line 1 of network.clients") && has(log, public_key("phone")) && has(log, "서로인 척할 수 있다"));
-  CHECK(!has(log, "srf-secret-key"));
+  CHECK(!has(log, "secret_key:"));
   for (const char* who : {"robot", "pc", "phone", "robots", "tablet"}) CHECK(!has(log, secret_key(who).substr(15, 12)));
 }
 
@@ -1060,7 +1060,7 @@ SRF_TEST(refused_links_say_why) {
   CHECK_EQ(std::size_t{0}, links);
   CHECK(has(log, "적어 둔 것 " + public_key("elsewhere") + ", 서버가 댄 것 (확인 안 됨) " + public_key("robot")));
   CHECK(has(log, "network.encrypt: 이쪽 true, 상대 false"));
-  CHECK(!has(log, "srf-secret-key"));
+  CHECK(!has(log, "secret_key:"));
 }
 
 // 문이 잠겼는지는 security 만 정한다
@@ -1086,7 +1086,7 @@ SRF_TEST(security_decides_who_may_attach) {
     log = console.text();
   }
   CHECK(has(log, "보안이 켜져 있고 clients 가 비어 아무도 붙을 수 없다: network.clients 에 적거나 network.security: false") && has(log, "보안 꺼짐"));
-  for (const char* why : {"상대는 보안이 켜져 있는데 이쪽은 꺼져 있다 (network.security) — 양쪽을 같게", "꺼져 있다 (network.security) — --key-file 과 --server-key 를 준다"}) CHECK(has(log, why));  // 받는 쪽 · 붙는 쪽
+  for (const char* why : {"상대는 보안이 켜져 있는데 이쪽은 꺼져 있다 (network.security) — 양쪽을 같게", "꺼져 있다 (network.security) — --secret-key-file 과 --server-public-key 를 준다"}) CHECK(has(log, why));  // 받는 쪽 · 붙는 쪽
   std::size_t told = 0;
   std::set<std::string> who;  // "이쪽은 켜져 있는데 상대는 꺼져 있다" 를 받는 쪽 (listed) 도 붙는 쪽 (sure) 도 적었다
   for (auto at = log.find("이쪽은 보안이 켜져 있는데 상대는 꺼져 있다"); at != std::string::npos; at = log.find("이쪽은 보안이 켜져 있는데 상대는 꺼져 있다", at + 1)) {
@@ -1146,7 +1146,7 @@ SRF_TEST(security_is_off_unless_said) {
   for (auto options : {listed, key, known, server, file}) {
     std::string why;
     try { Context context(options); } catch (const std::invalid_argument& error) { why = error.what(); }
-    CHECK(has(why, "network.security: true") && !has(why, "srf-secret-key"));
+    CHECK(has(why, "network.security: true") && !has(why, "secret_key:"));
     options.network.security = false;  // 끈다고 적으면 뜬다
     Context off(options);
   }

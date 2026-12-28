@@ -3,6 +3,7 @@
 
 #include "srf_engine/util/strings.hpp"
 
+#include <cctype>
 #include <stdexcept>
 #include <utility>
 
@@ -117,10 +118,24 @@ std::vector<std::string> Args::positional() const {
   return out;
 }
 
+std::vector<std::string> Args::not_in(std::string_view usage) const {
+  const auto listed = [usage](std::string_view name) {
+    for (auto at = usage.find(name); at != std::string_view::npos; at = usage.find(name, at + 1)) {
+      const char next = at + name.size() < usage.size() ? usage[at + name.size()] : ' ', before = at > 0 ? usage[at - 1] : ' ';
+      if (next != '-' && !std::isalnum(static_cast<unsigned char>(next)) && before != '-') return true;  // "--server" 는 "--server-public-key" 가 아니다
+    }
+    return false;
+  };
+  std::vector<std::string> out;
+  for (const auto& arg : args_)
+    if (const auto name = arg.substr(0, arg.find('=')); name.size() > 2 && name.starts_with("--") && name != "--help" && !listed(name)) out.push_back(name);
+  return out;
+}
+
 std::vector<std::string> Args::unknown() const {
   std::vector<std::string> out;
   for (std::size_t i = 0; i < args_.size(); ++i)
-    if (used_.count(i) == 0 && args_[i].size() > 1 && args_[i][0] == '-') out.push_back(args_[i]);
+    if (used_.count(i) == 0 && args_[i].size() > 1 && args_[i][0] == '-') out.push_back(args_[i].substr(0, args_[i].find('=')));  // 값은 뺀다: 비밀을 적었을 수 있다
   return out;
 }
 

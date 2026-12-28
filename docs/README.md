@@ -536,29 +536,29 @@ packages:
   srf_recycling_ws_description: /home/pi/...   # name → path, for package:// (relative paths: from this app.yaml)
 network:
   security: true                               # off when not written. false: anyone may attach and the keys below are not used
-  key_file: ../secrets/robot.key               # this App's secret key (srf key new), the only secret here
+  secret_key_file: ../secrets/robot.key        # this App's secret key (srf key new), the only secret here
   clients:                                     # who may attach, with their public keys. First fitting line wins; empty: nobody
-    - {name: pc, public_key: "srf-key:…"}
-    - {name: [viz, "/srf_.*/"], public_key: ["srf-key:…", "srf-key:…"]}   # names and regular expressions; one key per machine
+    - {name: pc, public_key: "mC4v…8Xs="}
+    - {name: [viz, "/srf_.*/"], public_key: ["mC4v…8Xs=", "mC4v…8Xs="]}   # names and regular expressions; one key per machine
   servers:                                     # Apps this one knows, see peer-network.md section 9
     leader1:                                   #   a name of my own
       host: 192.168.0.10
       port: 9100
-      public_key: "srf-key:…"
+      public_key: "mC4v…8Xs="
       connect: true                            #   attach at start; left out: only known
       fallback: {servers: [leader2], when: {leave: {silent: 3}, return: 10}}   # when it does not work
-    leader2: {host: 192.168.0.11, port: 9100, public_key: "srf-key:…"}
+    leader2: {host: 192.168.0.11, port: 9100, public_key: "mC4v…8Xs="}
   relay:                                       # join the Apps attached to this one
     enabled: true
     filter: {apps: [viz], servers: true}       #   left out: everything
   apps:                                        # Apps reached through others: name, "/regex/" or "#id"
-    pak: "srf-key:…"
+    pak: "mC4v…8Xs="
   encrypt: true                                # the default; both sides of a connection must agree
 ```
 
 - `app.config("realsense")` returns that file read with `yaml::load`, as a `Json`. It is `std::nullopt` when the name is not listed, and it throws when the file is listed but cannot be read. The file is re-read on every call.
 - `app.packages()` returns the table as name → path. The App passes it on explicitly as `Context::Options::packages`; nodes and viz read it back with `context.packages()` and resolve a URDF mesh with `srf_engine::resolve_package_uri(packages, uri)` (`package://<pkg>/<rest>` → `packages[<pkg>]/<rest>`, `file://x` → `x`, a plain path stays as it is, an unknown package → `std::nullopt`).
-- `app.add_network(options.network)` puts the `network` section into the network options: `security` (a value given as the second argument wins, usually `net::security_argument(args)`), the secret key when none is set yet (so `--key-file` wins; not read with security off), the clients, the servers and the Apps. `app.add_tool_network(options, opens, security)` does the same for a program that may only attach: with `opens = false` security is on when a key was given or any of those fields is written. `app.clients()` and `app.servers()` give them separately. Unknown keys in this section, a missing `public_key` in `clients`, a key file others can read, and any of `key_file`, `clients`, `apps`, `encrypt` (even empty) or a server's `public_key` without a `security` line are errors. An App with none of this is open to everyone on the network ([how to make a key](peer-network.md#keys-one-pair-per-app)).
+- `app.add_network(options.network)` puts the `network` section into the network options: `security` (a value given as the second argument wins, usually `net::security_argument(args)`), the secret key when none is set yet (so `--secret-key-file` wins; not read with security off), the clients, the servers and the Apps. `app.add_tool_network(options, opens, security)` does the same for a program that may only attach: with `opens = false` security is on when a key was given or any of those fields is written. `app.clients()` and `app.servers()` give them separately. Unknown keys in this section, a missing `public_key` in `clients`, a key file others can read, and any of `secret_key_file`, `clients`, `apps`, `encrypt` (even empty) or a server's `public_key` without a `security` line are errors. An App with none of this is open to everyone on the network ([how to make a key](peer-network.md#keys-one-pair-per-app)).
 - Nothing is passed to nodes automatically. The App takes values out and hands them to the nodes it creates. Command-line and environment values should win over the file, and the file wins over defaults in code.
 - `srf_engine::load_parameters(path)` reads a file as the parameters of one node (`to_parameters(json)` does it for a `Json`): nested maps become names with dots, `matcher: {tracking_device: cpu}` → `matcher.tracking_device`.
 - Paths inherited from a base app.yaml are resolved against the app.yaml that was loaded.

@@ -11,9 +11,9 @@
 namespace srf_engine {
 
 namespace {
-std::string resolve(const std::filesystem::path& file, const Json& value, const std::string& where, const std::string& base) {
+std::string resolve(const std::filesystem::path& file, const Json& value, const std::string& where, const yaml::Paths& paths) {
   if (!value.is_string() || value.as_string().empty()) throw std::runtime_error(where + " 는 경로 문자열이어야 한다");
-  return yaml::resolve_path(value.as_string(), file.string(), {{}, base});  // 절대 경로면 그대로
+  return yaml::resolve_path(value.as_string(), file.string(), paths);  // 절대 경로면 그대로
 }
 bool has(const Json& map, std::string_view key) {  // 적었는데 값이 없는 것 (null) 도 적은 것이다
   const auto& entries = map.as_object();
@@ -35,20 +35,20 @@ AppConfig AppConfig::load(const std::string& path, const std::string& base) {
   const auto only = [&](const Json& table, const std::string& where, std::initializer_list<std::string_view> known) {
     if (!table.is_object()) throw std::runtime_error(path + ": " + where + " 는 맵이어야 한다");
     for (const auto& [key, value] : table.as_object()) {
-      if (key == "token" || key == "token_file") throw std::runtime_error(path + ": " + where + "." + key + " 은 없앴다 — App 마다 열쇠 한 쌍을 쓴다: network.key_file 에 내 비밀키 파일 (srf key new FILE), 상대의 공개키는 public_key 에");
-      if (std::find(known.begin(), known.end(), key) == known.end()) throw std::runtime_error(path + ": " + where + "." + key + " 은 모르는 설정이다");
+      if (key == "token" || key == "token_file") throw std::runtime_error(path + ": " + where + "." + key + " 은 없앴다 — App 마다 열쇠 한 쌍을 쓴다: network.secret_key_file 에 내 비밀키 파일 (srf key new FILE), 상대의 공개키는 public_key 에");
+      if (std::find(known.begin(), known.end(), key) == known.end()) throw std::runtime_error(path + ": " + where + "." + strings::hide_keys(key) + " 은 모르는 설정이다");
     }
   };
-  only(network, "network", {"security", "key_file", "encrypt", "clients", "servers", "fallback", "relay", "apps"});
+  only(network, "network", {"security", "secret_key_file", "encrypt", "clients", "servers", "fallback", "relay", "apps"});
   for (const char* name : {"security", "encrypt"}) if (has(network, name) && !network[name].is_bool()) throw std::runtime_error(path + ": network." + name + " 는 true 나 false 다");
   const Json& clients = network["clients"];
   if (has(network, "clients") && !clients.is_array()) {
-    throw std::runtime_error(path + ": network.clients 가 목록이 아니다 — 한 줄에 하나씩 적는다: - {name: pc, public_key: \"srf-key:…\"}. 아무도 안 받으려면 security: true 와 [], 누구나 받으려면 security: false");
+    throw std::runtime_error(path + ": network.clients 가 목록이 아니다 — 한 줄에 하나씩 적는다: - {name: pc, public_key: \"mC4v…8Xs=\"}. 아무도 안 받으려면 security: true 와 [], 누구나 받으려면 security: false");
   }
   if (clients.is_array()) for (const auto& client : clients.as_array()) only(client, "network.clients[]", {"name", "public_key"});
   const Json& apps = network["apps"];
   if (has(network, "apps") && (!apps.is_object() || apps.as_object().empty())) {
-    throw std::runtime_error(path + ": network.apps 가 비었거나 맵이 아니다 — '#' 으로 시작하는 글은 YAML 이 주석으로 읽는다. 따옴표로 감싼다: \"#e2a643\": \"srf-key:…\"");
+    throw std::runtime_error(path + ": network.apps 가 비었거나 맵이 아니다 — '#' 으로 시작하는 글은 YAML 이 주석으로 읽는다. 따옴표로 감싼다: \"#e2a643\": \"mC4v…8Xs=\"");
   }
   const auto check_fallback = [&](const Json& fallback, const std::string& where) {
     only(fallback, where, {"servers", "when"});
@@ -81,7 +81,7 @@ AppConfig AppConfig::load(const std::string& path, const std::string& base) {
 
 namespace {
 std::string public_key(const Json& value, const std::string& where) {
-  if (!value.is_string()) throw std::runtime_error(where + " 에 공개키 (\"srf-key:…\") 가 있어야 한다");
+  if (!value.is_string()) throw std::runtime_error(where + " 에 공개키 (\"mC4v…8Xs=\") 가 있어야 한다");
   try {
     (void)net::parse_public_key(value.as_string(), where);
   } catch (const std::invalid_argument& error) {
@@ -119,8 +119,8 @@ void AppConfig::add_network(net::PeerNetworkOptions& options, std::optional<bool
   const Json& network = root_["network"];
   if (!security) security = this->security();
   if (security) options.security = security;
-  for (const char* name : {"key_file", "clients", "apps", "encrypt"}) options.in_file = options.in_file || (network.is_object() && has(network, name));
-  if (options.security.value_or(true) && options.secret_key.empty() && !network["key_file"].is_null()) options.secret_key = net::read_key_file(resolve(path_, network["key_file"], path_.string() + ": network.key_file", base_));
+  for (const char* name : {"secret_key_file", "clients", "apps", "encrypt"}) options.in_file = options.in_file || (network.is_object() && has(network, name));
+  if (options.security.value_or(true) && options.secret_key.empty() && !network["secret_key_file"].is_null()) options.secret_key = net::read_secret_key_file(resolve(path_, network["secret_key_file"], path_.string() + ": network.secret_key_file", paths()));
   options.encrypt = network["encrypt"].as_bool(options.encrypt);
   for (auto& client : clients()) options.clients.push_back(std::move(client));
   for (auto& server : servers()) {
@@ -136,7 +136,7 @@ void AppConfig::add_network(net::PeerNetworkOptions& options, std::optional<bool
   if (auto given = relay()) options.relay = std::move(*given);
   const Json& apps = network["apps"];
   if (apps.is_null()) return;
-  for (const auto& [app, key] : apps.as_object()) options.add_app(app, public_key(key, path_.string() + ": network.apps." + app));
+  for (const auto& [app, key] : apps.as_object()) options.add_app(app, public_key(key, path_.string() + ": network.apps." + strings::hide_keys(app)));
 }
 
 void AppConfig::add_tool_network(net::PeerNetworkOptions& options, bool opens, std::optional<bool> security) const {
@@ -214,7 +214,7 @@ std::optional<net::PeerRelay> AppConfig::relay() const {
 std::optional<Json> AppConfig::config(const std::string& name) const {
   const Json& value = root_["configs"][name];
   if (value.is_null()) return std::nullopt;
-  return yaml::load(resolve(path_, value, path_.string() + ": configs." + name, base_), paths());
+  return yaml::load(resolve(path_, value, path_.string() + ": configs." + name, paths()), paths());
 }
 
 std::map<std::string, std::string> AppConfig::packages() const {
@@ -222,7 +222,7 @@ std::map<std::string, std::string> AppConfig::packages() const {
   const Json& table = root_["packages"];
   if (table.is_null()) return out;
   if (!table.is_object()) throw std::runtime_error(path_.string() + ": packages 는 이름 → 경로 맵이어야 한다");
-  for (const auto& [name, value] : table.as_object()) out[name] = resolve(path_, value, path_.string() + ": packages." + name, base_);
+  for (const auto& [name, value] : table.as_object()) out[name] = resolve(path_, value, path_.string() + ": packages." + name, {{}, base_});
   return out;
 }
 

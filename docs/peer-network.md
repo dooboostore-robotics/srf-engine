@@ -83,8 +83,8 @@ network.name = "robot";
 network.host = "0.0.0.0";   // on all interfaces
 network.port = 9000;
 network.security = true;    // only the Apps below may attach (section 5)
-network.secret_key = srf_engine::net::read_key_file("secrets/robot.key");   // this App's key
-network.add_client("pc", "srf-key:…");                                      // and who may attach: the name and public key of each App
+network.secret_key = srf_engine::net::read_secret_key_file("secrets/robot.key");   // this App's key
+network.add_client("pc", "mC4v…8Xs=");                                      // and who may attach: the name and public key of each App
 srf_engine::App app(create_nodes, network);
 ```
 
@@ -94,8 +94,8 @@ srf_engine::App app(create_nodes, network);
 srf_engine::net::PeerNetworkOptions network;
 network.name = "pc";
 network.security = true;    // on both sides, or they do not attach
-network.secret_key = srf_engine::net::read_key_file("secrets/pc.key");
-network.add_server("192.168.0.12", 9000, "srf-key:…");  // that robot's public key; reconnects every 1 s when dropped
+network.secret_key = srf_engine::net::read_secret_key_file("secrets/pc.key");
+network.add_server("192.168.0.12", 9000, "mC4v…8Xs=");  // that robot's public key; reconnects every 1 s when dropped
 network.receive_remap["cmd_vel"] = "cmd_vel_teleop";   // receive the remote cmd_vel under a different local name
 srf_engine::App app(create_nodes, network);
 ```
@@ -107,7 +107,7 @@ srf app list                                 # SRF apps on the same network (UDP
 srf topic list --server auto                  # auto-connect to the only App and list topics
 srf topic echo scan --server 192.168.0.12:9000
 srf service call prompt/submit "put the can in" --server 192.168.0.12:9000 --timeout 60
-srf topic hz odom --server auto --key-file secrets/pc.key --server-key srf-key:…  # an App that lists its clients
+srf topic hz odom --server auto --secret-key-file secrets/pc.key --server-public-key mC4v…8Xs=  # an App that lists its clients
 ```
 
 See the [srf command docs](https://github.com/dooboostore-robotics/srf/blob/main/docs/srf-cli.md) for all commands.
@@ -139,10 +139,10 @@ sequenceDiagram
   participant B as Peer B (listening)
   A->>B: TCP connect
   par both sides at once
-    A->>B: __hello  version=18, auth=1, name=pc, id=…, encrypt=1, key=(public)
-    B->>A: __hello  version=18, auth=1, name=robot, id=…, encrypt=1, key=(public)
+    A->>B: __hello  version=19, auth=1, name=pc, id=…, encrypt=1, key=(public)
+    B->>A: __hello  version=19, auth=1, name=robot, id=…, encrypt=1, key=(public)
   end
-  Note over A,B: different version → disconnect immediately<br/>"상대 v17, 이쪽 v18 — 같은 srf 버전으로 빌드하라"<br/>(peer v17, local v18 — build both with the same srf version)
+  Note over A,B: different version → disconnect immediately<br/>"상대 v18, 이쪽 v19 — 같은 srf 버전으로 빌드하라"<br/>(peer v18, local v19 — build both with the same srf version)
   A->>B: __auth 1  (Noise IK, only the holder of B's key can read it)
   Note over B: is this name listed with this key? If not, disconnect without an answer
   B->>A: __auth 2  (proves B's key)
@@ -200,12 +200,12 @@ Security is one switch, `network.security` in app.yaml (`PeerNetworkOptions::sec
 | `true` | only the Apps in `clients`. **An empty list lets nobody in**; the App starts and says so in the log | both sides prove their keys, encrypted |
 | `false`, or not written | anyone who reaches the port, and anyone may send commands. The log says "보안 꺼짐" (security off), as a warning when the App listens beyond this PC | not confirmed, plain text |
 
-- Off, the keys and lists in the file are not used, but they may stay there, so the switch can be turned back on. An App that has `key_file`, `clients`, `apps` or `encrypt` written, even empty (`clients: []`), or a server's `public_key`, but no `security` line does not start and says why (`add_server` with a key in a running App throws the same error): write `true` or `false`, so that nobody believes a door is locked that is not.
+- Off, the keys and lists in the file are not used, but they may stay there, so the switch can be turned back on. An App that has `secret_key_file`, `clients`, `apps` or `encrypt` written, even empty (`clients: []`), or a server's `public_key`, but no `security` line does not start and says why (`add_server` with a key in a running App throws the same error): write `true` or `false`, so that nobody believes a door is locked that is not.
 - **Both sides must agree.** An App that is on and one that is off do not attach to each other, and both logs say which side is off. Nothing is lowered silently. A relay is no exception: a router between Apps that are on needs a key and a `clients` list too.
 - On, every server needs its `public_key`; one without it is an error at start that names the server.
 - There is no exception for 127.0.0.1: a viewer or router on this PC may pass on what comes from outside.
 - **Security is per App, by intent.** An App in `clients` may do everything: there are no permissions per topic, service or action.
-- A program that only attaches (the `srf` commands, a viewer without `--peer-port`) goes by what it is given: on when it gets a key (`--key-file`, `--server-key`, `--app-key`) or `--config` has any of these fields, off when it gets none. A program that opens a door (`srf app run router`, a viewer with `--peer-port`) follows the rule above; `--security on|off` overrides the file.
+- A program that only attaches (the `srf` commands, a viewer without `--peer-port`) goes by what it is given: on when it gets a key (`--secret-key-file`, `--server-public-key`, `--app-public-key`) or `--config` has any of these fields, off when it gets none. A program that opens a door (`srf app run router`, a viewer with `--peer-port`) follows the rule above; `--security on|off` overrides the file.
 
 - With security off there is no remote shell and no `AppNode` (`app/add_server` and the like).
 
@@ -214,7 +214,7 @@ To turn it on, for each robot:
 1. On the robot: `srf key new secrets/robot.key`. The secret key stays there; only the public key it prints travels.
 2. On the PC: `srf key new secrets/pc.key`. Write its public key into `clients` in the robot's app.yaml.
 3. Write the robot's public key as `public_key` into `servers` in the PC's app.yaml.
-4. Write `security: true` and `key_file` into both, and start both again. With only one side on they do not attach.
+4. Write `security: true` and `secret_key_file` into both, and start both again. With only one side on they do not attach.
 
 With security on, every App has a **key pair**, as with SSH, and the listening App lists who may attach.
 
@@ -225,29 +225,29 @@ srf key new secrets/robot.key    # on the machine it is for; prints the public k
 srf key show secrets/robot.key   # prints the public key again
 ```
 
-- The **secret key** stays in that one file (one line, mode 600; the App refuses to start when others can read it). It is never sent, never copied to another machine, and never appears in logs, errors, `srf/apps`, parameters or on a command line. Keep `secrets/` out of git.
-- The **public key** (`srf-key:…`) is not a secret. It goes into the yaml of the other side.
+- The **secret key** stays in that one file (one line, `secret_key:…`, mode 600; the App refuses to start when others can read it). It is never sent, never copied to another machine, and never appears in logs, errors, `srf/apps`, parameters or on a command line. Keep `secrets/` out of git.
+- The **public key** (44 characters, `mC4v…8Xs=`) is not a secret. It goes into the yaml of the other side. A secret key written there by mistake is refused, without printing it.
 - The Apps of one machine and user can share one key file.
 
 ```yaml
 # app.yaml of the robot
 network:
-  key_file: ../secrets/robot.key
+  secret_key_file: ../secrets/robot.key
   security: true                             # off when not written. false: anyone may attach, the rest is not used
   clients:                                   # who may attach. Empty: nobody
-    - {name: pc, public_key: "srf-key:…"}
-    - {name: "/srf_.*/", public_key: "srf-key:…"}                       # srf commands and viewers of that PC
-    - {name: viz, public_key: ["srf-key:…", "srf-key:…"]}               # the same App on two machines
+    - {name: pc, public_key: "mC4v…8Xs="}
+    - {name: "/srf_.*/", public_key: "mC4v…8Xs="}                       # srf commands and viewers of that PC
+    - {name: viz, public_key: ["mC4v…8Xs=", "mC4v…8Xs="]}               # the same App on two machines
 ```
 ```yaml
 # app.yaml of the PC
 network:
-  key_file: ../secrets/pc.key
+  secret_key_file: ../secrets/pc.key
   security: true                                                        # on both sides, or they do not attach
   servers:
-    robot: {host: 192.168.0.12, port: 9100, public_key: "srf-key:…", connect: true}
+    robot: {host: 192.168.0.12, port: 9100, public_key: "mC4v…8Xs=", connect: true}
   apps:                                                                 # Apps reached through others
-    pak: "srf-key:…"
+    pak: "mC4v…8Xs="
 ```
 
 - **The first line whose name fits decides.** `name` is one text or a list: `["viz", "/srf_.*/"]`. A name between slashes is a [regular expression](#choosing-apps-and-nodes) for the whole name. When the key is not one of that line's keys the App is refused, and lines further down are not tried. Put exact names above wide expressions; an exact name hidden by a line above it is an error at start.
@@ -255,7 +255,7 @@ network:
 - **To throw an App out**, delete its line and restart the listening App. The others are not affected and nothing has to be copied around.
 - An unknown name and a wrong key look the same from outside. The reason is in the log of the listening App, with the public key the other side used. Compare that with `srf key show` on that machine before adding it; do not copy it from the log blindly.
 - A server whose key differs from the `public_key` written for it is refused, with both public keys in the log.
-- Command lines take `--key-file FILE` and `--server-key srf-key:…`.
+- Command lines take `--secret-key-file FILE` and `--server-public-key mC4v…8Xs=`.
 
 From making the keys to being attached:
 
@@ -263,7 +263,7 @@ From making the keys to being attached:
 sequenceDiagram
   participant V as laptop
   participant R as robot
-  Note over V,R: once: make a key on each side with srf key new<br/>the secret key stays in that machine's key_file
+  Note over V,R: once: make a key on each side with srf key new<br/>the secret key stays in that machine's secret_key_file
   V-->>R: the laptop's public key goes into the robot's list (clients)
   R-->>V: the robot's public key goes into the laptop's settings (servers)
   Note over V,R: every time they attach
@@ -721,12 +721,12 @@ network:
 ```yaml
 network:
   security: true
-  key_file: ../secrets/robot.key
+  secret_key_file: ../secrets/robot.key
   servers:
     leader1:                                   # a name of my own
       host: 192.168.0.10
       port: 9000                               # 9000 when left out
-      public_key: "srf-key:…"
+      public_key: "mC4v…8Xs="
       connect: true                            # attach at start. Left out: only the address is known
       fallback:                                # when leader1 does not work
         servers: [leader2]                     #   go there, in this order
@@ -736,7 +736,7 @@ network:
             slow: {over: 0.2, for: 10}         #     round trip above 0.2 s for 10 s (left out: slowness is not watched)
           next: 3                              #   try one server for 3 s (the default), then the next in the list
           return: 10                           #   back again once leader1 has been up for 10 s (left out: stay)
-    leader2: {host: 192.168.0.11, public_key: "srf-key:…"}   # no `connect`: known, not attached
+    leader2: {host: 192.168.0.11, public_key: "mC4v…8Xs="}   # no `connect`: known, not attached
 ```
 
 ```mermaid
@@ -759,7 +759,7 @@ flowchart LR
   network:
     security: true
     servers:
-      leader2: {host: 192.168.0.11, public_key: "srf-key:…"}
+      leader2: {host: 192.168.0.11, public_key: "mC4v…8Xs="}
     fallback: {servers: [leader2], when: {leave: {silent: 3}}}   # to every App attached to me: when I fail, go there
   ```
 
@@ -981,7 +981,7 @@ flowchart TB
 | `fallback` | none | where the Apps attached to this one go when it fails ([section 9](#when-a-server-fails--fallback)) |
 | `rpc_timeout_sec` | `5.0` | how long to wait for a remote service without a sign of life; time in which a large request or answer is moving does not count |
 | `security` | not set (off) | `true`: every connection is confirmed by keys and only `clients` attach. `false`: anyone, unconfirmed, and the keys and lists below are not used. Not set: off, and an error when any of the security fields is written ([section 5](#5-security)) |
-| `secret_key` | `""` | this App's secret key, from `read_key_file(path)`. Needed with `security` as soon as there are `clients`, `servers` or `apps` ([section 5](#keys-one-pair-per-app)) |
+| `secret_key` | `""` | this App's secret key, from `read_secret_key_file(path)`. Needed with `security` as soon as there are `clients`, `servers` or `apps` ([section 5](#keys-one-pair-per-app)) |
 | `clients` | `[]` | who may attach and be heard, first fitting line wins: `add_client("pc", public_key)`. With `security: true`, empty = nobody ([section 5](#end-to-end-what-an-app-with-clients-accepts)) |
 | `encrypt` | `true` | with `security`: encrypt the connections. Both sides must agree |
 | `apps` | `[]` | public keys of Apps reached through others: `add_app("pak", public_key)` |
@@ -1005,10 +1005,10 @@ flowchart TB
 | "… 의 키가 network.clients 의 N 째 줄과 다르다" (its key differs from line N) | the first line that fits the name has another key: correct it, or move an exact name above a wide expression |
 | "이 App 을 받지 않고 끊었다" (dropped us without accepting) | the other App does not list this one: its log has the reason |
 | "서버의 공개키가 적어 둔 것과 다르다" (the server's public key differs) | another App at that address, a new key file, or a fake. Compare with `srf key show` there |
-| "상대는 보안이 켜져 있는데 이쪽은 꺼져 있다" (the other side has security on, this side off), or the reverse | the same `network.security` on both sides; for the `srf` command and viewers give `--key-file` and `--server-key` |
+| "상대는 보안이 켜져 있는데 이쪽은 꺼져 있다" (the other side has security on, this side off), or the reverse | the same `network.security` on both sides; for the `srf` command and viewers give `--secret-key-file` and `--server-public-key` |
 | "보안이 켜져 있고 clients 가 비어 아무도 붙을 수 없다" (security is on and clients is empty: nobody can attach) | write the Apps into `network.clients`, or `network.security: false` |
 | "암호화 설정이 다르다" (encryption settings differ) | the same `network.encrypt` on both sides |
-| "이쪽은 그 App 의 공개키를 모른다" / "… 의 공개키를 모른다: … 를 부르지 않았다" (this side does not know that App's public key; the call was not made), or its topics never arrive | `--server-key` / `servers` when connecting to it directly, `network.apps` when it is behind another App |
+| "이쪽은 그 App 의 공개키를 모른다" / "… 의 공개키를 모른다: … 를 부르지 않았다" (this side does not know that App's public key; the call was not made), or its topics never arrive | `--server-public-key` / `servers` when connecting to it directly, `network.apps` when it is behind another App |
 | Topic doesn't arrive | `srf topic info -v <topic>`: who publishes, who subscribes, with which QoS, and what the subscriber dropped. Is it in `srf topic list --server …`? Does my process **subscribe** to it? For a user type, is `register_topic_type` called on both sides (same kind)? Look for the "토픽 코덱이 없어" (no topic codec) warning in the log |
 | Stamps look old or from the future, TF between two PCs fails | the clocks differ: see `시계` on the viewer's Apps screen and [clock-sync.md](clock-sync.md) |
 | Works directly but not through a relay App | that App's `relay` (`srf app info <app>`) |

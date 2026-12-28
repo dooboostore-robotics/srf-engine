@@ -436,8 +436,8 @@ struct ClockEntry {
 };
 
 struct Peer : public std::enable_shared_from_this<Peer> {
-  Peer(PeerNetwork::Impl& owner_value, int fd_value, std::string endpoint_value, bool keyed_value, std::optional<Key> server_key_value = {})
-      : owner(owner_value), fd(fd_value), endpoint(std::move(endpoint_value)), keyed(keyed_value), server_key(server_key_value) {}
+  Peer(PeerNetwork::Impl& owner_value, int fd_value, std::string endpoint_value, bool keyed_value, std::optional<Key> server_public_key_value = {})
+      : owner(owner_value), fd(fd_value), endpoint(std::move(endpoint_value)), keyed(keyed_value), server_public_key(server_public_key_value) {}
   // fd는 읽기·쓰기 스레드가 모두 끝난 뒤(마지막 참조가 사라질 때) 닫는다.
   // close()는 shutdown만 해서, 아직 쓰는 중인 스레드가 재사용된 fd 번호에 쓰는 일이 없게 한다.
   ~Peer() {
@@ -461,7 +461,7 @@ struct Peer : public std::enable_shared_from_this<Peer> {
   const int fd;
   std::string endpoint;
   const bool keyed;  // 키로 서로 확인하는 연결: 붙어 간 것은 그 서버의 공개키를 적었을 때, 붙어 온 것은 이 App 이 clients 를 두었을 때
-  const std::optional<Key> server_key;  // 붙어 간 것: 적어 둔 서버의 공개키
+  const std::optional<Key> server_public_key;  // 붙어 간 것: 적어 둔 서버의 공개키
   std::string place;                                 // 붙어 간 것: 어느 서버 자리로 (Server::name, peers_mutex)
   std::optional<std::vector<PeerServer>> handed;     // 붙어 간 서버가 알려 준 예비 (servers_mutex). 빈 목록 = 없앴다
   PeerFallback::When handed_when;
@@ -575,7 +575,7 @@ struct PeerNetwork::Impl {
     check_security_said(options.security_written());
     for (const auto& server : options.servers) {  // 스레드가 뜨기 전에 알린다
       if (!server.public_key.empty()) (void)parse_public_key(server.public_key, "서버 " + server.address);
-      else if (options.security_on()) throw std::invalid_argument("서버 " + server.address + " 의 공개키가 없다: 보안이 켜져 있으면 (network.security) 누구인지 확인하고 붙는다 — network.servers 의 public_key · --server-key. 확인 없이 붙으려면 양쪽 모두 끈다 (network.security: false)");
+      else if (options.security_on()) throw std::invalid_argument("서버 " + server.address + " 의 공개키가 없다: 보안이 켜져 있으면 (network.security) 누구인지 확인하고 붙는다 — network.servers 의 public_key · --server-public-key. 확인 없이 붙으려면 양쪽 모두 끈다 (network.security: false)");
     }
     for (const auto& entry : options.apps) {
       app_keys.emplace_back(parse_app(entry.app), parse_public_key(entry.public_key, "App '" + entry.app + "'"));
@@ -597,7 +597,7 @@ struct PeerNetwork::Impl {
 
   void check_security_said(bool written) const {
     if (written && !options.security)
-      throw std::invalid_argument("열쇠나 보안 칸 (network 의 key_file · clients · apps · encrypt · 서버의 public_key) 을 적었는데 보안을 켤지 끌지 적지 않았다: 켜려면 network.security: true (명령줄은 --security on), 적은 것을 쓰지 않고 누구나 붙게 두려면 false (off)");
+      throw std::invalid_argument("열쇠나 보안 칸 (network 의 secret_key_file · clients · apps · encrypt · 서버의 public_key) 을 적었는데 보안을 켤지 끌지 적지 않았다: 켜려면 network.security: true (명령줄은 --security on), 적은 것을 쓰지 않고 누구나 붙게 두려면 false (off)");
   }
 
   Context& context;
@@ -658,7 +658,7 @@ struct PeerNetwork::Impl {
   const KeyPair keys = key_pair(options.secret_key.empty() ? Key{} : parse_secret_key(options.secret_key, "이 App 의 비밀키"));  // 비밀키가 없으면 쓰이지 않는다
   Sessions sessions{origin_id, options.name, keys, door, steady_seconds};
   void check_own_key() const {
-    if (options.secret_key.empty()) throw std::invalid_argument("보안이 켜져 있는데 (network.security) 이 App 의 비밀키가 없다 — srf key new FILE 로 만들고 network.key_file · --key-file 로 준다. 확인 없이 쓰려면 양쪽 모두 끈다 (network.security: false)");
+    if (options.secret_key.empty()) throw std::invalid_argument("보안이 켜져 있는데 (network.security) 이 App 의 비밀키가 없다 — srf key new FILE 로 만들고 network.secret_key_file · --secret-key-file 로 준다. 확인 없이 쓰려면 양쪽 모두 끈다 (network.security: false)");
     if (options.name.size() > kMaxMatchedName) throw std::invalid_argument("키를 쓰는 App 의 이름은 " + std::to_string(kMaxMatchedName) + " 바이트까지다");
   }
   std::atomic<std::uint32_t> next_seq{1};
@@ -2146,7 +2146,7 @@ struct PeerNetwork::Impl {
     KnownApps out{{}, app_keys};
     std::lock_guard<std::mutex> lock(peers_mutex);
     for (const auto& peer : peers)
-      if (peer && peer->server_key && peer->connected()) out.servers[peer->remote_id] = {*peer->server_key, peer->remote_name};
+      if (peer && peer->server_public_key && peer->connected()) out.servers[peer->remote_id] = {*peer->server_public_key, peer->remote_name};
     return out;
   }
 
@@ -2195,7 +2195,7 @@ struct PeerNetwork::Impl {
       system_log(LogLevel::Warn, "srf.net", "'%s' 은 목록 (network.clients) 의 App 만 받고 이쪽은 그 App 의 공개키를 모른다 — 토픽 · 서비스를 주고받지 못한다 (%s)", tag(app).c_str(), kGiveKey);
     }
   }
-  static constexpr const char* kGiveKey = "내 열쇠: --key-file · network.key_file, 그 App 의 공개키: 바로 붙으면 --server-key · network.servers 의 public_key, 다른 App 을 거치면 network.apps";
+  static constexpr const char* kGiveKey = "내 열쇠: --secret-key-file · network.secret_key_file, 그 App 의 공개키: 바로 붙으면 --server-public-key · network.servers 의 public_key, 다른 App 을 거치면 network.apps";
   std::set<std::uint64_t> session_apps() {  // 세션을 열 수 있는 App (바로 붙은 것 + 길이 있는 것)
     auto out = advertised_by(kSessionTopic);
     {
@@ -3042,7 +3042,7 @@ struct PeerNetwork::Impl {
       }
       const bool remote_auth = fields["auth"] == "1";
       if (!peer.keyed && remote_auth) {
-        reject(peer, std::string("상대는 보안이 켜져 있는데 이쪽은 꺼져 있다 (network.security)") + (peer.inbound ? " — 양쪽을 같게 한다" : " — --key-file 과 --server-key 를 준다 (설정 파일이면 network 의 security: true · key_file · servers 의 public_key)"));
+        reject(peer, std::string("상대는 보안이 켜져 있는데 이쪽은 꺼져 있다 (network.security)") + (peer.inbound ? " — 양쪽을 같게 한다" : " — --secret-key-file 과 --server-public-key 를 준다 (설정 파일이면 network 의 security: true · secret_key_file · servers 의 public_key)"));
         return;
       }
       if (peer.keyed && !remote_auth) {
@@ -3057,8 +3057,8 @@ struct PeerNetwork::Impl {
         reject(peer, std::string("암호화 설정이 다르다 (network.encrypt: 이쪽 ") + (options.encrypt ? "true" : "false") + ", 상대 " + (options.encrypt ? "false" : "true") + ") — 양쪽을 같게 한다. 저절로 끄지 않는다");
         return;
       }
-      if (peer.server_key && fields["key"] != public_key_text(*peer.server_key)) {  // 댄 것일 뿐이다: 맞아도 __auth 2 가 증명한다
-        reject(peer, "서버의 공개키가 적어 둔 것과 다르다 — 적어 둔 것 " + public_key_text(*peer.server_key) + ", 서버가 댄 것 (확인 안 됨) " + (fields["key"].empty() ? "없음" : shown(fields["key"])) +
+      if (peer.server_public_key && fields["key"] != public_key_text(*peer.server_public_key)) {  // 댄 것일 뿐이다: 맞아도 __auth 2 가 증명한다
+        reject(peer, "서버의 공개키가 적어 둔 것과 다르다 — 적어 둔 것 " + public_key_text(*peer.server_public_key) + ", 서버가 댄 것 (확인 안 됨) " + (fields["key"].empty() ? "없음" : shown(fields["key"])) +
                          ". 다른 App 이거나 가짜다: 그 기계에서 srf key show 로 나온 것과 맞춰 본 뒤에 고친다", kOtherKey);
         return;
       }
@@ -3071,7 +3071,7 @@ struct PeerNetwork::Impl {
       peer.remote_packs.store(fields["pack"] == "zstd");
       if (peer.keyed) {  // 두 hello 를 통째로 덮는다: 길에서 한 글자라도 (이름 · 암호화 여부) 바꾸면 아래의 확인이 깨진다
         const auto about = as_bytes(digest_of({"srf link", peer.inbound ? text : peer.hello, peer.inbound ? peer.hello : text}));
-        peer.noise.emplace(!peer.inbound, keys, peer.server_key, about);
+        peer.noise.emplace(!peer.inbound, keys, peer.server_public_key, about);
         if (!peer.inbound) send_auth(peer);
       }
       become_ready(peer);

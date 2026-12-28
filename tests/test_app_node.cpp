@@ -181,7 +181,7 @@ SRF_TEST(app_node_says_why_it_could_not_attach) {
     refused({"", 9000, public_key("x")}, "wrong address");
     refused({"a b", 9000, public_key("x")}, "wrong address");
     refused({"127.0.0.1", port(closed), ""}, "public key");
-    refused({"127.0.0.1", port(closed), "srf-key:garbage-value"}, "public key");
+    refused({"127.0.0.1", port(closed), "garbage-value"}, "public key");
     refused({"127.0.0.1", port(closed), secret_key("x")}, "public key");  // 비밀키를 잘못 넣었다
     CHECK(attached(a) == (std::set<std::string>{"robot", "pc"}));
     const auto relay = pc.app.context().services().call<srf_engine::msgs::RelayRequest, TriggerResponse>("app/set_relay", {true, {"viz:panel"}, {}, false}, app_named("robot"));
@@ -189,7 +189,7 @@ SRF_TEST(app_node_says_why_it_could_not_attach) {
     log = console.text();
   }
   for (const auto& text : {log, [&] { std::string all; for (const auto& one : said) all += one; return all; }()})
-    CHECK(!has(text, "srf-secret-key") && !has(text, secret_key("x").substr(15, 12)) && !has(text, "garbage-value"));
+    CHECK(!has(text, "secret_key:") && !has(text, secret_key("x").substr(15, 12)) && !has(text, "garbage-value"));
 }
 
 SRF_TEST(app_node_moves_a_robot_to_another_server) {

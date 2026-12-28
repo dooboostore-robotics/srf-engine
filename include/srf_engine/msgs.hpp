@@ -360,7 +360,7 @@ struct ServiceEvent {
 struct ServerRequest {
   std::string host;
   std::uint16_t port = 0;
-  std::string public_key;  // 그 서버의 공개키 (srf-key:…)
+  std::string public_key;  // 그 서버의 공개키 (mC4v…8Xs=)
   std::string name;        // 그 App 의 설정이 부르는 이름. 더할 때 비면 주소가 이름이다
   bool connect = true;     // 더하기: 바로 붙는다. false 면 주소만 적어 둔다 (예비로 쓸 서버)
 };

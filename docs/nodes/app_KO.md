@@ -21,7 +21,7 @@
 | `app/set_fallback` | `FallbackRequest` → `TriggerResponse` | `server`가 안 되면 대신 맡을 서버들([fallback](../peer-network_KO.md#서버가-안-될-때--fallback)). `servers`가 비면 없앤다. `server`가 비면 이 App이 자기에게 붙은 App들에게 알려 주는 것이다 |
 | `app/set_relay` | `RelayRequest` → `TriggerResponse` | [중계](../peer-network_KO.md#누가-누구와-말할-수-있나--relay)를 켜고 끄고 거른다. 통째로 바뀐다 |
 
-`srf_msgs/Server_Request`: 서버의 `host`, `port`, `public_key`(`srf-key:…`), `name`, 그리고 `connect`(더할 때 `false`면 주소만 적어 둔다). `srf_msgs/Fallback_Request`: `server`, `servers`, `silent`, `slow_over`, `slow_for`, `next`, `return_after`(초. `slow_over`가 0이면 느린 것은 보지 않는다). `srf_msgs/Relay_Request`: `enabled`, `apps`, `servers`, `all_servers`.
+`srf_msgs/Server_Request`: 서버의 `host`, `port`, `public_key`(`mC4v…8Xs=`), `name`, 그리고 `connect`(더할 때 `false`면 주소만 적어 둔다). `srf_msgs/Fallback_Request`: `server`, `servers`, `silent`, `slow_over`, `slow_for`, `next`, `return_after`(초. `slow_over`가 0이면 느린 것은 보지 않는다). `srf_msgs/Relay_Request`: `enabled`, `apps`, `servers`, `all_servers`.
 
 로봇을 다른 서버로 옮길 때:
 
@@ -61,7 +61,7 @@ sequenceDiagram
 ## 쓰는 법
 
 ```bash
-srf app server move pak 192.168.0.20:9000 srf-key:… --server 192.168.0.10:9000 --config pc.yaml
+srf app server move pak 192.168.0.20:9000 mC4v…8Xs= --server 192.168.0.10:9000 --config pc.yaml
 srf app server remove pak 192.168.0.20:9000 --server … --config pc.yaml
 srf app fallback pak leader1 leader2 --silent 3 --slow-over 0.2 --slow-for 10 --server … --config pc.yaml
 srf app relay leader1 on --filter-app viz --server … --config pc.yaml
@@ -70,10 +70,10 @@ srf app relay leader1 on --filter-app viz --server … --config pc.yaml
 ```cpp
 namespace msgs = srf_engine::msgs;
 const auto answer = context.services().call<msgs::ServerRequest, msgs::TriggerResponse>(
-    "app/move_server", {"192.168.0.20", 9000, "srf-key:…"}, srf_engine::net::app_named("pak"));
+    "app/move_server", {"192.168.0.20", 9000, "mC4v…8Xs="}, srf_engine::net::app_named("pak"));
 ```
 
-App 자신의 안에서는 `context.peer_network()->add_server({"192.168.0.20:9000", "srf-key:…"})`, `remove_server("192.168.0.20:9000")`, `move_server(…)`, `connect_server("leader2")`, `disconnect_server(…)`, `set_fallback("leader1", {{{"leader2"}}})`, `set_relay(…)`. 같은 까닭으로 예외를 던지고, 보안을 끈 채로도(열쇠 없이) 된다.
+App 자신의 안에서는 `context.peer_network()->add_server({"192.168.0.20:9000", "mC4v…8Xs="})`, `remove_server("192.168.0.20:9000")`, `move_server(…)`, `connect_server("leader2")`, `disconnect_server(…)`, `set_fallback("leader1", {{{"leader2"}}})`, `set_relay(…)`. 같은 까닭으로 예외를 던지고, 보안을 끈 채로도(열쇠 없이) 된다.
 
 ## 관련 문서
 
