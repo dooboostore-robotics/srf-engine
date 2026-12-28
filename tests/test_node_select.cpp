@@ -186,7 +186,8 @@ SRF_TEST(node_select_chooses_whose_messages_a_subscription_gets) {
   const auto qos = srf_engine::QOS_KEEP_ALL;
   Heard node(viewer, "scan", qos, {"pak:lidar_front"}), nodes(viewer, "scan", qos, {"pak:/lidar_.*/"}), any(viewer, "scan", qos, {":lidar_front"}), list(viewer, "scan", qos, {"pa23", "pak:lidar_rear"}), nobody(viewer, "scan", qos, {"pak:lidar"});
   Heard own(pak, "scan", qos, {":lidar_front"}), own_named(pak, "scan", qos, {"pak:lidar_rear"}), others(pak, "scan", qos, {"/.*/"}), own_all(pak, "scan", qos);
-  CHECK(heard_by(pak, "scan") && heard_by(pa23, "scan"));
+  const auto subscribers = [](Context& from) { return from.topics().create_publisher<String>("scan").get_subscription_count(); };
+  CHECK(eventually([&] { return subscribers(pak) == 5 && subscribers(pa23) == 2; }));  // pak: 자기 구독 넷 + viewer, pa23: viewer + pak
   front.publish("scan", String{"1"}, qos), rear.publish("scan", String{"2"}, qos), pak.topics().publish("scan", String{"3"}, qos);
   CHECK(node.is("pak/lidar_front=1 ") && nodes.is("pak/lidar_front=1 pak/lidar_rear=2 "));
   CHECK(eventually([&] { return own_all.all() == "/lidar_front=1 /lidar_rear=2 /=3 "; }));
