@@ -397,14 +397,15 @@ SRF_TEST(node_id_comes_with_topics_services_and_actions) {
     srf_engine::ActionClient<String, String, String> client(button, "wave");
     const auto goal = client.send_goal(String{"x"});
     CHECK(goal->result(5.0).status == srf_engine::GoalStatus::Succeeded);
-    std::lock_guard<std::mutex> lock(mutex);
-    CHECK_EQ(me, executed);
-    CHECK_EQ(made.back(), topic_ids.back());
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      CHECK_EQ(me, executed);
+      CHECK_EQ(made.back(), topic_ids.back());
+    }
+    Heard late(viewer, "state", srf_engine::QOS_LATCHED);  // 다시 켠 App 의 같은 노드는 id 가 달라도 값이 하나다
+    CHECK(late.is("pak/arm=on "));
   }
   CHECK(made[0] != made[1]);
-  Heard late(viewer, "state", srf_engine::QOS_LATCHED);
-  std::this_thread::sleep_for(200ms);
-  CHECK(late.all().size() <= std::string("pak/arm=on ").size());
 }
 
 SRF_TEST(node_to_gives_a_message_only_to_the_chosen_nodes) {
