@@ -462,7 +462,7 @@ clock->advance(0.01);                 // timers that came due run right here
 
 ### Sensors
 
-A driver reads its device in a class derived from `sensor::Sensor` ([`sensor/sensor.hpp`](../include/srf_engine/sensor/sensor.hpp)): `read(time, period)` takes the data and publishes it. Its node registers it with `context.sensors().add(sensor, name, period)` and takes it out with `remove(name)` before it is destroyed; your App calls `context.sensors().start()` once, after creating the nodes. All sensors are read on one thread, under simulated time on the thread that moves the clock. The device itself (open, close, reconnect) derives from [`hardware::Hardware`](../include/srf_engine/hardware/hardware.hpp).
+A driver reads its device in a class derived from `sensor::Sensor` ([`sensor/sensor.hpp`](../include/srf_engine/sensor/sensor.hpp)): `read(time, period)` takes the data and publishes it. Its node registers it with `context.sensors().add(sensor, name, period)` and takes it out with `remove(name)` before it is destroyed; your App calls `context.sensors().start()` once, after creating the nodes. All sensors are read on one thread, under simulated time on the thread that moves the clock. The device itself (open, close, reconnect) derives from [`hardware::Hardware`](../include/srf_engine/hardware/hardware.hpp). A device with motors also implements its E-STOP: `e_stop(level)` (`EStop::ReleaseTorque`, or `EStop::HoldTorque` to stop with the torque on), `e_stop_reset()` and `e_stop_level()`.
 
 ---
 

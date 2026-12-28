@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `hardware::Hardware` has an E-STOP: `e_stop(level)`, `e_stop_reset()`, `e_stop_level()`, with `EStop::ReleaseTorque` (0, default) and `EStop::HoldTorque` (1). How to stop is up to the device; one that moves nothing leaves them as they are.
 - `ServerGoalHandle::abort()`: a goal ends as `Aborted` and still brings its result (error code and reason) to the client, as `abort(result)` of ROS 2.
 - `srf_engine::net::detail::call_stop()`: a thread sets it to a flag, and the service calls it waits in throw (`service '…': the caller is closing`) once the flag is true. Used by `run_in_background` of srf-viz.
 - `srf_engine/plugin.hpp`: `Plugin`, `PluginRegistry<T>` and `PluginSlot<T>` (list and switch plugins while a node runs), the common base of the plugins of srf-nav, srf-manipulation, srf-control and srf-cartographer ([docs/plugins.md](docs/plugins.md)).

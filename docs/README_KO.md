@@ -462,7 +462,7 @@ clock->advance(0.01);                 // timers that came due run right here
 
 ### 센서
 
-드라이버는 `sensor::Sensor`를 상속한 클래스에서 장치를 읽는다([`sensor/sensor.hpp`](../include/srf_engine/sensor/sensor.hpp)): `read(time, period)`가 데이터를 가져와 낸다. 그 노드가 `context.sensors().add(sensor, name, period)`로 등록하고, 사라지기 전에 `remove(name)`으로 뺀다. App은 노드를 다 만든 뒤 `context.sensors().start()`를 한 번 부른다. 모든 센서는 스레드 하나에서 읽고, 시뮬레이션 시간에서는 시계를 움직이는 스레드에서 읽는다. 장치 자체(열기, 닫기, 다시 붙기)는 [`hardware::Hardware`](../include/srf_engine/hardware/hardware.hpp)를 상속한다.
+드라이버는 `sensor::Sensor`를 상속한 클래스에서 장치를 읽는다([`sensor/sensor.hpp`](../include/srf_engine/sensor/sensor.hpp)): `read(time, period)`가 데이터를 가져와 낸다. 그 노드가 `context.sensors().add(sensor, name, period)`로 등록하고, 사라지기 전에 `remove(name)`으로 뺀다. App은 노드를 다 만든 뒤 `context.sensors().start()`를 한 번 부른다. 모든 센서는 스레드 하나에서 읽고, 시뮬레이션 시간에서는 시계를 움직이는 스레드에서 읽는다. 장치 자체(열기, 닫기, 다시 붙기)는 [`hardware::Hardware`](../include/srf_engine/hardware/hardware.hpp)를 상속한다. 모터가 있는 장치는 비상 정지도 구현한다: `e_stop(level)` (`EStop::ReleaseTorque`, 토크를 쥔 채 멈추려면 `EStop::HoldTorque`), `e_stop_reset()`, `e_stop_level()`.
 
 ---
 
