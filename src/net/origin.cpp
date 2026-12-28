@@ -61,6 +61,10 @@ AppFilter& publish_target() {
   thread_local AppFilter to;
   return to;
 }
+const std::atomic<bool>*& call_stop() {
+  thread_local const std::atomic<bool>* stop = nullptr;
+  return stop;
+}
 bool remember_app(std::uint64_t id, std::string name, bool confirmed) {
   if (id == 0) return false;
   std::lock_guard<std::mutex> lock(g_names_mutex);

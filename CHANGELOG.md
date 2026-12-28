@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `srf_engine::net::detail::call_stop()`: a thread sets it to a flag, and the service calls it waits in throw (`service '…': the caller is closing`) once the flag is true. Used by `run_in_background` of srf-viz.
 - `srf_engine/plugin.hpp`: `Plugin`, `PluginRegistry<T>` and `PluginSlot<T>` (list and switch plugins while a node runs), the common base of the plugins of srf-nav, srf-manipulation, srf-control and srf-cartographer ([docs/plugins.md](docs/plugins.md)).
 - Choosing a node: `subscribe(…, from)` takes `"pak:lidar_front"`, `"pak:/lidar_.*/"`, `":lidar_front"` ([Apps and nodes](docs/peer-network.md#choosing-apps-and-nodes)). Where only Apps can be chosen, a node is refused with the reason.
 - `fallback`: servers that take the place of one that is silent or slow, per server in app.yaml, and going back when the first one is up again (`return`). A server can hand its own list to the Apps attached to it (`network.fallback`, only with security on). `network.relay` in app.yaml, with a filter for "my servers" that still fits after a fallback. All of it changes while running: `connect_server`, `disconnect_server`, `return_server`, `set_fallback`, `set_relay` of `PeerNetwork` and the services `app/…` ([docs](docs/peer-network.md#when-a-server-fails--fallback)).

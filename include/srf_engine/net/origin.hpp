@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <initializer_list>
 #include <memory>
@@ -116,6 +117,9 @@ bool remember_app(std::uint64_t id, std::string name, bool confirmed = false);
 // publish(..., to) 가 발행하는 동안만 거는 대상 (thread_local). PeerNetwork 의 발행 훅이 읽어 맞는 peer 에게만 보낸다.
 // 원격 서비스 · 액션 호출도 대상을 따로 안 주면 이 값을 쓴다 (웹 viz 가 "보는 로봇" 에게만 부를 때)
 AppFilter& publish_target();
+// 이 스레드의 원격 서비스 · 액션 호출이 답 기다리기를 그만둘지 (thread_local, nullptr = 끝까지 기다린다). true 가 되면 기다리던 호출은 0.05 초 안에,
+//   그 뒤의 호출은 보내지 않고 std::runtime_error 로 끝난다. 이미 보낸 요청은 서버가 그대로 한다 — 화면을 닫을 때 (srf_viz::qt::run_in_background)
+const std::atomic<bool>*& call_stop();
 std::vector<std::pair<std::uint64_t, std::string>> known_apps();
 // 명령: id 앞자리에 닿는 App 이 둘 이상 걸리면 후보를 적은 std::invalid_argument (이름만 적은 것은 그 이름 모두라는 뜻이라 막지 않는다)
 void refuse_ambiguous(const AppFilter& to, const std::set<std::uint64_t>& reachable);

@@ -367,7 +367,8 @@ class ActionClient {
     if (apps.size() < 2) return cancel({}, chosen);
     std::vector<std::future<bool>> answers;
     for (const auto app : apps) {
-      answers.push_back(std::async(std::launch::async, [this, app] {
+      answers.push_back(std::async(std::launch::async, [this, app, stop = net::detail::call_stop()] {
+        net::detail::call_stop() = stop;
         try {
           return cancel({}, net::app_id(app));
         } catch (const std::exception& error) {

@@ -897,6 +897,48 @@ SRF_TEST(net_rpc_service_and_parameter_services) {
   server.shutdown();
 }
 
+// 화면을 닫을 때: 답 없는 서버를 기다리던 호출이 제한 시간 (여기 30 초) 전에 깨고, 그 스레드의 다음 호출은 보내지도 않는다. 다른 스레드는 그대로다
+SRF_TEST(net_rpc_call_stop_ends_the_waiting_calls_of_a_thread) {
+  using srf_engine::msgs::String;
+  srf_engine::Context::Options options;
+  options.network.security = options.network.announce = false;
+  options.network.name = "silent", options.network.host = "127.0.0.1", options.network.port = 0;
+  srf_engine::Context server(options);
+  std::atomic<bool> release{false};
+  std::atomic<int> asked{0};
+  auto silent = server.services().create_service<String, String>("silent", [&](const String& request) {
+    for (++asked; !release;) std::this_thread::sleep_for(5ms);
+    return request;
+  });
+  options.network.name = "viewer", options.network.rpc_timeout_sec = 30.0;
+  options.network.servers = {"127.0.0.1:" + std::to_string(server.peer_network()->port())};
+  srf_engine::Context viewer(options);
+  for (int i = 0; i < 1000 && viewer.services().owners("silent").empty(); ++i) std::this_thread::sleep_for(5ms);
+  std::atomic<bool> stop{false};
+  std::atomic<int> ended{0};
+  std::string first, second, other;
+  std::thread closing([&] {
+    srf_engine::net::detail::call_stop() = &stop;
+    for (auto* error : {&first, &second}) try { (void)viewer.services().call<String, String>("silent", String{"a"}); } catch (const std::exception& e) { *error = e.what(); }
+    ++ended;
+  });
+  std::thread stays([&] { other = viewer.services().call<String, String>("silent", String{"b"}).data; ++ended; });
+  for (int i = 0; i < 600 && asked == 0; ++i) std::this_thread::sleep_for(5ms);
+  CHECK_EQ(1, asked.load());
+  std::this_thread::sleep_for(200ms);
+  CHECK_EQ(0, ended.load());
+  const auto begin = std::chrono::steady_clock::now();
+  stop = true;
+  closing.join();
+  CHECK(std::chrono::steady_clock::now() - begin < 1s);
+  CHECK(first.find("the caller is closing") != std::string::npos && second.find("the caller is closing") != std::string::npos);
+  CHECK_EQ(1, ended.load());
+  release = true;
+  stays.join();
+  CHECK_EQ(std::string("b"), other);
+  CHECK_EQ(2, asked.load());  // 두 번째는 보내지 않았다
+}
+
 SRF_TEST(net_rpc_action_roundtrip) {
   register_test_action_codec();
 

@@ -2245,9 +2245,13 @@ struct PeerNetwork::Impl {
     }
   }
   // 목록이 있는 App 을 부르기 전에: 세션이 설 때까지 기다린다. 안 서면 까닭을 적어 던진다
-  void require_session(std::uint64_t app, double timeout) {
+  static void refuse_when_stopped(const std::string& service) {
+    if (const auto* stop = detail::call_stop(); stop != nullptr && stop->load()) throw std::runtime_error("service '" + service + "': the caller is closing");
+  }
+  void require_session(const std::string& service, std::uint64_t app, double timeout) {
     const double deadline = steady_seconds() + std::min(timeout, 3.0);
     while (!sessions.opened(app)) {
+      refuse_when_stopped(service);
       open_sessions();
       {
         std::lock_guard<std::mutex> lock(attempts_mutex);
@@ -3432,7 +3436,10 @@ struct PeerNetwork::Impl {
       std::lock_guard<std::mutex> lock(peers_mutex);
       return std::all_of(peers.begin(), peers.end(), [](const auto& peer) { return !peer || !peer->usable() || peer->services_told; });
     };
-    for (const double deadline = steady_seconds() + timeout; !told() && !service_route(service, nullptr, to).first && !stopping.load() && steady_seconds() < deadline;) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    for (const double deadline = steady_seconds() + timeout; !told() && !service_route(service, nullptr, to).first && !stopping.load() && steady_seconds() < deadline;) {
+      refuse_when_stopped(service);
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
   }
 
   std::any remote_call(const std::string& service, std::type_index request_type,
@@ -3443,6 +3450,7 @@ struct PeerNetwork::Impl {
     if (stopping.load()) {
       throw std::runtime_error("PeerNetwork가 종료됐다");
     }
+    refuse_when_stopped(service);
     const auto request_name = rpc_type_name(request_type);
     if (!request_name) {
       throw std::runtime_error("원격 서비스 요청 타입이 등록되지 않았다: " + service);
@@ -3481,7 +3489,7 @@ struct PeerNetwork::Impl {
     }
     const std::uint64_t server = owner;  // 부를 App
     if (!to.any()) target = owner;
-    if (options.security_on()) require_session(server, timeout);
+    if (options.security_on()) require_session(service, server, timeout);
     const std::uint32_t request_id = next_rpc_id.fetch_add(1);
     RpcEnvelope envelope;
     envelope.request_id = request_id;
@@ -3527,7 +3535,14 @@ struct PeerNetwork::Impl {
           rpc_pending.erase(request_id);
           throw ServiceTimeoutError("service '" + service + "' timeout");
         }
-        rpc_cv.wait_until(lock, until);
+        if (const auto* stop = detail::call_stop(); stop == nullptr) {
+          rpc_cv.wait_until(lock, until);
+        } else if (stop->load()) {
+          rpc_pending.erase(request_id);
+          throw std::runtime_error("service '" + service + "': the caller is closing");
+        } else {
+          rpc_cv.wait_until(lock, std::min(until, std::chrono::steady_clock::now() + std::chrono::milliseconds(50)));
+        }
       }
       result = std::move(pending);
       rpc_pending.erase(request_id);
