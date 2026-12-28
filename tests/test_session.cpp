@@ -1045,20 +1045,29 @@ SRF_TEST(clients_let_in_only_the_listed_names_with_their_own_keys) {
   for (const char* who : {"robot", "pc", "phone", "robots", "tablet"}) CHECK(!has(log, secret_key(who).substr(15, 12)));
 }
 
-// 붙지 못하는 까닭이 이쪽 로그에: 다른 서버면 두 공개키를 나란히, 암호화 설정이 다르면 그것을
+// 붙지 못하는 까닭이 이쪽 로그에: 다른 서버면 어느 항목인지와 서버가 댄 공개키를 (적어 둔 값은 비밀키일 수도 있어 찍지 않는다), 암호화 설정이 다르면 그것을
 SRF_TEST(refused_links_say_why) {
   std::string log;
   std::size_t links = 0;
+  const std::string bare_secret = secret_key("elsewhere").substr(std::string("secret_key:").size());  // 앞말을 뗀 비밀키: 글자로는 공개키와 구별되지 않는다
+  std::uint16_t robot_port = 0;
   {
     Console console;
-    Context robot(app("robot", {}, {"viz"})), bare(plain(app("bare", {}, {"viz"})));
-    Context mistaken(to_server("viz", port(robot), "elsewhere")), sealed(to_server("viz", port(bare), "bare"));
+    auto robot_options = app("robot", {}, {"viz"});
+    robot_options.network.add_client("other", bare_secret);
+    Context robot(robot_options), bare(plain(app("bare", {}, {"viz"})));
+    robot_port = port(robot);
+    auto wrong = to_server("viz", robot_port, "elsewhere");
+    wrong.network.servers.back().public_key = bare_secret;
+    wrong.network.add_app("pak", bare_secret);
+    Context mistaken(wrong), sealed(to_server("viz", port(bare), "bare")), other(to_server("other", robot_port, "robot"));
     std::this_thread::sleep_for(500ms);
     links = robot.peer_network()->peers().size() + bare.peer_network()->peers().size();
     log = console.text();
   }
   CHECK_EQ(std::size_t{0}, links);
-  CHECK(has(log, "적어 둔 것 " + public_key("elsewhere") + ", 서버가 댄 것 (확인 안 됨) " + public_key("robot")));
+  CHECK(has(log, "서버 127.0.0.1:" + std::to_string(robot_port) + " 의 public_key 가 그 서버의 것과 다르다") && has(log, "서버가 댄 것 (확인 안 됨): " + public_key("robot")));
+  CHECK(has(log, "'other' has another key than line 2 of network.clients") && !has(log, bare_secret));
   CHECK(has(log, "network.encrypt: 이쪽 true, 상대 false"));
   CHECK(!has(log, "secret_key:"));
 }

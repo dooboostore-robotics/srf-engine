@@ -254,16 +254,16 @@ network:
 - `{name: "/.*/", public_key: …}` alone means: every App that has this key, whatever its name. That is one key for one machine, and one line of yaml.
 - **To throw an App out**, delete its line and restart the listening App. The others are not affected and nothing has to be copied around.
 - An unknown name and a wrong key look the same from outside. The reason is in the log of the listening App, with the public key the other side used. Compare that with `srf key show` on that machine before adding it; do not copy it from the log blindly.
-- A server whose key differs from the `public_key` written for it is refused, with both public keys in the log.
+- A server whose key differs from the `public_key` written for it is refused. The log names the server and the public key it showed, never the value written in the yaml: that could be a secret key put there by mistake.
 - Command lines take `--secret-key-file FILE` and `--server-public-key mC4v…8Xs=`.
 
 **Files from before protocol 19** do not open as they are. The keys themselves stay the same, so nobody needs a new one. On every machine:
 
 1. Stop the App.
-2. Change the word in front of the secret key. This does not show the key and keeps the mode of the file: `sed -i 's/^srf-secret-key:/secret_key:/' secrets/robot.key`
-3. In `app.yaml` rename `key_file` to `secret_key_file`, and take `srf-key:` off the front of every public key.
-4. `srf key show secrets/robot.key` prints the public key: it must be the one the other machines have in their yaml.
-5. Install the new version on all machines, then start the Apps. Versions do not mix.
+2. Install the new version. Do this on all machines: versions do not mix, and the old `srf` does not read the changed file.
+3. Change the word in front of the secret key. This does not show the key and keeps the mode of the file: `sed -i 's/^srf-secret-key:/secret_key:/' secrets/robot.key`
+4. In `app.yaml` rename `key_file` to `secret_key_file`, and take `srf-key:` off the front of every public key.
+5. `srf key show secrets/robot.key` prints the public key: it must be the one the other machines have in their yaml. Then start the Apps.
 
 From making the keys to being attached:
 
@@ -1029,7 +1029,7 @@ flowchart TB
 | "… 은 network.clients 에 없는 이름이다" (that name is not in network.clients) | on this App: add a line for it, after checking the public key in the message on that machine |
 | "… 의 키가 network.clients 의 N 째 줄과 다르다" (its key differs from line N) | the first line that fits the name has another key: correct it, or move an exact name above a wide expression |
 | "이 App 을 받지 않고 끊었다" (dropped us without accepting) | the other App does not list this one: its log has the reason |
-| "서버의 공개키가 적어 둔 것과 다르다" (the server's public key differs) | another App at that address, a new key file, or a fake. Compare with `srf key show` there |
+| "서버 … 의 public_key 가 그 서버의 것과 다르다" (the `public_key` written for that server is not its key) | another App at that address, a new key file, or a fake. Compare with `srf key show` there |
 | "상대는 보안이 켜져 있는데 이쪽은 꺼져 있다" (the other side has security on, this side off), or the reverse | the same `network.security` on both sides; for the `srf` command and viewers give `--secret-key-file` and `--server-public-key` |
 | "보안이 켜져 있고 clients 가 비어 아무도 붙을 수 없다" (security is on and clients is empty: nobody can attach) | write the Apps into `network.clients`, or `network.security: false` |
 | "암호화 설정이 다르다" (encryption settings differ) | the same `network.encrypt` on both sides |

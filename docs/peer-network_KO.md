@@ -254,16 +254,16 @@ network:
 - `{name: "/.*/", public_key: …}` 하나만 적으면: 이름이 무엇이든 이 열쇠를 가진 모든 App이라는 뜻이다. 컴퓨터 하나에 열쇠 하나, yaml 한 줄이다.
 - **App을 내보내려면** 그 줄을 지우고 듣는 App을 다시 시작한다. 다른 App은 영향받지 않고, 여기저기 복사할 것도 없다.
 - 모르는 이름과 틀린 열쇠는 밖에서 보면 똑같다. 까닭은 듣는 App의 로그에, 상대가 쓴 공개 열쇠와 함께 있다. 더하기 전에 그 컴퓨터에서 `srf key show`와 견줘 본다. 로그에서 그냥 베끼지 않는다.
-- 적어 둔 `public_key`와 열쇠가 다른 서버는 거절하고, 두 공개 열쇠를 로그에 남긴다.
+- 적어 둔 `public_key`와 열쇠가 다른 서버는 거절한다. 로그에는 어느 서버인지와 그 서버가 보인 공개 열쇠만 남긴다. yaml에 적힌 값은 찍지 않는다: 잘못 넣은 비밀 열쇠일 수도 있다.
 - 명령줄에서는 `--secret-key-file FILE`과 `--server-public-key mC4v…8Xs=`.
 
 **프로토콜 19 전의 파일**은 그대로는 열리지 않는다. 열쇠 자체는 그대로이므로 새로 만들지 않아도 된다. 컴퓨터마다:
 
 1. App을 끈다.
-2. 비밀 열쇠 앞의 낱말을 바꾼다. 이 명령은 열쇠를 보여 주지 않고 파일의 권한도 그대로 둔다: `sed -i 's/^srf-secret-key:/secret_key:/' secrets/robot.key`
-3. `app.yaml`에서 `key_file`을 `secret_key_file`로 바꾸고, 공개 열쇠마다 앞의 `srf-key:`를 지운다.
-4. `srf key show secrets/robot.key`가 공개 열쇠를 보여 준다. 다른 컴퓨터의 yaml에 적힌 것과 같아야 한다.
-5. 모든 컴퓨터에 새 버전을 깐 다음 App을 켠다. 버전이 다르면 서로 붙지 않는다.
+2. 새 버전을 깐다. 모든 컴퓨터에 깐다: 버전이 다르면 서로 붙지 않고, 옛 `srf`는 바꾼 파일을 읽지 못한다.
+3. 비밀 열쇠 앞의 낱말을 바꾼다. 이 명령은 열쇠를 보여 주지 않고 파일의 권한도 그대로 둔다: `sed -i 's/^srf-secret-key:/secret_key:/' secrets/robot.key`
+4. `app.yaml`에서 `key_file`을 `secret_key_file`로 바꾸고, 공개 열쇠마다 앞의 `srf-key:`를 지운다.
+5. `srf key show secrets/robot.key`가 공개 열쇠를 보여 준다. 다른 컴퓨터의 yaml에 적힌 것과 같아야 한다. 그다음 App을 켠다.
 
 열쇠를 만들 때부터 붙을 때까지:
 
@@ -1029,7 +1029,7 @@ flowchart TB
 | "… 은 network.clients 에 없는 이름이다" | 이 App에: 메시지에 나온 공개 열쇠를 그 컴퓨터에서 확인한 뒤 줄을 더한다 |
 | "… 의 키가 network.clients 의 N 째 줄과 다르다" | 이름이 맞는 첫 줄의 열쇠가 다르다: 고치거나, 정확한 이름을 넓은 식보다 위로 옮긴다 |
 | "이 App 을 받지 않고 끊었다" | 상대 App의 목록에 이 App이 없다: 까닭은 그쪽 로그에 있다 |
-| "서버의 공개키가 적어 둔 것과 다르다" | 그 주소에 다른 App이 있거나, 열쇠 파일이 새것이거나, 가짜다. 거기서 `srf key show`와 견준다 |
+| "서버 … 의 public_key 가 그 서버의 것과 다르다" | 그 주소에 다른 App이 있거나, 열쇠 파일이 새것이거나, 가짜다. 거기서 `srf key show`와 견준다 |
 | "상대는 보안이 켜져 있는데 이쪽은 꺼져 있다", 또는 그 반대 | 양쪽의 `network.security`를 같게. `srf` 명령과 뷰어에는 `--secret-key-file`과 `--server-public-key`를 준다 |
 | "보안이 켜져 있고 clients 가 비어 아무도 붙을 수 없다" | App들을 `network.clients`에 적거나 `network.security: false` |
 | "암호화 설정이 다르다" | 양쪽의 `network.encrypt`를 같게 |

@@ -3065,7 +3065,7 @@ struct PeerNetwork::Impl {
         return;
       }
       if (peer.server_public_key && fields["key"] != public_key_text(*peer.server_public_key)) {  // 댄 것일 뿐이다: 맞아도 __auth 2 가 증명한다
-        reject(peer, "서버의 공개키가 적어 둔 것과 다르다 — 적어 둔 것 " + public_key_text(*peer.server_public_key) + ", 서버가 댄 것 (확인 안 됨) " + (fields["key"].empty() ? "없음" : shown(fields["key"])) +
+        reject(peer, "서버 " + peer.endpoint + " 의 public_key 가 그 서버의 것과 다르다 (app.yaml 의 network.servers 나 --server-public-key. 적은 값은 비밀키일 수도 있어 찍지 않는다). 서버가 댄 것 (확인 안 됨): " + (fields["key"].empty() ? "없음" : shown(fields["key"])) +
                          ". 다른 App 이거나 가짜다: 그 기계에서 srf key show 로 나온 것과 맞춰 본 뒤에 고친다", kOtherKey);
         return;
       }
