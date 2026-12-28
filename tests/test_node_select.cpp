@@ -487,7 +487,8 @@ SRF_TEST(node_to_checks_who_serves_a_service_or_an_action) {
     Context router(linked("router", keyed));
     Context pak(linked("pak", keyed, {port(router)})), pa23(linked("pa23", keyed, {port(router)})), viewer(linked("viewer", keyed, {port(router)}));
     Node arm(pak, "arm"), base(pak, "base"), other(pa23, "arm"), button(viewer, "button");
-    auto server = arm.create_service<Empty, String>("who", [](const Empty&) { return String{"pak"}; });
+    // 줄이 따로인 서비스 (E-STOP 꼴) 도 노드를 본다
+    auto server = arm.create_service<Empty, String>("who", [](const Empty&) { return String{"pak"}; }, srf_engine::ServiceIntrospection::Contents, srf_engine::CallbackGroup::Reentrant);
     auto second = other.create_service<Empty, String>("who", [](const Empty&) { return String{"pa23"}; });
     std::atomic<int> canceled{0};
     const auto wait_for_cancel = [&](srf_engine::ServerGoalHandle<String, String>& goal) {
