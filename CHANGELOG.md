@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `ServerGoalHandle::abort()`: a goal ends as `Aborted` and still brings its result (error code and reason) to the client, as `abort(result)` of ROS 2.
 - `srf_engine::net::detail::call_stop()`: a thread sets it to a flag, and the service calls it waits in throw (`service '…': the caller is closing`) once the flag is true. Used by `run_in_background` of srf-viz.
 - `srf_engine/plugin.hpp`: `Plugin`, `PluginRegistry<T>` and `PluginSlot<T>` (list and switch plugins while a node runs), the common base of the plugins of srf-nav, srf-manipulation, srf-control and srf-cartographer ([docs/plugins.md](docs/plugins.md)).
 - Choosing a node: `subscribe(…, from)` takes `"pak:lidar_front"`, `"pak:/lidar_.*/"`, `":lidar_front"` ([Apps and nodes](docs/peer-network.md#choosing-apps-and-nodes)). Where only Apps can be chosen, a node is refused with the reason.

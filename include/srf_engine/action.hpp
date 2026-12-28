@@ -63,6 +63,9 @@ class ServerGoalHandle {
   [[nodiscard]] std::uint64_t origin() const { return origin_; }
   [[nodiscard]] bool is_cancel_requested() const { return cancel_.load(std::memory_order_acquire); }
   void request_cancel() { cancel_.store(true, std::memory_order_release); }
+  // execute 가 돌려줄 결과를 담아 실패로 끝낸다: 보낸 쪽은 Aborted 와 결과 (error_code · 까닭) 를 함께 받는다 (rclcpp_action 의 abort(result)). 취소를 부탁받은 뒤여도 Aborted 다
+  void abort() { aborted_.store(true, std::memory_order_release); }
+  [[nodiscard]] bool is_aborted() const { return aborted_.load(std::memory_order_acquire); }
   void publish_feedback(const Feedback& feedback) {
     if (publish_) {
       publish_(goal_id_, feedback);
@@ -75,6 +78,7 @@ class ServerGoalHandle {
   FeedbackPublisher publish_;
   std::uint64_t origin_ = 0;
   std::atomic<bool> cancel_{false};
+  std::atomic<bool> aborted_{false};
 };
 
 template <class Goal, class Feedback, class Result>
@@ -224,7 +228,7 @@ class ActionServer {
           event.goal_id = pending.goal_id;
           event.has_result = true;
           event.result = std::any(std::move(result));
-          event.status = handle->is_cancel_requested() ? GoalStatus::Canceled : GoalStatus::Succeeded;
+          event.status = handle->is_aborted() ? GoalStatus::Aborted : handle->is_cancel_requested() ? GoalStatus::Canceled : GoalStatus::Succeeded;
           publish(event);
           continue;
         } catch (const std::exception& error) {

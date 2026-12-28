@@ -747,7 +747,7 @@ stateDiagram-v2
     [*] --> Rejected: GoalCallback false · type mismatch
     Accepted --> Succeeded: execute returned a value (no cancel request)
     Accepted --> Canceled: cancel was requested (returned or threw, including cancel before start)
-    Accepted --> Aborted: execute threw · client shutdown
+    Accepted --> Aborted: execute called abort() or threw · client shutdown
     Accepted --> Unknown: the link to the server dropped
 ```
 
@@ -756,7 +756,8 @@ stateDiagram-v2
 - **A server runs one goal at a time**, in order, on a dedicated worker thread (the last constructor argument, `workers`, sets how many run at once). A new goal does not stop the current one; it waits at the back of the queue (no preemption). `ActionServer::pending()` is the number of accepted goals not started yet, so a running `execute` can see that a newer goal is waiting.
 - **Cancellation is cooperative.** `cancel_goal` only sets a flag; `execute` must check `is_cancel_requested()` and finish on its own. Canceling a goal that has not started yet ends it as `Canceled` without running it. Canceling a goal that does not exist (already finished) returns `false`.
 - If a cancel was requested, the status is `Canceled` even if `execute` returns a normal value; the returned value is included in the result.
-- If `execute` throws, the status is `Aborted` (no result value; the reason goes to stderr).
+- To fail with a reason, call `handle.abort()` and return the result: the status is `Aborted` (also after a cancel request) and the client gets the result with it, as with `abort(result)` of ROS 2.
+- If `execute` throws, the status is `Aborted` too, but there is no result value (the reason goes to stderr).
 - **If `result(timeout)` does not finish within the timeout, it returns `status = Accepted` with no result** (not an exception). It means "still running", so always check `status`. Without a `timeout` it waits until completion. Repeated calls return the same result.
 - If there is no server, or this App is closing, `send_goal` throws `ServiceNotFoundError`.
 - When the server App closes, the last result may not arrive: the client then sees `Unknown`.

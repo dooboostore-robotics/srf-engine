@@ -729,7 +729,7 @@ stateDiagram-v2
     [*] --> Rejected: GoalCallback false · 타입이 다름
     Accepted --> Succeeded: execute가 값을 돌려줌 (취소 요청 없음)
     Accepted --> Canceled: 취소를 요청받음 (값을 돌려줬든 예외든, 시작 전 취소도)
-    Accepted --> Aborted: execute가 예외를 던짐 · client가 꺼짐
+    Accepted --> Aborted: execute가 abort()를 부르거나 예외를 던짐 · client가 꺼짐
     Accepted --> Unknown: server와의 연결이 끊김
 ```
 
@@ -738,7 +738,8 @@ stateDiagram-v2
 - **server는 한 번에 goal 하나씩**, 차례대로, 전용 작업 스레드에서 돌린다(생성자의 마지막 인자 `workers`가 동시에 몇 개를 돌릴지 정한다). 새 goal이 와도 지금 것을 멈추지 않고 줄 뒤에서 기다린다(밀어내기 없음). `ActionServer::pending()`은 받아들였지만 아직 시작하지 않은 goal의 수다. 그래서 돌고 있는 `execute`가 새 goal이 기다린다는 것을 알 수 있다.
 - **취소는 서로 도와야 된다.** `cancel_goal`은 표시만 한다. `execute`가 `is_cancel_requested()`를 확인하고 스스로 끝내야 한다. 아직 시작하지 않은 goal을 취소하면 돌리지 않고 `Canceled`로 끝난다. 없는(이미 끝난) goal을 취소하면 `false`다.
 - 취소를 요청받았으면 `execute`가 정상 값을 돌려줘도 상태는 `Canceled`다. 돌려준 값은 result에 들어 있다.
-- `execute`가 예외를 던지면 `Aborted`다(result 값 없음, 까닭은 stderr로).
+- 까닭을 담아 실패하려면 `handle.abort()`를 부르고 결과를 돌려준다: 상태는 `Aborted`이고(취소를 부탁받은 뒤여도) 보낸 쪽은 그 결과를 함께 받는다. ROS 2의 `abort(result)`와 같다.
+- `execute`가 예외를 던져도 `Aborted`지만 result 값이 없다(까닭은 stderr로).
 - **`result(timeout)`이 제한 시간 안에 끝나지 않으면 `status = Accepted`로, 결과 없이 돌아온다** (예외가 아니다). "아직 도는 중"이라는 뜻이므로 늘 `status`를 확인한다. `timeout`이 없으면 끝날 때까지 기다린다. 여러 번 불러도 같은 결과가 온다.
 - server가 없거나 이 App이 닫히는 중이면 `send_goal`이 `ServiceNotFoundError`를 던진다.
 - server App이 닫힐 때는 마지막 결과가 오지 않을 수 있다. 그때 client는 `Unknown`을 본다.

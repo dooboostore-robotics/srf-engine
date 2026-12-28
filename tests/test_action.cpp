@@ -6,6 +6,7 @@
 #include "srf_engine/action.hpp"
 #include "srf_engine/context.hpp"
 #include "srf_engine/msgs.hpp"
+#include "srf_engine/msgs/control_msgs.hpp"
 #include "test_framework.hpp"
 
 namespace {
@@ -131,4 +132,39 @@ SRF_TEST(action_client_sends_goal_only_to_the_chosen_app) {
     not_found = true;
   }
   CHECK(not_found);
+}
+
+// 실패로 끝내며 까닭을 돌려준다: 보낸 쪽은 Aborted 와 결과를 함께 받는다. 다른 App 에서도, 취소를 부탁받은 뒤에도
+SRF_TEST(action_aborted_goal_brings_its_result) {
+  using namespace srf_engine::msgs::control;
+  srf_engine::Context::Options server_options, client_options;
+  server_options.name = "arm", server_options.network.host = "127.0.0.1", server_options.network.announce = false;
+  srf_engine::Context arm(server_options);
+  std::atomic<bool> started{false};
+  srf_engine::ActionServer<FollowJointTrajectoryGoal, FollowJointTrajectoryFeedback, FollowJointTrajectoryResult> server(
+      arm, "left/follow_joint_trajectory", [&started](srf_engine::ServerGoalHandle<FollowJointTrajectoryGoal, FollowJointTrajectoryFeedback>& handle) {
+        started = true;
+        const bool wait = handle.goal().goal_time_tolerance > 0.0;
+        while (wait && !handle.is_cancel_requested()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        handle.abort();
+        return FollowJointTrajectoryResult{FollowJointTrajectoryResult::GOAL_TOLERANCE_VIOLATED, "joint2 is 0.1 off"};
+      });
+  client_options.name = "viz", client_options.network.add_server("127.0.0.1", arm.peer_network()->port());
+  srf_engine::Context viz(client_options);
+  for (auto* context : {&arm, &viz}) {
+    srf_engine::ActionClient<FollowJointTrajectoryGoal, FollowJointTrajectoryFeedback, FollowJointTrajectoryResult> client(*context, "left/follow_joint_trajectory");
+    for (int i = 0; i < 500 && context == &viz && viz.peer_network()->remote_services().empty(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    for (const bool cancel : {false, true}) {
+      FollowJointTrajectoryGoal goal;
+      goal.goal_time_tolerance = cancel ? 1.0 : 0.0;
+      started = false;
+      const auto handle = client.send_goal(goal);
+      while (!started) std::this_thread::sleep_for(std::chrono::milliseconds(1));  // 시작 전에 취소하면 돌리지 않고 Canceled 다
+      if (cancel) CHECK(handle->cancel());
+      const auto outcome = handle->result(5.0);
+      CHECK(outcome.status == srf_engine::GoalStatus::Aborted);
+      const auto* result = std::any_cast<FollowJointTrajectoryResult>(&outcome.result);
+      CHECK(result != nullptr && result->error_code == FollowJointTrajectoryResult::GOAL_TOLERANCE_VIOLATED && result->error_string == "joint2 is 0.1 off");
+    }
+  }
 }
