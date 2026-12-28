@@ -257,6 +257,14 @@ network:
 - A server whose key differs from the `public_key` written for it is refused, with both public keys in the log.
 - Command lines take `--secret-key-file FILE` and `--server-public-key mC4v…8Xs=`.
 
+**Files from before protocol 19** do not open as they are. The keys themselves stay the same, so nobody needs a new one. On every machine:
+
+1. Stop the App.
+2. Change the word in front of the secret key. This does not show the key and keeps the mode of the file: `sed -i 's/^srf-secret-key:/secret_key:/' secrets/robot.key`
+3. In `app.yaml` rename `key_file` to `secret_key_file`, and take `srf-key:` off the front of every public key.
+4. `srf key show secrets/robot.key` prints the public key: it must be the one the other machines have in their yaml.
+5. Install the new version on all machines, then start the Apps. Versions do not mix.
+
 From making the keys to being attached:
 
 ```mermaid
@@ -372,7 +380,7 @@ All integers are **little-endian**. Only **frames** flow over TCP.
 | 9 | `kFramePeerTopicPacked` | **peer topic, compressed body** | QoS header + options + zstd frame ([6.2b](#62b-compressed-peer-topic-type-9)) |
 | 10 | `kFrameSession` | session with an App that has `clients` | u64 from · u64 to · u8 hops · u8 scheme (2: Noise IK) · u8 step (1 open · 2 accept · 3 subscriptions · 4 refuse) · content |
 
-A topic or action event sent to **chosen Apps** (publishing to an App, or a topic of an App with `clients`) has them in the topic field: `topic \0` + one `u64 app id` per receiver + one 28-byte tag per receiver (`u32 session · u64 number · 16 bytes`; number 0 = no tag). A relay App passes it only towards the Apps listed.
+A topic or action event sent to **chosen Apps** (publishing to an App, or a topic of an App with `clients`) has them in the topic field: `topic` (+ `\1` and the entry, for each entry of a [choice that names a node](#choosing-apps-and-nodes)) + `\0` + one `u64 app id` per receiver + one 28-byte tag per receiver (`u32 session · u64 number · 16 bytes`; number 0 = no tag). A relay App passes it only towards the Apps listed, with the entries unchanged; the receiving App gives it only to the subscriptions of the nodes they name.
 
 The browser (WebSocket) uses the same definition minus `length` — the numbers are assigned in one place only ([`net_protocol.hpp`](../include/srf_engine/net/net_protocol.hpp))
 so they never collide.
@@ -389,7 +397,7 @@ so they never collide.
 - **depth · durability = the publisher's QoS as is**. The receiver does not guess QoS from the topic name; it republishes with these values.
   The send queue also holds at most this depth of the same topic ([section 8](#8-send-scheduling--two-queues-per-peer)).
 - After seq come three f64: **sent** (the publisher's system time when it published), **lifespan** and **deadline** (seconds, 0 = none; [QoS](README.md#lifespan-and-deadline)). The receiver turns `sent` into an age with the clock offset of the App that published it.
-- The last field is **u32 node**: which node of that App published it. 0 = none (`context().topics()`, or an App that receives a message and publishes it again itself). A relay passes the number on unchanged. The App numbers its (node, class) pairs from 1 and never reuses a number; `__nodes` ([6.4](#64-control-messages)) tells what a number means, before the first frame that uses it. App, node and topic together do the work of the publisher GID of ROS 2.
+- The last field is **u32 node**: which node of that App published it. 0 = none (`context().topics()`, or an App that receives a message and publishes it again itself). A relay passes the number on unchanged. The App numbers its nodes (name, class and id) from 1 and never reuses a number; `__nodes` ([6.4](#64-control-messages)) tells what a number means, before the first frame that uses it. App, node and topic together do the work of the publisher GID of ROS 2.
 - **origin · seq** = a random 64-bit ID of the process that first published it, and a sequence number within that process. Relaying never changes them ([section 9](#9-spreading-across-the-fleet--relaying-and-loop-prevention)).
 
 ### 6.2b Compressed peer topic (type 9)
@@ -470,7 +478,7 @@ A type without a codec **still works locally**; if a remote peer subscribes to t
 | `__hello` | `srf` / `version=` / `auth=0\|1` / `name=` / `id=` (App id) / `pack=zstd\|none` (compression) / `encrypt=0\|1` / `key=` (public key it claims, for the log; `__auth` proves it) | both sides, right after connecting |
 | `__auth` | the three handshake messages ([handshake](#handshake-sequence)) | after hello, when keys are used: connecting side, listening side, connecting side |
 | `__apps` | one `app id TAB name` per line | right after ready (before the lists below), and when a new App is heard of |
-| `__nodes` | one `app id TAB number TAB node TAB class` per line | right before ready (all that are known), and before the first frame with a new number. Passed on when new; a number once known is not changed. At most 16384 are kept, those of an App no longer reachable are dropped |
+| `__nodes` | one `app id TAB number TAB node id TAB node TAB class` per line | right before ready (all that are known), and before the first frame with a new number. Passed on when new; a number once known is not changed. At most 16384 are kept, those of an App no longer reachable are dropped |
 | `__discover` | one `topic TAB type name` per line | right after ready, on request, 20 ms after the first message of a new topic, and every 2 s if there are new topics |
 | `__ping` | sender's steady time (ns) | right after ready, then every 2 s |
 | `__pong` | the ping's text, then the receiver's system time when it arrived and when it answers (`sim` instead when the App runs on simulated time) | answer to `__ping`; gives the round trip and the clock offset |
@@ -484,7 +492,8 @@ A type without a codec **still works locally**; if a remote peer subscribes to t
 ```
 u32 request_id · u8 status (0 request · 1 ok · 2 error · 3 still moving) · u8 packed · str request_type · str response_type ·
 u32 payload_len · payload (request/response message) · str error ·            (str = u32 length + bytes)
-u8 hops · u64 target App (0 = any owner) · u64 calling App · str calling node ("" = without a node) · u8 tag length (0 or 28) · tag
+u8 hops · u64 target App (0 = any owner) · u64 calling App · str calling node ("" = without a node) · u64 id of that node ·
+str chosen node ("" = only an App was chosen, else the entries) · u8 tag length (0 or 28) · tag
 ```
 
 `packed` = 1: the payload is a zstd frame, under the same two settings as topics ([6.2b](#62b-compressed-peer-topic-type-9)) but without the rearranging. A payload of 1 MiB or more is first tried on 64 KiB from its middle and sent as it is when that saves less than 3 % (PNG, archives). `max_message_size` limits the unpacked size on both sides, the tag covers the unpacked payload, and a relay App passes the payload on without unpacking it (it unpacks only for a peer that has compression off).
@@ -783,11 +792,22 @@ Wherever Apps are chosen, the choice is a **list**, and one is chosen when **any
 | `pak:/lidar_.*/` | every node of `pak` whose whole name fits |
 | `:lidar_front` | the node `lidar_front` of every App, this one too |
 | `/pa.*/:lidar_front`, `/pa.*/:/lidar_.*/`, `pak#e2a643:lidar_front` | the same with any way to write the App |
+| `pak:lidar_front#3f2a1c` | the node `lidar_front` of `pak` whose id starts with `3f2a1c`: this one run of it |
+| `pak:#3f2a1c` | the node of `pak` whose id starts with `3f2a1c` |
 
 ```cpp
 node.publish("cmd_vel_teleop", twist, srf_engine::QOS_KEEP_ALL, srf_engine::net::AppFilter{"pa23", "/pa.*/"});   // pa23 fits twice and still gets it once
 node.subscribe<srf_engine::msgs::LaserScan>("scan", on_scan, srf_engine::QOS_SENSOR_DATA, srf_engine::net::AppFilter{"pak", "cam"});
 node.subscribe<srf_engine::msgs::LaserScan>("scan", on_front, srf_engine::QOS_SENSOR_DATA, srf_engine::net::AppFilter{"pak:lidar_front"});   // not the scans of pak's lidar_rear
+node.publish("cmd_vel", twist, srf_engine::QOS_CMD_VEL, srf_engine::net::AppFilter{"pak:base"});   // only the subscriptions of pak's node base
+context.services().call<Request, Response>("save_map", request, srf_engine::net::AppFilter{"pak:map_saver"});   // an error when another node of pak serves it
+client.send_goal(goal, on_feedback, srf_engine::net::AppFilter{"pak:arm"});
+```
+```yaml
+relay: {enabled: true, filter: {apps: [pak, "/viz.*/"]}}   # whole Apps only
+```
+```bash
+srf topic echo scan --server pak.local --app pak:lidar_front
 ```
 
 Where a node may stand. Everywhere else it is an error that says so, at start or at the call; it is never read as the whole App.
@@ -796,7 +816,9 @@ Where a node may stand. Everywhere else it is an error that says so, at start or
 |---|---|
 | `subscribe(…, from)` | yes: only what that node published. `:lidar_front` and `pak:lidar_front` fit nodes of this App too; `pak` alone means another App |
 | `srf topic echo`, `hz`, `relay` and `srf bag record` (`--app`) | yes: only what that node published |
-| `publish(…, to)`, `services().call(…, to)`, `send_goal(…, to)`, `cancel_all_goals(to)` | no: they reach an App. (A message that a browser page of the web viewer sends to a node is dropped without an error) |
+| `publish(…, to)`, also from a browser page of the web viewer | yes: only the subscriptions of that node get it. A subscription made without a node (`context().topics()`) does not |
+| `services().call(…, to)`, `send_goal(…, to)`, `cancel_all_goals(to)` | yes: the App part finds the App, and it answers with an error when another of its nodes serves that name |
+| `app` of a request from a browser page | no: everything done for that request goes to the App |
 | `network.clients`, `network.apps`, `relay.filter.apps` | no: keys, connections and relaying belong to an App. (`network.servers` and `fallback` name servers, not Apps) |
 
 | Where | More than one App fits |
@@ -814,7 +836,9 @@ Where a node may stand. Everywhere else it is an error that says so, at start or
 - When an App loses power and starts again, its old connection would make two Apps of one name. The listening App asks the old connection when a new one with the same name and key (security off: same address) arrives, and closes it after 1–2 s of silence. An App that answers stays.
 - The id is at least 6 hexadecimal digits. Shown ids have 6, more when two known Apps would look the same. A command whose id fits two Apps is refused with the candidates.
 - The id is new every time an App starts, so a written `name#id` stops matching after a restart. Use the name in files.
-- **A node is chosen by the name it gives itself.** That guards against mistakes; it is not security, also with keys on.
+- **A node is chosen by the name and id it gives itself.** That guards against mistakes; it is not security, also with keys on.
+- `Node::id()` is a random 64-bit value, new at every start, so `#3f2a1c` is for a command typed now, not for a file. What is counted per node (`depth`, latched values) goes by the name: a node that starts again takes its old place.
+- An entry sent to another App has at most 256 bytes, all of one message 4096, and when the choice names a node, no regular expression in it may contain `{`, because the other App runs them. Otherwise the publish or call throws `std::invalid_argument`; a subscription's `from` stays here and has no such limit.
 - An App name cannot contain `#` or `:`, and neither can a node name; neither begins with `/`. Creating such a Context or node throws. A regular expression cannot contain `/:`, because the App ends there.
 - In a shell and in YAML a `#` at the start of a word begins a comment: quote it (`'#e2a643'`). In a one-line YAML list also quote what starts with `:` or holds `,`, `[`, `]`, `{` or `}`: `[pak:lidar_front, ":lidar_front"]`.
 - `node.publish(topic, message, qos, to)` and `services().call<Req, Res>(name, request, to)` reach Apps behind a relay too: the frame carries the id of the receiver, and relay Apps pass it only towards that App.
@@ -828,10 +852,11 @@ Every App has a name and an id:
 
 Every hello carries `name=` and `id=`; a hello without a non-zero `id=` is rejected.
 
-- **Inside a subscription callback, a service handler or an action's execute**, `srf_engine::net::message_origin()` (`srf_engine/net/origin.hpp`) returns the sender as `{id, name, node, node_class}`:
+- **Inside a subscription callback, a service handler or an action's execute**, `srf_engine::net::message_origin()` (`srf_engine/net/origin.hpp`) returns the sender as `{id, name, node, node_class, node_id}`:
   - `id == 0` (`!remote()`): the message was published or the call was made inside this App.
   - The name is known for Apps reached through a relay too (`__apps`). It is empty for an App never heard of.
-  - `node` and `node_class`: the node that published the topic message and its C++ class with namespaces (`srf_mux::TwistMuxNode`, the form of `plugin_name` in ROS 2), also for messages of this App and through relays. In a service handler `node` is the node that called, of this App or another, and `node_class` is empty. Both are empty in an action's execute, and for messages published or calls made without a node.
+  - `node` and `node_class`: the node that published the topic message and its C++ class with namespaces (`srf_mux::TwistMuxNode`, the form of `plugin_name` in ROS 2), also for messages of this App and through relays. In a service handler `node` is the node that called, of this App or another, and `node_class` is empty; in an action's execute it is the node that sent the goal. Both are empty for messages published or calls made without a node.
+  - `node_id`: `Node::id()` of that node, 0 without a node. Shown as `lidar_front#3f2a1c`.
   - What a callback publishes is its own App's and node's, not the sender's of the message it handles.
   - A class is known once the constructor has finished. A node created outside `App` whose base class publishes in its constructor shows that base until it next publishes through `Node` (its diagnostics do, every 5 s).
   - For services, the sender is the App that made the call, also through relays.

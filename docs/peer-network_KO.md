@@ -257,6 +257,14 @@ network:
 - 적어 둔 `public_key`와 열쇠가 다른 서버는 거절하고, 두 공개 열쇠를 로그에 남긴다.
 - 명령줄에서는 `--secret-key-file FILE`과 `--server-public-key mC4v…8Xs=`.
 
+**프로토콜 19 전의 파일**은 그대로는 열리지 않는다. 열쇠 자체는 그대로이므로 새로 만들지 않아도 된다. 컴퓨터마다:
+
+1. App을 끈다.
+2. 비밀 열쇠 앞의 낱말을 바꾼다. 이 명령은 열쇠를 보여 주지 않고 파일의 권한도 그대로 둔다: `sed -i 's/^srf-secret-key:/secret_key:/' secrets/robot.key`
+3. `app.yaml`에서 `key_file`을 `secret_key_file`로 바꾸고, 공개 열쇠마다 앞의 `srf-key:`를 지운다.
+4. `srf key show secrets/robot.key`가 공개 열쇠를 보여 준다. 다른 컴퓨터의 yaml에 적힌 것과 같아야 한다.
+5. 모든 컴퓨터에 새 버전을 깐 다음 App을 켠다. 버전이 다르면 서로 붙지 않는다.
+
 열쇠를 만들 때부터 붙을 때까지:
 
 ```mermaid
@@ -372,7 +380,7 @@ sequenceDiagram
 | 9 | `kFramePeerTopicPacked` | **peer 토픽, 압축한 본문** | QoS 헤더 + 옵션 + zstd 프레임 ([6.2b](#62b-압축한-peer-토픽-type-9)) |
 | 10 | `kFrameSession` | `clients`가 있는 App과의 세션 | u64 보낸 쪽 · u64 받는 쪽 · u8 hops · u8 방식 (2: Noise IK) · u8 단계 (1 열기 · 2 받아들임 · 3 구독 · 4 거절) · 내용 |
 
-**고른 App**에게 보내는 토픽이나 액션 이벤트(한 App에 내기, 또는 `clients`가 있는 App의 토픽)는 토픽 칸에 받는 App을 담는다: `topic \0` + 받는 쪽마다 `u64 app id` 하나 + 받는 쪽마다 28바이트 도장 하나(`u32 session · u64 number · 16 bytes`. number 0 = 도장 없음). 중앙 서버는 적힌 App 쪽으로만 넘긴다.
+**고른 App**에게 보내는 토픽이나 액션 이벤트(한 App에 내기, 또는 `clients`가 있는 App의 토픽)는 토픽 칸에 받는 App을 담는다: `topic` (+ [노드까지 고른 목록](#app--노드-고르기)이면 항목마다 `\1`과 그 항목) + `\0` + 받는 쪽마다 `u64 app id` 하나 + 받는 쪽마다 28바이트 도장 하나(`u32 session · u64 number · 16 bytes`. number 0 = 도장 없음). 중앙 서버는 적힌 App 쪽으로만, 항목은 그대로 넘긴다. 받는 App은 항목에 적힌 노드의 구독에만 준다.
 
 브라우저(WebSocket)는 `length`만 뺀 같은 정의를 쓴다 — 번호는 한 곳에서만 정하므로([`net_protocol.hpp`](../include/srf_engine/net/net_protocol.hpp))
 겹치는 일이 없다.
@@ -389,7 +397,7 @@ sequenceDiagram
 - **depth · durability = 내는 쪽의 QoS 그대로**. 받는 쪽은 토픽 이름으로 QoS를 짐작하지 않고 이 값으로 다시 낸다.
   보내기 큐도 같은 토픽을 많아야 이 depth만큼 갖는다([8절](#8-보내는-차례--peer마다-큐-둘)).
 - seq 뒤에 f64 셋이 온다: **sent**(낸 쪽이 낼 때의 시스템 시각), **lifespan**, **deadline**(초, 0 = 없음. [QoS](README_KO.md#lifespan과-deadline)). 받는 쪽은 낸 App과의 시계 차이로 `sent`를 나이로 바꾼다.
-- 마지막 칸은 **u32 노드**: 그 App의 어느 노드가 냈는지다. 0 = 없음(`context().topics()`, 또는 받은 메시지를 스스로 다시 내는 App). 중앙 서버로서 넘겨주기만 하면 번호는 그대로다. App은 자기의 (노드, 클래스) 짝에 1부터 번호를 매기고 번호를 다시 쓰지 않는다. `__nodes`([6.4](#64-제어-메시지))가 그 번호를 쓰는 첫 프레임보다 먼저 뜻을 알려 준다. App, 노드, 토픽을 합치면 ROS 2의 publisher GID가 하는 일을 한다.
+- 마지막 칸은 **u32 노드**: 그 App의 어느 노드가 냈는지다. 0 = 없음(`context().topics()`, 또는 받은 메시지를 스스로 다시 내는 App). 중앙 서버로서 넘겨주기만 하면 번호는 그대로다. App은 자기의 노드(이름, 클래스, id)에 1부터 번호를 매기고 번호를 다시 쓰지 않는다. `__nodes`([6.4](#64-제어-메시지))가 그 번호를 쓰는 첫 프레임보다 먼저 뜻을 알려 준다. App, 노드, 토픽을 합치면 ROS 2의 publisher GID가 하는 일을 한다.
 - **origin · seq** = 처음 낸 프로세스의 무작위 64비트 id와, 그 프로세스 안의 차례 번호. 넘겨줄 때 절대 바뀌지 않는다([9절](#9-무리-전체로-퍼지기--넘겨주기와-고리-막기)).
 
 ### 6.2b 압축한 peer 토픽 (type 9)
@@ -470,7 +478,7 @@ codec이 없는 타입도 **이 프로세스 안에서는 그대로 된다**. �
 | `__hello` | `srf` / `version=` / `auth=0\|1` / `name=` / `id=` (App id) / `pack=zstd\|none` (압축) / `encrypt=0\|1` / `key=` (자기 것이라고 말하는 공개 열쇠, 로그용. `__auth`가 증명한다) | 양쪽, 붙자마자 |
 | `__auth` | 악수 메시지 셋 ([악수](#악수-차례)) | hello 뒤, 열쇠를 쓸 때: 붙는 쪽, 듣는 쪽, 붙는 쪽 |
 | `__apps` | 줄마다 `app id TAB name` 하나 | ready 바로 뒤(아래 목록들보다 먼저), 그리고 새 App을 들었을 때 |
-| `__nodes` | 줄마다 `app id TAB number TAB node TAB class` 하나 | ready 바로 전(아는 것 모두), 그리고 새 번호를 쓰는 첫 프레임 전. 새것이면 넘겨준다. 한 번 안 번호는 바뀌지 않는다. 많아야 16384개를 갖고, 더는 닿지 않는 App의 것은 버린다 |
+| `__nodes` | 줄마다 `app id TAB number TAB node id TAB node TAB class` 하나 | ready 바로 전(아는 것 모두), 그리고 새 번호를 쓰는 첫 프레임 전. 새것이면 넘겨준다. 한 번 안 번호는 바뀌지 않는다. 많아야 16384개를 갖고, 더는 닿지 않는 App의 것은 버린다 |
 | `__discover` | 줄마다 `topic TAB type name` 하나 | ready 바로 뒤, 물어볼 때, 새 토픽의 첫 메시지 20 ms 뒤, 새 토픽이 있으면 2초마다 |
 | `__ping` | 보낸 쪽의 steady 시각 (ns) | ready 바로 뒤, 그다음 2초마다 |
 | `__pong` | ping의 글, 그다음 그것이 온 때와 답할 때의 받는 쪽 시스템 시각 (App이 시뮬레이션 시간이면 대신 `sim`) | `__ping`의 답. 왕복 시간과 시계 차이를 준다 |
@@ -484,7 +492,8 @@ codec이 없는 타입도 **이 프로세스 안에서는 그대로 된다**. �
 ```
 u32 request_id · u8 status (0 request · 1 ok · 2 error · 3 still moving) · u8 packed · str request_type · str response_type ·
 u32 payload_len · payload (request/response message) · str error ·            (str = u32 length + bytes)
-u8 hops · u64 target App (0 = any owner) · u64 calling App · str calling node ("" = 노드 없이) · u8 tag length (0 or 28) · tag
+u8 hops · u64 target App (0 = any owner) · u64 calling App · str calling node ("" = 노드 없이) · u64 그 노드의 id ·
+str 고른 노드 ("" = App만 골랐다, 아니면 항목들) · u8 tag length (0 or 28) · tag
 ```
 
 `packed` = 1: payload가 zstd 프레임이다. 토픽과 같은 두 설정([6.2b](#62b-압축한-peer-토픽-type-9))을 쓰지만 다시 늘어놓지는 않는다. 1 MiB 이상이면 가운데 64 KiB로 먼저 해 보고, 3 %보다 덜 줄면(PNG, 압축 파일) 그대로 보낸다. `max_message_size`는 양쪽에서 압축을 푼 크기를 제한하고, 도장은 압축을 푼 payload를 지키며, 중앙 서버는 풀지 않고 넘긴다(압축을 끈 peer에게 갈 때만 푼다).
@@ -783,11 +792,22 @@ App을 고르는 자리는 어디나 **목록**이고, 항목 가운데 **하나
 | `pak:/lidar_.*/` | `pak`에서 이름 전체가 맞는 모든 노드 |
 | `:lidar_front` | 모든 App의 노드 `lidar_front`. 이 App의 것도 |
 | `/pa.*/:lidar_front`, `/pa.*/:/lidar_.*/`, `pak#e2a643:lidar_front` | App을 어떻게 적든 마찬가지다 |
+| `pak:lidar_front#3f2a1c` | `pak`의 노드 `lidar_front` 가운데 id가 `3f2a1c`로 시작하는 것: 지금 켜져 있는 그것 |
+| `pak:#3f2a1c` | `pak`에서 id가 `3f2a1c`로 시작하는 노드 |
 
 ```cpp
 node.publish("cmd_vel_teleop", twist, srf_engine::QOS_KEEP_ALL, srf_engine::net::AppFilter{"pa23", "/pa.*/"});   // pa23 fits twice and still gets it once
 node.subscribe<srf_engine::msgs::LaserScan>("scan", on_scan, srf_engine::QOS_SENSOR_DATA, srf_engine::net::AppFilter{"pak", "cam"});
 node.subscribe<srf_engine::msgs::LaserScan>("scan", on_front, srf_engine::QOS_SENSOR_DATA, srf_engine::net::AppFilter{"pak:lidar_front"});   // not the scans of pak's lidar_rear
+node.publish("cmd_vel", twist, srf_engine::QOS_CMD_VEL, srf_engine::net::AppFilter{"pak:base"});   // only the subscriptions of pak's node base
+context.services().call<Request, Response>("save_map", request, srf_engine::net::AppFilter{"pak:map_saver"});   // an error when another node of pak serves it
+client.send_goal(goal, on_feedback, srf_engine::net::AppFilter{"pak:arm"});
+```
+```yaml
+relay: {enabled: true, filter: {apps: [pak, "/viz.*/"]}}   # App 만 고른다
+```
+```bash
+srf topic echo scan --server pak.local --app pak:lidar_front
 ```
 
 노드를 적을 수 있는 자리. 다른 자리에 적으면 켤 때나 부를 때 까닭을 말하는 오류가 난다. App 전체로 읽고 넘어가지 않는다.
@@ -796,7 +816,9 @@ node.subscribe<srf_engine::msgs::LaserScan>("scan", on_front, srf_engine::QOS_SE
 |---|---|
 | `subscribe(…, from)` | 된다: 그 노드가 낸 것만 받는다. `:lidar_front`와 `pak:lidar_front`는 이 App의 노드에도 맞고, `pak`만 적으면 다른 App을 뜻한다 |
 | `srf topic echo`, `hz`, `relay`, `srf bag record` (`--app`) | 된다: 그 노드가 낸 것만 |
-| `publish(…, to)`, `services().call(…, to)`, `send_goal(…, to)`, `cancel_all_goals(to)` | 안 된다: App에게 간다. (웹 뷰어의 브라우저 화면이 노드에게 보낸 메시지는 오류 없이 버려진다) |
+| `publish(…, to)`, 웹 뷰어의 브라우저 화면이 내는 것도 | 된다: 그 노드의 구독만 받는다. 노드 없이 만든 구독(`context().topics()`)은 받지 않는다 |
+| `services().call(…, to)`, `send_goal(…, to)`, `cancel_all_goals(to)` | 된다: App 부분으로 App을 찾고, 그 App의 다른 노드가 그 이름을 맡고 있으면 오류로 답한다 |
+| 브라우저 화면이 보낸 요청의 `app` | 안 된다: 그 요청 때문에 하는 일이 모두 그 App에게 간다 |
 | `network.clients`, `network.apps`, `relay.filter.apps` | 안 된다: 열쇠, 연결, 넘겨주기는 App의 것이다. (`network.servers`와 `fallback`에 적는 것은 App이 아니라 서버의 이름이다) |
 
 | 어디서 | 맞는 App이 둘 이상이면 |
@@ -814,7 +836,9 @@ node.subscribe<srf_engine::msgs::LaserScan>("scan", on_front, srf_engine::QOS_SE
 - App의 전원이 나갔다 다시 켜지면 옛 연결 때문에 같은 이름의 App이 둘로 보일 수 있다. 듣는 App은 이름과 열쇠가 같은(보안을 껐으면 주소가 같은) 새 연결이 오면 옛 연결에 물어보고, 1–2초 조용하면 닫는다. 답하는 App은 남는다.
 - id는 적어도 16진수 6자리다. 보여 주는 id는 6자리이고, 아는 App 둘이 똑같아 보이면 더 길게 보여 준다. id가 두 App에 맞는 명령은 후보와 함께 거절한다.
 - id는 App이 시작할 때마다 새로 생기므로, 적어 둔 `name#id`는 다시 시작하면 맞지 않는다. 파일에는 이름을 쓴다.
-- **노드는 스스로 밝힌 이름으로 고른다.** 실수를 막는 것이지 보안이 아니다. 열쇠를 켜도 그렇다.
+- **노드 이름과 id는 스스로 밝힌 값이라 실수를 막는 것이지 보안이 아니다.** 열쇠를 켜도 그렇다.
+- `Node::id()`는 켤 때마다 새로 생기는 무작위 64비트 값이다. 그래서 `#3f2a1c`는 지금 치는 명령에 쓰고 파일에는 적지 않는다. 노드마다 세는 것(`depth`, latched 값)은 이름으로 센다: 다시 켠 노드는 제 자리를 그대로 잇는다.
+- 다른 App에게 보내는 항목은 256바이트까지, 메시지 하나의 항목을 합쳐 4096바이트까지다. 노드까지 고른 목록의 정규식에는 `{`를 쓸 수 없다. 상대 App이 그 식을 돌리기 때문이다. 어기면 내거나 부를 때 `std::invalid_argument`가 난다. 구독의 `from`은 이 App에만 있으므로 이런 제한이 없다.
 - App 이름과 노드 이름에는 `#`과 `:`을 쓸 수 없고 `/`로 시작할 수 없다: 그런 Context나 노드를 만들면 예외가 난다. 정규식 안에는 `/:`를 쓸 수 없다. 거기서 App이 끝나기 때문이다.
 - 셸과 YAML에서 낱말 맨 앞의 `#`은 주석이 된다: 따옴표로 감싼다(`'#e2a643'`). 한 줄 YAML 목록에서는 `:`로 시작하는 것과 `,` `[` `]` `{` `}`가 든 것도 감싼다: `[pak:lidar_front, ":lidar_front"]`.
 - `node.publish(topic, message, qos, to)`와 `services().call<Req, Res>(name, request, to)`는 중앙 서버 뒤의 App에도 닿는다: 프레임에 받는 쪽의 id가 실리고, 중앙 서버는 그 App 쪽으로만 넘긴다.
@@ -828,10 +852,11 @@ App에는 이름과 id가 있다:
 
 모든 hello에 `name=`과 `id=`가 실린다. 0이 아닌 `id=`가 없는 hello는 거절한다.
 
-- **구독 콜백, 서비스 처리 함수, 액션의 execute 안에서** `srf_engine::net::message_origin()`(`srf_engine/net/origin.hpp`)이 보낸 쪽을 `{id, name, node, node_class}`로 준다:
+- **구독 콜백, 서비스 처리 함수, 액션의 execute 안에서** `srf_engine::net::message_origin()`(`srf_engine/net/origin.hpp`)이 보낸 쪽을 `{id, name, node, node_class, node_id}`로 준다:
   - `id == 0` (`!remote()`): 이 App 안에서 냈거나 불렀다.
   - 중앙 서버를 거쳐 닿는 App의 이름도 안다(`__apps`). 한 번도 들은 적 없는 App이면 비어 있다.
-  - `node`와 `node_class`: 토픽 메시지를 낸 노드와 namespace까지 붙은 C++ 클래스(`srf_mux::TwistMuxNode`, ROS 2 `plugin_name`의 모양). 이 App의 메시지든, 중앙 서버를 거쳐 온 것이든 같다. 서비스 처리 함수에서 `node`는 부른 노드이고(이 App의 것이든 다른 App의 것이든) `node_class`는 비어 있다. 액션의 execute에서, 그리고 노드 없이 낸 메시지와 노드 없이 부른 호출에서는 둘 다 비어 있다.
+  - `node`와 `node_class`: 토픽 메시지를 낸 노드와 namespace까지 붙은 C++ 클래스(`srf_mux::TwistMuxNode`, ROS 2 `plugin_name`의 모양). 이 App의 메시지든, 중앙 서버를 거쳐 온 것이든 같다. 서비스 처리 함수에서 `node`는 부른 노드이고(이 App의 것이든 다른 App의 것이든) `node_class`는 비어 있다. 액션의 execute에서 `node`는 goal을 보낸 노드다. 노드 없이 낸 메시지와 노드 없이 부른 호출에서는 둘 다 비어 있다.
+  - `node_id`: 그 노드의 `Node::id()`. 노드가 없으면 0. 화면에는 `lidar_front#3f2a1c`로 보인다.
   - 콜백이 내는 것은 처리 중인 메시지를 보낸 쪽이 아니라 자기 App과 노드의 것이다.
   - 클래스는 생성자가 끝나야 안다. `App` 밖에서 만든 노드의 바탕 클래스가 생성자에서 내면, 다음에 `Node`로 낼 때까지(진단이 5초마다 낸다) 그 바탕 클래스로 나온다.
   - 서비스에서 보낸 쪽은, 중앙 서버를 거쳤어도 호출한 App이다.
