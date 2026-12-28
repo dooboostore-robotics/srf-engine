@@ -796,7 +796,7 @@ node.subscribe<srf_engine::msgs::LaserScan>("scan", on_front, srf_engine::QOS_SE
 |---|---|
 | `subscribe(…, from)` | 된다: 그 노드가 낸 것만 받는다. `:lidar_front`와 `pak:lidar_front`는 이 App의 노드에도 맞고, `pak`만 적으면 다른 App을 뜻한다 |
 | `srf topic echo`, `hz`, `relay`, `srf bag record` (`--app`) | 된다: 그 노드가 낸 것만 |
-| `publish(…, to)`, `services().call(…, to)`, `send_goal(…, to)`, `cancel_all_goals(to)` | 안 된다: App에게 간다 |
+| `publish(…, to)`, `services().call(…, to)`, `send_goal(…, to)`, `cancel_all_goals(to)` | 안 된다: App에게 간다. (웹 뷰어의 브라우저 화면이 노드에게 보낸 메시지는 오류 없이 버려진다) |
 | `network.clients`, `network.apps`, `relay.filter.apps` | 안 된다: 열쇠, 연결, 넘겨주기는 App의 것이다. (`network.servers`와 `fallback`에 적는 것은 App이 아니라 서버의 이름이다) |
 
 | 어디서 | 맞는 App이 둘 이상이면 |

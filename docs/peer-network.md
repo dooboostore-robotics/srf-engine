@@ -796,7 +796,7 @@ Where a node may stand. Everywhere else it is an error that says so, at start or
 |---|---|
 | `subscribe(…, from)` | yes: only what that node published. `:lidar_front` and `pak:lidar_front` fit nodes of this App too; `pak` alone means another App |
 | `srf topic echo`, `hz`, `relay` and `srf bag record` (`--app`) | yes: only what that node published |
-| `publish(…, to)`, `services().call(…, to)`, `send_goal(…, to)`, `cancel_all_goals(to)` | no: they reach an App |
+| `publish(…, to)`, `services().call(…, to)`, `send_goal(…, to)`, `cancel_all_goals(to)` | no: they reach an App. (A message that a browser page of the web viewer sends to a node is dropped without an error) |
 | `network.clients`, `network.apps`, `relay.filter.apps` | no: keys, connections and relaying belong to an App. (`network.servers` and `fallback` name servers, not Apps) |
 
 | Where | More than one App fits |
