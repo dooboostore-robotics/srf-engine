@@ -400,7 +400,7 @@ srf_engine::App app(create_nodes, options,
 | Controller ([srf-control](https://github.com/dooboostore-robotics/srf-control)) | `Controller` | Joint state, trajectory, forward command, diff drive |
 | 팔 kinematics / 경로 계획 / 실행 ([srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation)) | `MoveItKinematicsPlugin` / `MoveItPlannerPlugin` / `MoveItControllerManagerPlugin` | ArmChain / Cartesian·JointSpace·RRTConnect·TrajOpt / Simple |
 
-뷰어 패널은 [srf-viz](https://github.com/dooboostore-robotics/srf-viz/blob/main/README_KO.md) 쪽에서 끼워 넣는다: Qt는 `VizPluginRegistry`, 웹은 `VizWebPluginRegistry` + `www/plugins/*.js`.
+뷰어 패널은 [srf-viz](https://github.com/dooboostore-robotics/srf-viz/blob/main/README_KO.md) 쪽에서 끼워 넣는다: Qt는 `VizPluginRegistry`, 웹은 `VizWebPluginRegistry` + `viz/web/front/*.ts` (`.js` 하나로 빌드한다).
 
 ### 하드웨어 드라이버
 

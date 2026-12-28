@@ -400,7 +400,7 @@ Algorithms plug in as **virtual base class + derived class + name→factory regi
 | Controller ([srf-control](https://github.com/dooboostore-robotics/srf-control)) | `Controller` | Joint state, trajectory, forward command, diff drive |
 | Arm kinematics / planning / execution ([srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation)) | `MoveItKinematicsPlugin` / `MoveItPlannerPlugin` / `MoveItControllerManagerPlugin` | ArmChain / Cartesian·JointSpace·RRTConnect·TrajOpt / Simple |
 
-Viewer panels plug in on the [srf-viz](https://github.com/dooboostore-robotics/srf-viz#readme) side: Qt via `VizPluginRegistry`, web via `VizWebPluginRegistry` + `www/plugins/*.js`.
+Viewer panels plug in on the [srf-viz](https://github.com/dooboostore-robotics/srf-viz#readme) side: Qt via `VizPluginRegistry`, web via `VizWebPluginRegistry` + `viz/web/front/*.ts`, built into one `.js`.
 
 ### Hardware drivers
 
