@@ -366,7 +366,7 @@ bool inside = srf_map::zone_contains(zone, x, y, z);       // 3D test (without z
 
 | 저장소 | 제공하는 것 | CMake target |
 |---|---|---|
-| [srf-control](https://github.com/dooboostore-robotics/srf-control) | ros2_control 방식 하드웨어 제어: `Control`(하드웨어 인터페이스), `ControlManager`(읽기 · 쓰기 루프), `ControllerManagerNode`, joint state broadcaster와 trajectory / forward command / diff drive controller | `srf_control::srf_control` |
+| [srf-control](https://github.com/dooboostore-robotics/srf-control) | ros2_control 방식 하드웨어 제어: `ControllerManagerNode`, joint state broadcaster와 trajectory / forward command / diff drive controller | `srf_control::srf_control` |
 | [srf-nav](https://github.com/dooboostore-robotics/srf-nav) | Nav2 방식 스택(`BtNavigatorNode`, `PlannerServerNode`, `ControllerServerNode`, `BehaviorServerNode`, `CostmapNode`, planner와 controller 플러그인), `NavigatorNode`, `VelocitySmootherNode`, `CollisionMonitorNode`, `FrontierExplorerNode`, nav2 메시지와 그 wire codec | `srf_nav::srf_nav` |
 | [srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation) | MoveIt 방식 팔 경로 계획(`MoveGroupNode`, `MoveItPlannerNode`, `MoveItExecutorNode`, kinematics / planner / controller-manager 플러그인), `ArmServoNode`, `ArmChain`, moveit 메시지와 그 wire codec | `srf_manipulation::srf_manipulation` |
 

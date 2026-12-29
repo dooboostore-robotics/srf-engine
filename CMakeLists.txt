@@ -78,7 +78,8 @@ add_library(srf_engine STATIC
   src/util/serial.cpp
   src/util/strings.cpp
   src/util/yaml.cpp
-  src/sensor/sensor_manager.cpp
+  src/device/device_loop.cpp
+  src/device/device_manager.cpp
   src/nodes/app_node.cpp
   src/nodes/diagnostic_aggregator_node.cpp
 )
@@ -139,7 +140,7 @@ if(SRF_BUILD_TESTS)
     tests/test_app_node.cpp
     tests/test_session.cpp
     tests/test_two_servers.cpp
-    tests/test_managers.cpp
+    tests/test_device_manager.cpp
     tests/test_action.cpp
     tests/test_service_events.cpp
     tests/test_concurrency.cpp

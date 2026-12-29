@@ -154,7 +154,7 @@ sequenceDiagram
     Note over M,N: 도는 중 (executor가 콜백을 돌린다)
     M->>A: ~App() 또는 shutdown()
     A->>E: shutdown() — 마지막 것부터
-    A->>C: Context를 끈다 (센서 → 네트워크 → 타이머 → 서비스 → 토픽 → executor join)
+    A->>C: Context를 끈다 (장치 → 네트워크 → 타이머 → 서비스 → 토픽 → executor join)
     A->>N: 만든 차례의 거꾸로 노드를 없앤다
 ```
 
@@ -460,9 +460,20 @@ srf_engine::Context context(options);        // executor_threads = 0 → fully d
 clock->advance(0.01);                 // timers that came due run right here
 ```
 
-### 센서
+### 장치: 센서와 제어
 
-드라이버는 `sensor::Sensor`를 상속한 클래스에서 장치를 읽는다([`sensor/sensor.hpp`](../include/srf_engine/sensor/sensor.hpp)): `read(time, period)`가 데이터를 가져와 낸다. 그 노드가 `context.sensors().add(sensor, name, period)`로 등록하고, 사라지기 전에 `remove(name)`으로 뺀다. App은 노드를 다 만든 뒤 `context.sensors().start()`를 한 번 부른다. 모든 센서는 스레드 하나에서 읽고, 시뮬레이션 시간에서는 시계를 움직이는 스레드에서 읽는다. 장치 자체(열기, 닫기, 다시 붙기)는 [`hardware::Hardware`](../include/srf_engine/hardware/hardware.hpp)를 상속한다. 모터가 있는 장치는 비상 정지도 구현한다: `e_stop(level)` (`EStop::ReleaseTorque`, 토크를 쥔 채 멈추려면 `EStop::HoldTorque`), `e_stop_reset()`, `e_stop_level()`.
+주기마다 도는 것은 `device::Device`([`device/device.hpp`](../include/srf_engine/device/device.hpp))를 상속하고, `context.devices()`가 돌린다.
+
+| 클래스 | 하는 일 | 등록 |
+|---|---|---|
+| `device::Sensor` | `read(time, period)`가 데이터를 가져와 낸다 | `context.devices().add(sensor, name, period)` |
+| `device::Control` | `read`가 상태 인터페이스를 채우고, `write`가 명령 인터페이스를 내보낸다 | `context.devices().add(control, name, read_period, write_period)` |
+
+드라이버 노드가 자기 장치를 등록하고, 사라지기 전에 `remove(name)`으로 뺀다. App은 노드를 다 만든 뒤 `context.devices().start()`를 한 번 부르고, 노드를 없애기 전에 `context.devices().stop()`을 부른다. `start()`가 `false`를 돌려주면 이미 켠 것은 도로 꺼져 있다.
+
+루프는 둘이라 느린 센서가 제어를 늦추지 않는다. 하나는 센서를 읽고, 다른 하나는 모든 `read`, `set_control_hook`에 준 함수(srf-control의 컨트롤러), 모든 `write`를 차례로 돈다. 놓친 주기는 몰아서 돌지 않고 센다(`sensor_counts()`, `control_counts()`). 시뮬레이션 시간에서는 둘 다 시계를 움직이는 스레드에서 센서부터 돈다.
+
+하드웨어 자체(열기, 닫기, 다시 붙기)는 [`hardware::Hardware`](../include/srf_engine/hardware/hardware.hpp)를 상속한다. 모터가 있는 장치는 비상 정지도 구현한다: `e_stop(level)` (`EStop::ReleaseTorque`, 토크를 쥔 채 멈추려면 `EStop::HoldTorque`), `e_stop_reset()`, `e_stop_level()`.
 
 ---
 

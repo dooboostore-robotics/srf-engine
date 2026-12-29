@@ -28,7 +28,7 @@ flowchart LR
 | ParameterManager | `parameter.hpp` | 노드마다의 값, 검사 함수, 바뀔 때의 콜백, `parameter_events` |
 | Executor, Strand | `executor.hpp` | 작업 스레드들, 그리고 노드의 순서대로 도는 줄 |
 | TimerManager | `time/timer.hpp` | 타이머마다의 다음 시각. 둘이 있다: App의 시계(`create_timer`)와 벽시계(`create_wall_timer`) |
-| SensorManager | `sensor/sensor_manager.hpp` | 등록된 `Sensor`를 저마다의 주기로 읽는다 |
+| DeviceManager | `device/device_manager.hpp` | 등록된 `Device`를 저마다의 주기로 돌린다: `Sensor`(읽기)와 `Control`(읽기, 쓰기) |
 | PeerNetwork | `net/net_peer.hpp` | 다른 App의 토픽, 서비스, 액션 ([자세히](peer-network_KO.md)) |
 | Codec | `net/topic_codec.hpp`, `net/rpc_codec.hpp` | 메시지 타입 ↔ 바이트. 네트워크와 녹화에 쓴다 |
 | 진단 | `nodes/diagnostic_aggregator_node.hpp` | 딱 하나 있는 내장 노드: [diagnostic_aggregator](nodes/diagnostic_aggregator_KO.md) |
@@ -42,7 +42,7 @@ flowchart LR
 | 작업 | `executor_threads` (0 = 없음: 일을 맡긴 스레드에서 돈다) | Context와 함께 | 구독과 타이머의 콜백 |
 | 타이머 스케줄러 | TimerManager마다 하나 | 첫 타이머와 함께, 실제 시간일 때만 | 다음 시각에 깨어난다. 지난번에 200 µs 안에 끝난 콜백은 노드의 줄이 비어 있으면 바로 여기서 돌고, 더 긴 것은 작업 스레드로 간다 |
 | 액션 작업 | `ActionServer`마다 `workers`개 (기본 1) | server와 함께 | `execute` |
-| 센서 루프 | 하나 | `context.sensors().start()` | `Sensor::read`. 시뮬레이션 시간에서는 스레드가 없다: 시계를 움직이는 스레드에서 센서를 읽는다 |
+| 장치 루프 | 둘 | `context.devices().start()` | 하나는 센서를 읽고, 하나는 제어를 돈다: 모든 `read`, control hook, 모든 `write`. 시뮬레이션 시간에서는 스레드가 없다: 둘 다 시계를 움직이는 스레드에서 센서부터 돈다 |
 | 콘솔 | 프로세스마다 하나 | 첫 로그 줄과 함께 | 로그 줄을 stderr에 쓴다 |
 | PeerNetwork | 여러 개, 그리고 연결마다 둘 | `network`를 정했을 때 | [앱 사이 통신, 13절](peer-network_KO.md#13-스레드와-끄는-차례) |
 

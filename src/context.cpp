@@ -4,7 +4,7 @@
 
 #include "net/session.hpp"
 #include "srf_engine/net/rpc.hpp"
-#include "srf_engine/sensor/sensor_manager.hpp"
+#include "srf_engine/device/device_manager.hpp"
 #include "srf_engine/util/hash.hpp"
 #include "srf_engine/util/i18n.hpp"
 
@@ -54,7 +54,7 @@ Context::Context(Options options, std::uint64_t id)
       timers_(std::make_unique<TimerManager>(*time_source_, *executor_)),
       wall_timers_(std::make_unique<TimerManager>(wall_time_, *executor_)),
       parameters_(std::make_unique<ParameterManager>(std::move(options.parameters))),
-      sensors_(std::make_unique<sensor::SensorManager>()) {
+      devices_(std::make_unique<device::DeviceManager>(*time_source_)) {
   net::check_app_name(name_);
   for (const auto& rule : remappings_) {
     if (rule.from.empty() || rule.to.empty()) throw i18n::ErrorOf<std::invalid_argument>("srf-engine.context.remappings_both_from_and_to", rule.from.c_str(), rule.to.c_str());
@@ -62,7 +62,6 @@ Context::Context(Options options, std::uint64_t id)
   if (!artifacts_directory_.empty()) std::filesystem::create_directories(artifacts_directory_);  // 없으면 만든다 (실패하면 예외 — 쓸 수 없는 폴더를 늦게 알지 않게)
   topics_->set_self(id_, options.network.name);  // 다른 App 이 부르는 이름
   topics_->set_time(time_source_, *timers_);
-  sensors_->set_time_source(time_source_.get());
   services_->set_self(id_);
   auto events = std::make_shared<detail::ServiceEvents>();
   events->wanted = [this](const std::string& service) { return topics_->subscription_count(service + SERVICE_EVENT_SUFFIX) > 0; };
@@ -140,8 +139,8 @@ void Context::shutdown() {
     return;
   }
   shutdown_ = true;
-  // 하드웨어 루프부터 멈춘다 (Sensor 의 발행이 아래 토픽 · 실행기 정리와 겹치지 않게)
-  sensors_->stop();
+  // 장치 루프부터 멈춘다 (Sensor 의 발행이 아래 토픽 · 실행기 정리와 겹치지 않게)
+  devices_->stop();
   // 남은 노드의 진단을 끈다 (DIAGNOSTIC_OFF): 정상으로 나간 App 이 다른 App 의 진단에 STALE 로 남지 않게. 네트워크가 닫히기 전에
   for (const auto& node : node_names()) topics_->set_publishing(resolve_name(node, DIAGNOSTICS_TOPIC_NAME), node, false);
   topics_->tell_closing();

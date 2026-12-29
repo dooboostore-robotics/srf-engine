@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Breaking
 
+- `Context::devices()` runs sensors and controls: `device::DeviceManager` takes the place of `sensor::SensorManager` (`Context::sensors()`) and of `srf_control::ControlManager`. `sensor::Sensor` is `device::Sensor`, and `Control`, `StateInterface`, `CommandInterface` and `ControlRegistry` of srf-control are here now, in `srf_engine/device/`, one file for each class. A `Control` has `start()` and `stop()` like every `Device` (were `on_init`, `on_activate`, `on_deactivate`).
 - Peer protocol 19: Apps of an older version do not attach, so install all machines together.
 - Names of the keys: `secret_key_file` in app.yaml (was `key_file`), `--secret-key-file` and `--server-public-key` for `srf` and the viewers (were `--key-file`, `--server-key`), `net::create_secret_key_file`, `read_secret_key_file`, `secret_key_argument`. A key file begins with `secret_key:` and a public key is written without a word in front. The keys stay the same: [how to change the files](docs/peer-network.md#keys-one-pair-per-app).
 - A latched value and a depth over 1 are counted for each publishing node, not for each App: a late subscriber gets the last value of **every** node of an App that publishes the latched topic, in the order of publishing (was: only the last of the App). Commands (depth 1) stay one per App.

@@ -18,8 +18,8 @@
 #include "srf_engine/topic.hpp"
 
 namespace srf_engine {
-namespace sensor {
-class SensorManager;
+namespace device {
+class DeviceManager;
 }
 
 // 이름 바꾸기 규칙 하나 (ROS 2 의 from:=to · node:from:=to): 노드가 쓰는 토픽 · 서비스 · 액션 이름 from 을 to 로.
@@ -65,9 +65,9 @@ class Context {
   [[nodiscard]] TimerManager& timers() { return *timers_; }
   [[nodiscard]] TimerManager& wall_timers() { return *wall_timers_; }  // 벽시계로 도는 타이머 (Node::create_wall_timer)
   [[nodiscard]] ParameterManager& parameters() { return *parameters_; }
-  // 하드웨어 노드가 자기 Sensor 를 붙이는 곳 (시간 원천은 이 Context 의 것). Control 은 srf-control 의 ControlManager 에.
-  // 노드는 만들 때 add, 소멸할 때 remove 하고, 앱은 노드를 다 만든 뒤 start 한다.
-  [[nodiscard]] sensor::SensorManager& sensors() { return *sensors_; }
+  // 하드웨어 노드가 자기 Sensor · Control 을 붙이는 곳 (시간 원천은 이 Context 의 것).
+  // 노드는 만들 때 add, 소멸할 때 remove 하고, 앱은 노드를 다 만든 뒤 start, 없애기 전에 stop 한다.
+  [[nodiscard]] device::DeviceManager& devices() { return *devices_; }
   [[nodiscard]] TimeSource& time_source() { return *time_source_; }
   [[nodiscard]] net::PeerNetwork* peer_network() { return peer_network_.get(); }
   [[nodiscard]] const net::PeerNetwork* peer_network() const { return peer_network_.get(); }
@@ -110,7 +110,7 @@ class Context {
   SystemTimeSource wall_time_;
   std::unique_ptr<TimerManager> wall_timers_;
   std::unique_ptr<ParameterManager> parameters_;
-  std::unique_ptr<sensor::SensorManager> sensors_;
+  std::unique_ptr<device::DeviceManager> devices_;
   mutable std::mutex node_mutex_;
   std::set<std::string> node_names_;
   bool shutdown_ = false;

@@ -28,7 +28,7 @@ flowchart LR
 | ParameterManager | `parameter.hpp` | Values per node, validators, change callbacks, `parameter_events` |
 | Executor, Strand | `executor.hpp` | The worker threads, and the serial queue of a node |
 | TimerManager | `time/timer.hpp` | Next due time of every timer. Two of them: the App's clock (`create_timer`) and the wall clock (`create_wall_timer`) |
-| SensorManager | `sensor/sensor_manager.hpp` | Reads every registered `Sensor` at its own period |
+| DeviceManager | `device/device_manager.hpp` | Runs every registered `Device` at its own period: `Sensor` (read) and `Control` (read, write) |
 | PeerNetwork | `net/net_peer.hpp` | Topics, services and actions of other Apps ([details](peer-network.md)) |
 | Codecs | `net/topic_codec.hpp`, `net/rpc_codec.hpp` | Message type ↔ bytes, for the network and for recordings |
 | Diagnostics | `nodes/diagnostic_aggregator_node.hpp` | The one built-in node: [diagnostic_aggregator](nodes/diagnostic_aggregator.md) |
@@ -42,7 +42,7 @@ Headers are under [`include/srf_engine/`](../include/srf_engine/), the code unde
 | Worker | `executor_threads` (0 = none: work runs on the thread that posts it) | with the Context | subscription and timer callbacks |
 | Timer scheduler | one per TimerManager | with the first timer, real time only | wakes at the next due time. A callback that took under 200 µs last time runs right here when the node's queue is empty, a longer one goes to a worker |
 | Action worker | `workers` per `ActionServer` (default 1) | with the server | `execute` |
-| Sensor loop | one | `context.sensors().start()` | `Sensor::read`. Under simulated time there is no thread: the sensors are read on the thread that moves the clock |
+| Device loops | two | `context.devices().start()` | one reads the sensors, one runs control: every `read`, the control hook, every `write`. Under simulated time there is no thread: both run on the thread that moves the clock, sensors first |
 | Console | one per process | with the first log line | writes the log lines to stderr |
 | PeerNetwork | several, and two per connection | when `network` is set | [peer networking, section 13](peer-network.md#13-threads-and-shutdown-order) |
 

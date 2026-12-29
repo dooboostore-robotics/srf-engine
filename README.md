@@ -366,7 +366,7 @@ Hardware control, navigation and arm planning are separate libraries that build 
 
 | Repo | Provides | CMake target |
 |---|---|---|
-| [srf-control](https://github.com/dooboostore-robotics/srf-control) | ros2_control-style hardware control: `Control` (hardware interface), `ControlManager` (read / write loop), `ControllerManagerNode`, joint state broadcaster, trajectory, forward command and diff drive controllers | `srf_control::srf_control` |
+| [srf-control](https://github.com/dooboostore-robotics/srf-control) | ros2_control-style hardware control: `ControllerManagerNode`, joint state broadcaster, trajectory, forward command and diff drive controllers | `srf_control::srf_control` |
 | [srf-nav](https://github.com/dooboostore-robotics/srf-nav) | Nav2-style stack (`BtNavigatorNode`, `PlannerServerNode`, `ControllerServerNode`, `BehaviorServerNode`, `CostmapNode`, planner and controller plugins), `NavigatorNode`, `VelocitySmootherNode`, `CollisionMonitorNode`, `FrontierExplorerNode`, the nav2 messages and their wire codecs | `srf_nav::srf_nav` |
 | [srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation) | MoveIt-style arm planning (`MoveGroupNode`, `MoveItPlannerNode`, `MoveItExecutorNode`, kinematics / planner / controller-manager plugins), `ArmServoNode`, `ArmChain`, the moveit messages and their wire codec | `srf_manipulation::srf_manipulation` |
 

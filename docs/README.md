@@ -154,7 +154,7 @@ sequenceDiagram
     Note over M,N: running (the executor runs the callbacks)
     M->>A: ~App() or shutdown()
     A->>E: shutdown() — the last one first
-    A->>C: shut down Context (sensors → network → timers → services → topics → executor join)
+    A->>C: shut down Context (devices → network → timers → services → topics → executor join)
     A->>N: destroy nodes in reverse creation order
 ```
 
@@ -460,9 +460,20 @@ srf_engine::Context context(options);        // executor_threads = 0 → fully d
 clock->advance(0.01);                 // timers that came due run right here
 ```
 
-### Sensors
+### Devices: sensors and controls
 
-A driver reads its device in a class derived from `sensor::Sensor` ([`sensor/sensor.hpp`](../include/srf_engine/sensor/sensor.hpp)): `read(time, period)` takes the data and publishes it. Its node registers it with `context.sensors().add(sensor, name, period)` and takes it out with `remove(name)` before it is destroyed; your App calls `context.sensors().start()` once, after creating the nodes. All sensors are read on one thread, under simulated time on the thread that moves the clock. The device itself (open, close, reconnect) derives from [`hardware::Hardware`](../include/srf_engine/hardware/hardware.hpp). A device with motors also implements its E-STOP: `e_stop(level)` (`EStop::ReleaseTorque`, or `EStop::HoldTorque` to stop with the torque on), `e_stop_reset()` and `e_stop_level()`.
+What runs at a period derives from `device::Device` ([`device/device.hpp`](../include/srf_engine/device/device.hpp)), and `context.devices()` runs it:
+
+| Class | What it does | Registered with |
+|---|---|---|
+| `device::Sensor` | `read(time, period)` takes the data and publishes it | `context.devices().add(sensor, name, period)` |
+| `device::Control` | `read` fills the state interfaces, `write` sends the command interfaces | `context.devices().add(control, name, read_period, write_period)` |
+
+The driver node registers its devices and takes them out with `remove(name)` before it is destroyed. Your App calls `context.devices().start()` once, after creating the nodes, and `context.devices().stop()` before it destroys them. A `start()` that returns `false` has stopped what it had started.
+
+There are two loops, so a slow sensor does not hold up control: one reads the sensors, the other does every `read`, the function given to `set_control_hook` (the controllers of srf-control), and every `write`. A period that was missed is counted, not made up for (`sensor_counts()`, `control_counts()`). Under simulated time both run on the thread that moves the clock, sensors first.
+
+The hardware itself (open, close, reconnect) derives from [`hardware::Hardware`](../include/srf_engine/hardware/hardware.hpp). A device with motors also implements its E-STOP: `e_stop(level)` (`EStop::ReleaseTorque`, or `EStop::HoldTorque` to stop with the torque on), `e_stop_reset()` and `e_stop_level()`.
 
 ---
 
