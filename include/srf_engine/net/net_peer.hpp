@@ -212,7 +212,7 @@ struct ClockOffset {
   bool simulated = false;    // 시뮬 시간으로 도는 App: 차이를 매기지 않는다 (offset · uncertainty 는 0)
   bool off = false;          // 불확실도를 빼고도 clock_warn_sec 넘게 어긋났다
 };
-// "+1.23 s (±4 ms)" · "-12 ms (±0.3 ms)" · "시뮬 시간"
+// "+1.23 s (±4 ms)" · "-12 ms (±0.3 ms)" · "simulated time": 로그 · 진단의 글, 화면은 simulated 를 보고 자기 말로 적는다
 [[nodiscard]] std::string to_string(const ClockOffset& clock);
 
 // 자기 소개 (srf/apps) 의 servers 하나 · relay.filter 를 사람이 읽는 글로 (srf app info · viz): "leader1 10.0.0.2:9000 → 10.0.0.3:9000 (leader2)" = 예비로 옮겼다, 괄호는 예비들 · "viz, servers"

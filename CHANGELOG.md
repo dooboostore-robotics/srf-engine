@@ -113,6 +113,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `net::to_string(ClockOffset)` and the diagnostics `network/clock` are English ("simulated time").
 - `AppConfig::packages()` gives whole paths. With `--config configs/app.yaml` they were relative, and the physics engine looked for the meshes of `package://` beside the URDF: the simulator did not make a step.
 - `message_origin().node` in a service handler names the calling node also when it is in the same App (was empty).
 - A callback may publish on the topic that it just received from another App. Without executor threads (`executor_threads: 0`) such a message stayed inside the App: it was taken for the received one.

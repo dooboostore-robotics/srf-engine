@@ -2159,7 +2159,7 @@ SRF_TEST(net_clock_offsets_of_direct_and_relayed_apps) {
   check(clock_of(a, b), -1.5, 1);  // 연결마다의 차이를 더한다
   check(clock_of(b, a), 1.5, 1);
   CHECK(clock_of(hub, sim)->simulated && !clock_of(hub, sim)->off);
-  CHECK_EQ(std::string("시뮬 시간"), srf_engine::net::to_string(*clock_of(a, sim)));
+  CHECK_EQ(std::string("simulated time"), srf_engine::net::to_string(*clock_of(a, sim)));
   CHECK(sim.peer_network()->clocks().empty());  // 시뮬 시간은 견줄 것이 없다
   const bool told = eventually([&] {
     std::lock_guard<std::mutex> lock(mutex);

@@ -6,12 +6,12 @@ Each PC has its own clock. When a robot's clock is off, message stamps from it l
 
 ## What SRF shows
 
-- The Apps screen of every viewer (web · Qt · terminal) shows each App's clock against the viewer's: `시계 +1.23 s (±4 ms)` means that App's clock is 1.23 s ahead. Over the threshold it turns red: "시계가 어긋났다 — chrony 로 맞춘다" (the clock is off — set it with chrony).
+- The Apps screen of every viewer (web · Qt · terminal) shows each App's clock against the viewer's: `clock +1.23 s (±4 ms)` means that App's clock is 1.23 s ahead. Over the threshold it turns red and says to set it with chrony.
 - Every App publishes `network/clock` on `diagnostics` every 2 s with the Apps it can reach, WARN when one is off.
 - In code: `context.peer_network()->clocks()`. The same list is in the App's `srf/apps` message.
 - The threshold is `PeerNetworkOptions::clock_warn_sec` (default 0.05 s). It is compared with the offset minus its uncertainty, so a slow link does not raise a false alarm.
 
-An App on simulated time shows `시뮬 시간` (simulated time) and gets no offset.
+An App on simulated time shows `simulated time` and gets no offset.
 
 ### How it is measured
 

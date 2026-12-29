@@ -2738,7 +2738,7 @@ struct PeerNetwork::Impl {
       status.values.push_back({app_tag(clock.name, clock.id), to_string(clock)});
       if (!clock.off) continue;
       status.level = 1;
-      status.message += (status.message.empty() ? "시계가 어긋났다 — chrony 로 맞춘다: " : ", ") + clock.name + " " + to_string(clock);
+      status.message += (status.message.empty() ? "the clocks differ - set them with chrony: " : ", ") + clock.name + " " + to_string(clock);
     }
     if (status.message.empty()) status.message = "ok";
     return status;
@@ -4662,7 +4662,7 @@ std::vector<PeerInfo> PeerNetwork::peers() const { return impl_ ? impl_->peers_i
 std::vector<ClockOffset> PeerNetwork::clocks() const { return impl_ ? impl_->clock_offsets() : std::vector<ClockOffset>{}; }
 
 std::string to_string(const ClockOffset& clock) {
-  if (clock.simulated) return "시뮬 시간";
+  if (clock.simulated) return "simulated time";
   const auto text = [](double seconds, bool sign) {
     const double size = std::abs(seconds);
     char out[32];
