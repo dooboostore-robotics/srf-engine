@@ -222,7 +222,8 @@ std::map<std::string, std::string> AppConfig::packages() const {
   const Json& table = root_["packages"];
   if (table.is_null()) return out;
   if (!table.is_object()) throw std::runtime_error(path_.string() + ": packages 는 이름 → 경로 맵이어야 한다");
-  for (const auto& [name, value] : table.as_object()) out[name] = resolve(path_, value, path_.string() + ": packages." + name, {{}, base_});
+  for (const auto& [name, value] : table.as_object()) 
+    out[name] = std::filesystem::absolute(resolve(path_, value, path_.string() + ": packages." + name, {{}, base_})).lexically_normal().string();  // --config 가 상대 경로여도: 받는 쪽 (물리 엔진) 은 URDF 자리에서 찾는다
   return out;
 }
 

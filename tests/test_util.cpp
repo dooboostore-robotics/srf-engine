@@ -642,6 +642,8 @@ SRF_TEST(util_app_config_lists_config_files) {
   const auto packages = app.packages();
   CHECK_EQ((root / "robot" / "desc").string(), packages.at("demo"));  // app.yaml 기준
   CHECK_EQ(std::string("/opt/abs"), packages.at("abs"));
+  const auto near = std::filesystem::relative(root / "robot" / "configs" / "app.yaml").string();  // --config configs/app.yaml
+  CHECK_EQ(packages.at("demo"), srf_engine::AppConfig::load(near).packages().at("demo"));
   CHECK(!srf_engine::AppConfig().config("camera").has_value());    // 빈 설정
   CHECK_THROWS_AS(srf_engine::AppConfig::load((root / "nothing.yaml").string()), std::runtime_error);
 }
