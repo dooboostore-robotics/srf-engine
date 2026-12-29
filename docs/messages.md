@@ -69,7 +69,7 @@ A topic type has a number (`Kind`, [`net/net_protocol.hpp`](../include/srf_engin
 | 4 | `LaserScan` | 12 | `PoseStamped` | 21 | `PointCloud2` |
 | 5 | `Imu` | 13 | `PoseWithCovarianceStamped` | 22 | `NavSatFix` |
 | 6 | `Odometry` | 14 | `Empty` | 23 | `CameraInfo` |
-| 7 | `JointState` | 15 | `Bool` | 24 | `nvblox_msgs::Mesh` |
+| 7 | `JointState` | 15 | `Bool` | 24 | `srf_msgs::Mesh` |
 | 8 | `OccupancyGrid` | 17 | `Image` | 64–255 | your own ([how](README.md#type-names-message_type_name)) |
 
 16 marks service and action frames. Any other type works as a topic only inside one process. Services and actions that cross the network: the [parameter services](#rcl_interfaces), `SetBool`, `Trigger`, the [controller manager services](#controller_manager_msgs) and `follow_joint_trajectory`. `String`, `Bool`, `Empty`, `MapMarkers` and `Mesh` can be a service request or answer too.
@@ -127,26 +127,24 @@ What stands on a map. In ROS 2 this is spread over RViz markers, costmap filter 
 
 Zone kinds with a meaning: `keepout` and `speed` (property `speed_limit` [m/s]).
 
-## nvblox_msgs
+`Mesh` and `EsdfAndGradients` are in [`msgs/srf_msgs.hpp`](../include/srf_engine/msgs/srf_msgs.hpp) (namespace `msgs::srf_msgs`): a colored surface in blocks, only the changed ones.
 
-[`msgs/nvblox_msgs.hpp`](../include/srf_engine/msgs/nvblox_msgs.hpp), after `isaac_ros_nvblox`.
-
-| `Mesh` field | Type | Meaning | In the original |
-|---|---|---|---|
-| `block_size_m` | `float` | Side of a block [m] | same |
-| `block_indices` | `Index3D[]` | Block number × `block_size_m` = its low corner | same |
-| `blocks` | `MeshBlock[]` | In the same order. A block replaces the old one with that number; without vertices it is deleted | same |
-| `clear` | `bool` | Throw away everything received so far first | same |
-| `seq` | `uint32` | + 1 per message. After a gap fetch the whole mesh with the node's `get_mesh`; 0 = not used | not there |
+| `Mesh` field | Type | Meaning |
+|---|---|---|
+| `block_size_m` | `float` | Side of a block [m] |
+| `block_indices` | `Index3D[]` | Block number × `block_size_m` = its low corner |
+| `blocks` | `MeshBlock[]` | In the same order. A block replaces the old one with that number; without vertices it is deleted |
+| `clear` | `bool` | Throw away everything received so far first |
+| `seq` | `uint32` | + 1 per message. After a gap fetch the whole mesh with the node's `get_mesh`; 0 = not used |
 
 | `MeshBlock` field | Meaning |
 |---|---|
 | `vertices` | In `header.frame_id`, not relative to the block [m] |
 | `normals` | May be empty |
-| `colors` | 0–1. `a` says where the surface is from: 1.0 seen · 0.5 filled in · 0.9 loaded · 0.4 filled in, loaded (always 1 in the original) |
+| `colors` | 0–1. `a` says where the surface is from: 1.0 seen · 0.5 filled in · 0.9 loaded · 0.4 filled in, loaded |
 | `triangles` | Vertex numbers of this block, three each, counterclockwise from the front |
 
-`EsdfAndGradientsRequest` → `EsdfAndGradientsResponse` (`nvblox_msgs/srv/EsdfAndGradients`): the distance [m] from every cell in a box to the nearest surface, negative inside. The request has `update_esdf`, `visualize_esdf`, `use_aabb`, `frame_id`, `aabb_min_m`, `aabb_size_m` (the original can also clear boxes and spheres); the answer `origin_m`, `voxel_size_m`, `esdf_and_gradients` (`Float32MultiArray`, x · y · z, z fastest) and `success`. **Only inside one process**: it has no wire codec.
+`EsdfAndGradientsRequest` → `EsdfAndGradientsResponse` (`srf_msgs/srv/EsdfAndGradients`): the distance [m] from every cell in a box to the nearest surface, negative inside. The request has `update_esdf`, `visualize_esdf`, `use_aabb`, `frame_id`, `aabb_min_m`, `aabb_size_m` ; the answer `origin_m`, `voxel_size_m`, `esdf_and_gradients` (`Float32MultiArray`, x · y · z, z fastest) and `success`. **Only inside one process**: it has no wire codec.
 
 ## rcl_interfaces
 

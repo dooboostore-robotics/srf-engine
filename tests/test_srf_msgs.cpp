@@ -1,16 +1,16 @@
-// nvblox_msgs/Mesh: 블록으로 나누기, 와이어를 오가도 모양이 그대로인가 (좌표 16 비트 · 법선과 색 8 비트), 깨진 본문을 거절하는가
+// srf_msgs/Mesh: 블록으로 나누기, 와이어를 오가도 모양이 그대로인가 (좌표 16 비트 · 법선과 색 8 비트), 깨진 본문을 거절하는가
 #include <cmath>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
-#include "srf_engine/msgs/nvblox_msgs.hpp"
+#include "srf_engine/msgs/srf_msgs.hpp"
 #include "srf_engine/net/topic_codec.hpp"
 #include "test_framework.hpp"
 
 namespace {
-using srf_engine::msgs::nvblox_msgs::make_mesh;
-using srf_engine::msgs::nvblox_msgs::Mesh;
+using srf_engine::msgs::srf_msgs::make_mesh;
+using srf_engine::msgs::srf_msgs::Mesh;
 
 struct Grid {  // 2 cm 격자의 물결 면
   std::vector<std::array<float, 3>> vertices, normals;
@@ -39,7 +39,7 @@ std::shared_ptr<const Mesh> back(const std::vector<std::uint8_t>& bytes) { retur
 float apart(const srf_engine::msgs::Point32& a, const srf_engine::msgs::Point32& b) { return std::max({std::abs(a.x - b.x), std::abs(a.y - b.y), std::abs(a.z - b.z)}); }
 }  // namespace
 
-SRF_TEST(nvblox_mesh_splits_into_blocks_that_hold_every_triangle) {
+SRF_TEST(mesh_splits_into_blocks_that_hold_every_triangle) {
   const Grid grid(60);
   const Mesh mesh = make_mesh(grid.vertices, grid.normals, grid.colors, grid.triangles, 100, 0.24F, "map", 7.0);
   CHECK(mesh.clear);
@@ -76,7 +76,7 @@ SRF_TEST(nvblox_mesh_splits_into_blocks_that_hold_every_triangle) {
   }
 }
 
-SRF_TEST(nvblox_mesh_survives_the_wire) {
+SRF_TEST(mesh_survives_the_wire) {
   for (const std::uint32_t side : {60U, 300U}) {  // 300: 한 블록에 꼭짓점이 65536 을 넘는다 (번호 4 바이트)
     const Grid grid(side);
     Mesh mesh = make_mesh(grid.vertices, grid.normals, grid.colors, grid.triangles, 0, side == 60 ? 0.24F : 100.0F, "map", 7.0);
@@ -110,7 +110,7 @@ SRF_TEST(nvblox_mesh_survives_the_wire) {
   }
 }
 
-SRF_TEST(nvblox_mesh_rejects_a_broken_body) {
+SRF_TEST(mesh_rejects_a_broken_body) {
   const Grid grid(20);
   const auto bytes = bytes_of(make_mesh(grid.vertices, grid.normals, grid.colors, grid.triangles, 0, 0.24F, "map", 7.0));
   CHECK(back(bytes) != nullptr);

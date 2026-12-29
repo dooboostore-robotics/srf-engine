@@ -36,7 +36,7 @@ find_library(SODIUM_LIBRARY NAMES libsodium.a sodium HINTS /opt/homebrew/lib /us
 
 add_library(srf_engine STATIC
   src/cloud_io.cpp
-  src/nvblox_msgs.cpp
+  src/msgs/srf_msgs.cpp
   src/keyframe_cloud_io.cpp
   src/app_config.cpp
   src/config_file.cpp
@@ -148,7 +148,7 @@ if(SRF_BUILD_TESTS)
     tests/test_i18n.cpp
     tests/test_net.cpp
     tests/test_large_messages.cpp
-    tests/test_nvblox_msgs.cpp
+    tests/test_srf_msgs.cpp
     tests/test_pack.cpp
     tests/test_noise.cpp
     tests/test_encryption.cpp

@@ -1,6 +1,6 @@
 #include "srf_engine/net/topic_codec.hpp"
 #include "srf_engine/msgs/lifecycle_msgs.hpp"
-#include "srf_engine/msgs/nvblox_msgs.hpp"
+#include "srf_engine/msgs/srf_msgs.hpp"
 #include "srf_engine/parameter/parameter_event.hpp"
 
 #include <array>
@@ -141,14 +141,14 @@ void encode(Writer& w, const msgs::PointCloud2& message) {
 //   header · u32 seq · f32 block_size_m · u8 clear · u8 번호 바이트 수 (2 · 4) · u32 블록 수
 //   블록마다 (45 바이트): i32 x y z · u32 꼭짓점 수 · u32 삼각형 수 · u8 있는 것 (1 법선 · 2 색) · f32 가장 작은 자리 x y z · f32 크기 x y z
 //   그다음 모든 블록의 것을 값마다 모아서 (압축이 잘 되게): x 낮은 바이트들 · x 높은 바이트들 · y … · z … · 법선 x y z (i8) · 색 r g b a (u8) · 번호 (블록 안에서 앞 번호와의 차, 낮은 바이트들부터)
-void encode(Writer& w, const msgs::nvblox_msgs::Mesh& message) {
+void encode(Writer& w, const msgs::srf_msgs::Mesh& message) {
   encode(w, message.header);
   w.u32(message.seq);
   w.f32(message.block_size_m);
   w.u8(message.clear ? 1 : 0);
   const std::size_t blocks = std::min(message.blocks.size(), message.block_indices.size());
-  const auto has_normals = [](const msgs::nvblox_msgs::MeshBlock& b) { return b.normals.size() == b.vertices.size(); };
-  const auto has_colors = [](const msgs::nvblox_msgs::MeshBlock& b) { return b.colors.size() == b.vertices.size(); };
+  const auto has_normals = [](const msgs::srf_msgs::MeshBlock& b) { return b.normals.size() == b.vertices.size(); };
+  const auto has_colors = [](const msgs::srf_msgs::MeshBlock& b) { return b.colors.size() == b.vertices.size(); };
   std::size_t vertices = 0, normals = 0, colors = 0, indices = 0, most = 0;
   for (std::size_t b = 0; b < blocks; ++b) {
     const auto& block = message.blocks[b];
@@ -526,8 +526,8 @@ std::optional<msgs::PointCloud2> decode_point_cloud(Reader& r) {
   return r.ok() ? std::optional<msgs::PointCloud2>(std::move(message)) : std::nullopt;
 }
 
-std::optional<msgs::nvblox_msgs::Mesh> decode_mesh(Reader& r) {
-  msgs::nvblox_msgs::Mesh message;
+std::optional<msgs::srf_msgs::Mesh> decode_mesh(Reader& r) {
+  msgs::srf_msgs::Mesh message;
   message.header = decode_header(r);
   message.seq = r.u32();
   message.block_size_m = r.f32();
@@ -1165,7 +1165,7 @@ void json(std::string& o, const msgs::PointCloud2& m) {
   j.key("data") += json_bytes(m.data.size());
   jbool(j.key("is_dense"), m.is_dense);
 }
-void json(std::string& o, const msgs::nvblox_msgs::Mesh& m) {  // 크기만: 면의 바이트를 글로 풀지 않는다
+void json(std::string& o, const msgs::srf_msgs::Mesh& m) {  // 크기만: 면의 바이트를 글로 풀지 않는다
   std::size_t vertices = 0, triangles = 0;
   for (const auto& block : m.blocks) vertices += block.vertices.size(), triangles += block.triangles.size() / 3;
   JObject j(o);
@@ -1415,7 +1415,7 @@ struct Registry {
              entry<msgs::PointCloud2>(Kind::PointCloud, [](Reader& r) { return decode_point_cloud(r); }),
              entry<msgs::NavSatFix>(Kind::NavSatFix, [](Reader& r) { return decode_nav_sat_fix(r); }),
              entry<msgs::CameraInfo>(Kind::CameraInfo, [](Reader& r) { return decode_camera_info(r); }),
-             entry<msgs::nvblox_msgs::Mesh>(Kind::Mesh, [](Reader& r) { return decode_mesh(r); }),
+             entry<msgs::srf_msgs::Mesh>(Kind::Mesh, [](Reader& r) { return decode_mesh(r); }),
              entry<msgs::ServiceEvent>(Kind::ServiceEvent, [](Reader& r) { return decode_service_event(r); }),
              entry<msgs::lifecycle_msgs::TransitionEvent>(Kind::TransitionEvent, [](Reader& r) { return decode_transition_event(r); }),
          }) {

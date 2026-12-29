@@ -1,4 +1,4 @@
-#include "srf_engine/msgs/nvblox_msgs.hpp"
+#include "srf_engine/msgs/srf_msgs.hpp"
 #include "srf_engine/util/i18n/error.hpp"
 
 #include <cmath>
@@ -7,17 +7,17 @@
 #include <unordered_map>
 #include <utility>
 
-namespace srf_engine::msgs::nvblox_msgs {
+namespace srf_engine::msgs::srf_msgs {
 
 Mesh make_mesh(const std::vector<std::array<float, 3>>& vertices, const std::vector<std::array<float, 3>>& normals, const std::vector<std::array<std::uint8_t, 3>>& colors,
                const std::vector<std::array<std::uint32_t, 3>>& triangles, std::size_t filled, float block_size_m, const std::string& frame_id, double stamp, bool loaded) {
   const auto fits = [&](std::size_t n) { return n == 0 || n == vertices.size(); };
-  if (!(block_size_m > 0.0F) || !fits(normals.size()) || !fits(colors.size()) || filled > triangles.size()) throw i18n::ErrorOf<std::invalid_argument>("srf-engine.nvblox_msgs.make_mesh_the_array_lengths");
+  if (!(block_size_m > 0.0F) || !fits(normals.size()) || !fits(colors.size()) || filled > triangles.size()) throw i18n::ErrorOf<std::invalid_argument>("srf-engine.srf_msgs.make_mesh_the_array_lengths");
   std::map<std::array<std::int32_t, 3>, std::vector<std::uint32_t>> parts;  // 블록 → 삼각형 (번호 차례라 같은 메시는 같은 바이트가 된다)
   for (std::uint32_t t = 0; t < triangles.size(); ++t) {
     std::array<std::int32_t, 3> key{};
     for (const auto i : triangles[t])
-      if (i >= vertices.size()) throw i18n::ErrorOf<std::invalid_argument>("srf-engine.nvblox_msgs.make_mesh_a_triangle_points");
+      if (i >= vertices.size()) throw i18n::ErrorOf<std::invalid_argument>("srf-engine.srf_msgs.make_mesh_a_triangle_points");
     for (std::size_t k = 0; k < 3; ++k)
       key[k] = static_cast<std::int32_t>(std::floor((vertices[triangles[t][0]][k] + vertices[triangles[t][1]][k] + vertices[triangles[t][2]][k]) / (3.0F * block_size_m)));
     parts[key].push_back(t);
@@ -51,4 +51,4 @@ Mesh make_mesh(const std::vector<std::array<float, 3>>& vertices, const std::vec
   return mesh;
 }
 
-}  // namespace srf_engine::msgs::nvblox_msgs
+}  // namespace srf_engine::msgs::srf_msgs

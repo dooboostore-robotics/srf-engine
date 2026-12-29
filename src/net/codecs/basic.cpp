@@ -1,7 +1,7 @@
 #include "srf_engine/net/rpc_codec.hpp"
 
 #include "srf_engine/msgs.hpp"
-#include "srf_engine/msgs/nvblox_msgs.hpp"
+#include "srf_engine/msgs/srf_msgs.hpp"
 #include "srf_engine/net/topic_codec.hpp"
 
 namespace srf_engine::msgs::codec {
@@ -51,7 +51,7 @@ void register_basic_rpc_codecs() {
       });
 
   like_the_topic<msgs::MapMarkers>("srf_msgs/MapMarkers");      // 지도 마커·구역 (map_marker/upsert·set 요청)
-  like_the_topic<msgs::nvblox_msgs::Mesh>("nvblox_msgs/Mesh");  // 지금 쌓는 면 전체 (<노드>/get_mesh 의 답)
+  like_the_topic<msgs::srf_msgs::Mesh>("srf_msgs/Mesh");  // 지금 쌓는 면 전체 (<노드>/get_mesh 의 답)
 
   net::register_rpc_codec<msgs::SetBoolRequest>(
       "std_srvs/SetBool_Request",

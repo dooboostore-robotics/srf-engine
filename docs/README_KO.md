@@ -769,7 +769,7 @@ TF는 [srf-tf](https://github.com/dooboostore-robotics/srf-tf)에 있다: `srf_t
 
 [`math.hpp`](../include/srf_engine/math.hpp)의 `srf_engine::math`: `from_yaw`, `yaw_of`, `from_rpy`, `to_rpy`, `from_axis_angle`, `multiply`, `rotate`, `normalize`, `conjugate`, `compose(outer, inner)`, `inverse`, `apply(t, point)`, `slerp`, `interpolate`, `kIdentity`.
 
-토픽 이름 상수(`msgs.hpp`): `JOINT_STATES_TOPIC_NAME` (`joint_states`), `ROBOT_DESCRIPTION_TOPIC_NAME` (`robot_description`), `POINTS_TOPIC_NAME` (`points`: 지금 보이는 점, 센서 좌표계의 `PointCloud2`, 로봇 자신의 몸은 뺀 것), `MAP_SURFACE_TOPIC_NAME` (`map_surface`: 쌓아 온 3D 지도 표면, `map` 좌표계), `MAP_SURFACE_LOADED_TOPIC_NAME` (`map_surface_loaded`: 불러온 지도의 3D 표면, latched, `map` 좌표계. 내리면 빈 것), `MAP_MESH_LOADED_TOPIC_NAME` (`map_mesh_loaded`: 그 면들, `nvblox_msgs/Mesh`), `MAP_SPLATS_LOADED_TOPIC_NAME` (`map_splats_loaded`: 그 가우시안 스플랫, `PointCloud2`), `MAP_PATH_TOPIC_NAME` (`map_path`: SLAM의 루프 닫기로 고친 자세들의 latched `Path`, `map` 좌표계, 저마다 자기 시각), `DIAGNOSTICS_TOPIC_NAME`, `DIAGNOSTICS_AGG_TOPIC_NAME`, `DIAGNOSTICS_TOPLEVEL_STATE_TOPIC_NAME`. 엔진은 이름만 정하고, 이것을 내는 노드는 다른 저장소에 있다. `TF_TOPIC_NAME`과 `TF_STATIC_TOPIC_NAME`은 srf-tf에 있다.
+토픽 이름 상수(`msgs.hpp`): `JOINT_STATES_TOPIC_NAME` (`joint_states`), `ROBOT_DESCRIPTION_TOPIC_NAME` (`robot_description`), `POINTS_TOPIC_NAME` (`points`: 지금 보이는 점, 센서 좌표계의 `PointCloud2`, 로봇 자신의 몸은 뺀 것), `MAP_SURFACE_TOPIC_NAME` (`map_surface`: 쌓아 온 3D 지도 표면, `map` 좌표계), `MAP_SURFACE_LOADED_TOPIC_NAME` (`map_surface_loaded`: 불러온 지도의 3D 표면, latched, `map` 좌표계. 내리면 빈 것), `MAP_MESH_LOADED_TOPIC_NAME` (`map_mesh_loaded`: 그 면들, `srf_msgs/Mesh`), `MAP_SPLATS_LOADED_TOPIC_NAME` (`map_splats_loaded`: 그 가우시안 스플랫, `PointCloud2`), `MAP_PATH_TOPIC_NAME` (`map_path`: SLAM의 루프 닫기로 고친 자세들의 latched `Path`, `map` 좌표계, 저마다 자기 시각), `DIAGNOSTICS_TOPIC_NAME`, `DIAGNOSTICS_AGG_TOPIC_NAME`, `DIAGNOSTICS_TOPLEVEL_STATE_TOPIC_NAME`. 엔진은 이름만 정하고, 이것을 내는 노드는 다른 저장소에 있다. `TF_TOPIC_NAME`과 `TF_STATIC_TOPIC_NAME`은 srf-tf에 있다.
 
 ---
 
@@ -802,7 +802,7 @@ SRF 메시지는 ROS 메시지와 **이름과 필드가 같은** 평범한 C++ �
 | nav_msgs | `Odometry`, `Path`, `OccupancyGrid`, `MapMetaData` |
 | sensor_msgs | `LaserScan`, `JointState`, `Imu`, `Image` (`jpeg`, `rgb8`, `bgr8`, `16UC1`), `CameraInfo` (`RegionOfInterest` 포함), `PointCloud2` (`PointField` 포함), `NavSatFix` (`NavSatStatus` 포함. 고도 NaN = 모름) |
 | tf2_msgs | `TFMessage` |
-| nvblox_msgs | `Mesh`, `MeshBlock`, `Index3D` ([`msgs/nvblox_msgs.hpp`](../include/srf_engine/msgs/nvblox_msgs.hpp)): 색이 있는 삼각형 메시를 블록으로 나눠, 바뀐 블록만 보낸다. `make_mesh`가 메시 전체를 나눠 준다. `seq`와 색의 alpha가 뜻하는 것은 원본에 더한 것이다. `EsdfAndGradientsRequest` · `EsdfAndGradientsResponse` (서비스 `EsdfAndGradients`, 지우기 필드 없음)는 네트워크용 codec이 없다: 한 프로세스 안에서만. 네트워크에서는 위치가 블록 안에서 축마다 16비트, 법선과 색이 8비트다 |
+| srf_msgs | `Mesh`, `MeshBlock`, `Index3D` ([`msgs/srf_msgs.hpp`](../include/srf_engine/msgs/srf_msgs.hpp)): 색이 있는 삼각형 메시를 블록으로 나눠, 바뀐 블록만 보낸다. `make_mesh`가 메시 전체를 나눠 준다. `seq`는 메시지를 세고, 색의 alpha는 그 면이 어디서 왔는지를 말한다. `EsdfAndGradientsRequest` · `EsdfAndGradientsResponse` (서비스 `EsdfAndGradients`, 지우기 필드 없음)는 네트워크용 codec이 없다: 한 프로세스 안에서만. 네트워크에서는 위치가 블록 안에서 축마다 16비트, 법선과 색이 8비트다 |
 | diagnostic_msgs | `DiagnosticArray`, `DiagnosticStatus`, `KeyValue` |
 | rcl_interfaces | `Log`, 파라미터 서비스 메시지 ([`msgs/rcl_interfaces.hpp`](../include/srf_engine/msgs/rcl_interfaces.hpp)) |
 | std_srvs | `SetBoolRequest/Response`, `TriggerRequest/Response` |

@@ -69,7 +69,7 @@ classDiagram
 | 4 | `LaserScan` | 12 | `PoseStamped` | 21 | `PointCloud2` |
 | 5 | `Imu` | 13 | `PoseWithCovarianceStamped` | 22 | `NavSatFix` |
 | 6 | `Odometry` | 14 | `Empty` | 23 | `CameraInfo` |
-| 7 | `JointState` | 15 | `Bool` | 24 | `nvblox_msgs::Mesh` |
+| 7 | `JointState` | 15 | `Bool` | 24 | `srf_msgs::Mesh` |
 | 8 | `OccupancyGrid` | 17 | `Image` | 64–255 | 내가 만든 타입 ([방법](README_KO.md#타입-이름-message_type_name)) |
 
 16은 서비스와 액션 프레임의 표시다. 그 밖의 타입은 한 프로세스 안에서만 토픽으로 쓸 수 있다. 네트워크를 건너는 서비스와 액션은 [파라미터 서비스](#rcl_interfaces), `SetBool`, `Trigger`, [controller manager 서비스](#controller_manager_msgs), `follow_joint_trajectory`다. `String`, `Bool`, `Empty`, `MapMarkers`, `Mesh`는 서비스의 요청이나 응답으로도 쓸 수 있다.
@@ -127,26 +127,24 @@ classDiagram
 
 뜻이 정해진 zone 종류: `keepout`과 `speed` (속성 `speed_limit` [m/s]).
 
-## nvblox_msgs
+`Mesh` 와 `EsdfAndGradients` 는 [`msgs/srf_msgs.hpp`](../include/srf_engine/msgs/srf_msgs.hpp) (namespace `msgs::srf_msgs`) 에 있다: 색 있는 면을 블록으로, 바뀐 블록만.
 
-[`msgs/nvblox_msgs.hpp`](../include/srf_engine/msgs/nvblox_msgs.hpp), `isaac_ros_nvblox`를 따른다.
-
-| `Mesh` 필드 | 타입 | 뜻 | 원본에서는 |
-|---|---|---|---|
-| `block_size_m` | `float` | 블록 한 변 [m] | 같다 |
-| `block_indices` | `Index3D[]` | 블록 번호 × `block_size_m` = 가장 낮은 모서리 | 같다 |
-| `blocks` | `MeshBlock[]` | 같은 차례. 블록이 오면 같은 번호의 옛 블록을 바꾼다. 꼭짓점이 없으면 지운다 | 같다 |
-| `clear` | `bool` | 지금까지 받은 것을 먼저 모두 버린다 | 같다 |
-| `seq` | `uint32` | 메시지마다 + 1. 번호가 비면 노드의 `get_mesh`로 전체를 다시 받는다. 0 = 쓰지 않음 | 없다 |
+| `Mesh` 필드 | 타입 | 뜻 |
+|---|---|---|
+| `block_size_m` | `float` | 블록 한 변 [m] |
+| `block_indices` | `Index3D[]` | 블록 번호 × `block_size_m` = 가장 낮은 모서리 |
+| `blocks` | `MeshBlock[]` | 같은 차례. 블록이 오면 같은 번호의 옛 블록을 바꾼다. 꼭짓점이 없으면 지운다 |
+| `clear` | `bool` | 지금까지 받은 것을 먼저 모두 버린다 |
+| `seq` | `uint32` | 메시지마다 + 1. 번호가 비면 노드의 `get_mesh`로 전체를 다시 받는다. 0 = 쓰지 않음 |
 
 | `MeshBlock` 필드 | 뜻 |
 |---|---|
 | `vertices` | 블록 기준이 아니라 `header.frame_id` 기준 [m] |
 | `normals` | 비어 있을 수 있다 |
-| `colors` | 0–1. `a`는 표면이 어디서 왔는지를 말한다: 1.0 봤다 · 0.5 채웠다 · 0.9 불러왔다 · 0.4 채운 것을 불러왔다 (원본에서는 늘 1) |
+| `colors` | 0–1. `a`는 표면이 어디서 왔는지를 말한다: 1.0 봤다 · 0.5 채웠다 · 0.9 불러왔다 · 0.4 채운 것을 불러왔다 |
 | `triangles` | 이 블록의 꼭짓점 번호, 세 개씩, 앞에서 보아 시계 반대 방향 |
 
-`EsdfAndGradientsRequest` → `EsdfAndGradientsResponse` (`nvblox_msgs/srv/EsdfAndGradients`): 상자 안의 모든 칸에서 가장 가까운 표면까지의 거리 [m]이고, 물체 안쪽은 음수다. 요청에는 `update_esdf`, `visualize_esdf`, `use_aabb`, `frame_id`, `aabb_min_m`, `aabb_size_m`이 있고(원본은 상자와 공 모양을 지울 수도 있다), 응답에는 `origin_m`, `voxel_size_m`, `esdf_and_gradients`(`Float32MultiArray`, x · y · z, z가 가장 빨리 바뀐다), `success`가 있다. **한 프로세스 안에서만** 된다: 네트워크용 codec이 없다.
+`EsdfAndGradientsRequest` → `EsdfAndGradientsResponse` (`srf_msgs/srv/EsdfAndGradients`): 상자 안의 모든 칸에서 가장 가까운 표면까지의 거리 [m]이고, 물체 안쪽은 음수다. 요청에는 `update_esdf`, `visualize_esdf`, `use_aabb`, `frame_id`, `aabb_min_m`, `aabb_size_m`이 있고, 응답에는 `origin_m`, `voxel_size_m`, `esdf_and_gradients`(`Float32MultiArray`, x · y · z, z가 가장 빨리 바뀐다), `success`가 있다. **한 프로세스 안에서만** 된다: 네트워크용 codec이 없다.
 
 ## rcl_interfaces
 

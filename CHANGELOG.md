@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Breaking
 
+- `nvblox_msgs` is `srf_msgs`: `msgs::srf_msgs::Mesh`, `EsdfAndGradientsRequest` and `EsdfAndGradientsResponse` in `srf_engine/msgs/srf_msgs.hpp`, on the wire `srf_msgs/Mesh`. It has fields of our own and never was the message of isaac_ros_nvblox. `Float32MultiArray` is in `msgs.hpp`. Recordings with the old name still play.
 - One header per class. `topic.hpp`, `service.hpp`, `action.hpp`, `action_types.hpp`, `parameter.hpp`, `executor.hpp`, `time/time.hpp`, `net/origin.hpp` and `util/i18n.hpp` are gone: include the class you use, for example `srf_engine/action/action_client.hpp`, `srf_engine/action/action_server.hpp`, `srf_engine/time/simulated_time_source.hpp`, `srf_engine/util/i18n/text.hpp`. `srf_engine/node.hpp` and `srf_engine/context.hpp` still bring what they need, so most nodes need no other line. Names and behavior are the same.
 - `Context::devices()` runs sensors and controls: `device::DeviceManager` takes the place of `sensor::SensorManager` (`Context::sensors()`) and of `srf_control::ControlManager`. `sensor::Sensor` is `device::Sensor`, and `Control`, `StateInterface`, `CommandInterface` and `ControlRegistry` of srf-control are here now, in `srf_engine/device/`, one file for each class. A `Control` has `start()` and `stop()` like every `Device` (were `on_init`, `on_activate`, `on_deactivate`).
 - Peer protocol 19: Apps of an older version do not attach, so install all machines together.
@@ -40,7 +41,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `Node::create_wall_timer` (as in ROS 2): a timer that goes on while a simulated or replayed clock stands still.
 - `AppConfig` lists settings files (`configs`) and URDF packages (`packages`, `Context::Options::packages`, `resolve_package_uri`); `load_parameters(path)` / `to_parameters(json)` turn a file into the parameters of a node. A yaml file can inherit with `extends`.
 - `compute/opencl_device.hpp`: picks the GPU for heavy computation (cuda → gpu → mps), built in when CMake finds OpenCL (`SRF_ENGINE_HAS_OPENCL`).
-- `nvblox_msgs::EsdfAndGradientsRequest` / `EsdfAndGradientsResponse`: distances to the nearest surface in a box. One process only, no wire codec.
+- `srf_msgs::EsdfAndGradientsRequest` / `EsdfAndGradientsResponse`: distances to the nearest surface in a box. One process only, no wire codec.
 - `Context::Options::artifacts_directory`: one folder per App for the files it keeps. `srf_engine::Random`: seeded random values that repeat.
 - `ActionClient::cancel_all_goals()`, `ActionServer` with several `workers`, `add_viewpoints` / `read_viewpoints` (where each point of a merged cloud was seen from), `read_ply_faces` and `PlyMesh::fill`.
 
@@ -57,7 +58,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Confirmed connections are encrypted (`encrypt`, on by default; both sides must agree). `srf/apps/<id>` tells it per link (`encrypted`). **New dependency: libsodium** (`libsodium-dev`, `brew install libsodium`), linked statically where possible.
 - Each server has its own public key: `add_server(host, port, public_key)`. `AppConfig` reads a `network` section with `security`, `secret_key_file`, `clients`, `servers`, `apps` and `encrypt`; an unknown key there is an error.
 - `Publisher::get_subscription_count()`: subscriptions in this App plus the other Apps that subscribe, so a node can skip costly work nobody receives.
-- `nvblox_msgs::Mesh` (a colored mesh in blocks, as in isaac_ros_nvblox, plus `seq`), a wire topic type (Kind 24) that services can answer with too, and `nvblox_msgs::make_mesh`, which splits a whole mesh into blocks. `msgs::Point32`, `msgs::ColorRGBA`.
+- `srf_msgs::Mesh` (a colored mesh in blocks), a wire topic type (Kind 24) that services can answer with too, and `srf_msgs::make_mesh`, which splits a whole mesh into blocks. `msgs::Point32`, `msgs::ColorRGBA`.
 - `msgs::CameraInfo` and `msgs::RegionOfInterest` (`sensor_msgs`, fields as in ROS 2), a wire topic type (Kind 23).
 - `msgs::NavSatFix` and `msgs::NavSatStatus` (`sensor_msgs`, fields and constants as in ROS 2), a wire topic type (Kind 22). An unknown altitude is NaN, and `null` in JSON.
 - `GoalStatus::Unknown`: a client waiting for an action result is released when the App that took the goal is no longer reachable, instead of waiting forever; send a new goal after the reconnect. `SendGoalResponse` carries the server's App id. `TopicRegistry::on_origin_gone` tells when an App is gone.
