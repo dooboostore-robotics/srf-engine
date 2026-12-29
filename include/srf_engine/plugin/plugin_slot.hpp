@@ -11,7 +11,6 @@
 #include "srf_engine/msgs.hpp"
 #include "srf_engine/node.hpp"
 #include "srf_engine/plugin/plugin_registry.hpp"
-#include "srf_engine/util/i18n.hpp"
 #include "srf_engine/util/json.hpp"
 
 namespace srf_engine {

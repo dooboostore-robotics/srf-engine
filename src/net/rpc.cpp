@@ -1,4 +1,5 @@
 #include "srf_engine/net/rpc.hpp"
+#include "srf_engine/net/rpc_codec.hpp"
 
 #include <cstring>
 #include <map>

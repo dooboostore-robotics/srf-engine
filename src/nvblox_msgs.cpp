@@ -1,5 +1,5 @@
 #include "srf_engine/msgs/nvblox_msgs.hpp"
-#include "srf_engine/util/i18n.hpp"
+#include "srf_engine/util/i18n/error.hpp"
 
 #include <cmath>
 #include <map>

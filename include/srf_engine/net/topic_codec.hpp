@@ -9,9 +9,10 @@
 #include <vector>
 
 #include "srf_engine/net/net_protocol.hpp"
-#include "srf_engine/net/rpc_codec.hpp"
+#include "srf_engine/net/rpc_reader.hpp"
+#include "srf_engine/net/rpc_writer.hpp"
+#include "srf_engine/topic/topic_registry.hpp"
 #include "srf_engine/qos.hpp"
-#include "srf_engine/topic.hpp"
 
 namespace srf_engine::net {
 

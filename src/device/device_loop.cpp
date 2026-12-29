@@ -8,7 +8,7 @@
 
 #include "srf_engine/device/control.hpp"
 #include "srf_engine/log/log.hpp"
-#include "srf_engine/time/time.hpp"
+#include "srf_engine/time/time_source.hpp"
 
 namespace srf_engine::device {
 

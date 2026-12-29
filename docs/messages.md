@@ -159,7 +159,7 @@ Zone kinds with a meaning: `keepout` and `speed` (property `speed_limit` [m/s]).
 | `SetParametersResponse` | `results[]` of `successful`, `reason` | used for `set_parameters_atomically` too: one result per parameter |
 | `ListParametersResponse` | `result[]`: names | no prefixes |
 
-`ParameterEvent` ([`parameter.hpp`](../include/srf_engine/parameter.hpp), topic `parameter_events`) holds one change: `node`, `name`, `declared` (`true` = declared, `false` = changed), `old_value`, `new_value`. ROS 2 sends lists of new, changed and deleted parameters.
+`ParameterEvent` ([`parameter/parameter_event.hpp`](../include/srf_engine/parameter/parameter_event.hpp), topic `parameter_events`) holds one change: `node`, `name`, `declared` (`true` = declared, `false` = changed), `old_value`, `new_value`. ROS 2 sends lists of new, changed and deleted parameters.
 
 ## control_msgs
 
@@ -187,7 +187,7 @@ Zone kinds with a meaning: `keepout` and `speed` (property `speed_limit` [m/s]).
 
 ## Actions
 
-An action is two services and a topic, [`action_types.hpp`](../include/srf_engine/action_types.hpp). Goal, feedback and result are your own types.
+An action is two services and a topic, [`action/action_types.hpp`](../include/srf_engine/action/action_types.hpp). Goal, feedback and result are your own types.
 
 | Type | Fields | On |
 |---|---|---|

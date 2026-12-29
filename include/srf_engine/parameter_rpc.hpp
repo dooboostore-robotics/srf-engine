@@ -5,7 +5,7 @@
 #include <cstdint>
 
 #include "srf_engine/msgs/rcl_interfaces.hpp"
-#include "srf_engine/parameter.hpp"
+#include "srf_engine/parameter/param_value.hpp"
 
 namespace srf_engine {
 

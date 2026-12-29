@@ -10,7 +10,8 @@
 #include "srf_engine/msgs.hpp"
 #include "srf_engine/msgs/control_msgs.hpp"
 #include "srf_engine/msgs/rcl_interfaces.hpp"
-#include "srf_engine/net/rpc_codec.hpp"
+#include "srf_engine/net/rpc_reader.hpp"
+#include "srf_engine/net/rpc_writer.hpp"
 
 namespace srf_engine::msgs::codec {
 

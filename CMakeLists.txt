@@ -41,7 +41,8 @@ add_library(srf_engine STATIC
   src/app_config.cpp
   src/config_file.cpp
   src/context.cpp
-  src/executor.cpp
+  src/executor/executor.cpp
+  src/executor/strand.cpp
   src/app.cpp
   src/log/log.cpp
   src/net/topic_codec.cpp
@@ -61,12 +62,22 @@ add_library(srf_engine STATIC
   src/net/codecs/actions.cpp
   src/node.cpp
   src/math.cpp
-  src/parameter.cpp
+  src/parameter/param_value.cpp
+  src/parameter/parameter_manager.cpp
   src/parameter_rpc.cpp
-  src/service.cpp
-  src/time/time.cpp
+  src/service/service_base.cpp
+  src/service/service_call.cpp
+  src/service/service_server.cpp
+  src/service/service_event_call.cpp
+  src/service/service_registry.cpp
+  src/time/system_time_source.cpp
+  src/time/simulated_time_source.cpp
   src/time/timer.cpp
-  src/topic.cpp
+  src/topic/subscription_stats.cpp
+  src/topic/delivery.cpp
+  src/topic/deadline_watch.cpp
+  src/topic/subscription_base.cpp
+  src/topic/topic_registry.cpp
   src/urdf.cpp
   src/util/args.cpp
   src/util/base64.cpp

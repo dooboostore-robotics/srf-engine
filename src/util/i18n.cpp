@@ -1,4 +1,9 @@
-#include "srf_engine/util/i18n.hpp"
+#include "srf_engine/util/i18n/error.hpp"
+#include "srf_engine/util/i18n/in_language.hpp"
+#include "srf_engine/util/i18n/language.hpp"
+#include "srf_engine/util/i18n/local_text.hpp"
+#include "srf_engine/util/i18n/table.hpp"
+#include "srf_engine/util/i18n/text.hpp"
 
 #include <algorithm>
 #include <atomic>

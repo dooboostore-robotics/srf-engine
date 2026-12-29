@@ -15,7 +15,8 @@
 
 #include "noise.hpp"
 #include "srf_engine/net/net_peer.hpp"
-#include "srf_engine/net/rpc_codec.hpp"
+#include "srf_engine/net/rpc_reader.hpp"
+#include "srf_engine/net/rpc_writer.hpp"
 #include "srf_engine/util/hash.hpp"
 
 namespace srf_engine::net {

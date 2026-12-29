@@ -9,7 +9,7 @@
 
 #include "srf_engine/context.hpp"
 #include "srf_engine/node.hpp"
-#include "srf_engine/time/time.hpp"
+#include "srf_engine/time/simulated_time_source.hpp"
 #include "test_framework.hpp"
 
 using namespace std::chrono_literals;

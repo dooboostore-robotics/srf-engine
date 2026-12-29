@@ -4,7 +4,8 @@
 
 #include "srf_engine/context.hpp"
 #include "srf_engine/node.hpp"
-#include "srf_engine/util/i18n.hpp"
+#include "srf_engine/util/i18n/in_language.hpp"
+#include "srf_engine/util/i18n/table.hpp"
 #include "srf_engine/util/yaml.hpp"
 #include "test_framework.hpp"
 

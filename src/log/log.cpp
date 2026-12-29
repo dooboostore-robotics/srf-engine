@@ -1,5 +1,5 @@
 #include "srf_engine/log/log.hpp"
-#include "srf_engine/util/i18n.hpp"
+#include "srf_engine/util/i18n/text.hpp"
 
 #include <algorithm>
 #include <cctype>

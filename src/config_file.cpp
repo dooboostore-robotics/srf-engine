@@ -5,7 +5,6 @@
 #include <filesystem>
 #include <functional>
 
-#include "srf_engine/util/i18n.hpp"
 #include "srf_engine/util/strings.hpp"
 #include "srf_engine/util/yaml.hpp"
 

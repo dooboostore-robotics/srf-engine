@@ -7,7 +7,7 @@
 #include <vector>
 
 #include "srf_engine/net/net_peer.hpp"
-#include "srf_engine/parameter.hpp"
+#include "srf_engine/parameter/param_value.hpp"
 #include "srf_engine/util/json.hpp"
 #include "srf_engine/util/yaml.hpp"
 

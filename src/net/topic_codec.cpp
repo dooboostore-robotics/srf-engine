@@ -1,7 +1,6 @@
 #include "srf_engine/net/topic_codec.hpp"
 #include "srf_engine/msgs/nvblox_msgs.hpp"
-#include "srf_engine/parameter.hpp"
-#include "srf_engine/util/i18n.hpp"
+#include "srf_engine/parameter/parameter_event.hpp"
 
 #include <array>
 #include <charconv>

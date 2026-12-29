@@ -53,12 +53,12 @@ flowchart TB
 | Context | Bundles the executor, topics, services, timers, parameters and time. Every node belongs to exactly one Context | [`context.hpp`](../include/srf_engine/context.hpp) |
 | App | Creates the Context, creates and owns the nodes, cleans up on destruction | [`app.hpp`](../include/srf_engine/app.hpp) |
 | Node | Base class you derive from. Creates subscriptions, publishers, timers, services and parameters | [`node.hpp`](../include/srf_engine/node.hpp) |
-| Topic / QoS | Named message channel. Shares a `shared_ptr<const T>` with no copies | [`topic.hpp`](../include/srf_engine/topic.hpp), [`qos.hpp`](../include/srf_engine/qos.hpp) |
-| Executor / Strand | Shared worker pool + one serial queue per node | [`executor.hpp`](../include/srf_engine/executor.hpp) |
-| Timer / TimeSource | Periodic callbacks, real and simulated time | [`time/timer.hpp`](../include/srf_engine/time/timer.hpp), [`time/time.hpp`](../include/srf_engine/time/time.hpp) |
-| Parameter | Declared settings, validators, change callbacks, remote services | [`parameter.hpp`](../include/srf_engine/parameter.hpp) |
-| Service | Synchronous request-response | [`service.hpp`](../include/srf_engine/service.hpp) |
-| Action | Long-running task with Goal / Feedback / Result | [`action.hpp`](../include/srf_engine/action.hpp) |
+| Topic / QoS | Named message channel. Shares a `shared_ptr<const T>` with no copies | [`topic/`](../include/srf_engine/topic), [`qos.hpp`](../include/srf_engine/qos.hpp) |
+| Executor / Strand | Shared worker pool + one serial queue per node | [`executor/`](../include/srf_engine/executor) |
+| Timer / TimeSource | Periodic callbacks, real and simulated time | [`time/`](../include/srf_engine/time) |
+| Parameter | Declared settings, validators, change callbacks, remote services | [`parameter/`](../include/srf_engine/parameter) |
+| Service | Synchronous request-response | [`service/`](../include/srf_engine/service) |
+| Action | Long-running task with Goal / Feedback / Result | [`action/`](../include/srf_engine/action) |
 | TF | Coordinate frame tree and transform history (lives in srf-tf, not in this library) | [srf-tf](https://github.com/dooboostore-robotics/srf-tf) |
 
 ---
@@ -687,7 +687,8 @@ sequenceDiagram
 Like ROS 2 actions, these are long-running tasks with **Goal (what) → Feedback (progress) → Result (outcome)**. They can be canceled.
 
 ```cpp
-#include "srf_engine/action.hpp"
+#include "srf_engine/action/action_client.hpp"
+#include "srf_engine/action/action_server.hpp"
 using Goal = srf_engine::msgs::String; using Feedback = srf_engine::msgs::String; using Result = srf_engine::msgs::String;
 
 // Server

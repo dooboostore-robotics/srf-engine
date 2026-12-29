@@ -9,13 +9,10 @@
 #include <string>
 #include <vector>
 
-#include "srf_engine/executor.hpp"
+#include "srf_engine/parameter/parameter_manager.hpp"
+#include "srf_engine/service/service_registry.hpp"
+#include "srf_engine/topic/topic_registry.hpp"
 #include "srf_engine/net/net_peer.hpp"
-#include "srf_engine/parameter.hpp"
-#include "srf_engine/service.hpp"
-#include "srf_engine/time/time.hpp"
-#include "srf_engine/time/timer.hpp"
-#include "srf_engine/topic.hpp"
 
 namespace srf_engine {
 namespace device {

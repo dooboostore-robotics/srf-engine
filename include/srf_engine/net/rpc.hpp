@@ -17,8 +17,7 @@
 #include <typeindex>
 #include <vector>
 
-#include "srf_engine/action_types.hpp"
-#include "srf_engine/net/rpc_codec.hpp"
+#include "srf_engine/action/action_types.hpp"
 
 namespace srf_engine::net {
 

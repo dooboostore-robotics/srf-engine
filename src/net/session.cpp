@@ -6,8 +6,9 @@
 #include <stdexcept>
 #include <utility>
 
-#include "srf_engine/net/origin.hpp"
-#include "srf_engine/util/i18n.hpp"
+#include "srf_engine/net/origin_state.hpp"
+#include "srf_engine/net/received.hpp"
+#include "srf_engine/util/i18n/error.hpp"
 
 namespace srf_engine::net {
 

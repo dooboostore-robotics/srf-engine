@@ -12,7 +12,6 @@
 #include <utility>
 
 #include "srf_engine/msgs.hpp"
-#include "srf_engine/util/i18n.hpp"
 
 namespace srf_engine {
 

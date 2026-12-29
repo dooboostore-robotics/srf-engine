@@ -16,7 +16,6 @@
 
 #include "srf_engine/app.hpp"
 #include "srf_engine/nodes/app_node.hpp"
-#include "srf_engine/net/origin.hpp"
 #include "srf_engine/util/json.hpp"
 #include "test_console.hpp"
 #include "test_framework.hpp"

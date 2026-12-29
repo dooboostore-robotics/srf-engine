@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "srf_engine/device/device_manager.hpp"
+#include "srf_engine/time/time_source.hpp"
 
 namespace srf_engine::device {
 

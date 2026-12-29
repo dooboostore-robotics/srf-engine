@@ -3,7 +3,8 @@
 #include <string>
 #include <vector>
 
-#include "srf_engine/topic.hpp"
+#include "srf_engine/net/app_filter.hpp"
+#include "srf_engine/topic/topic_endpoint.hpp"
 #include "srf_engine/util/json.hpp"
 
 namespace srf_engine {

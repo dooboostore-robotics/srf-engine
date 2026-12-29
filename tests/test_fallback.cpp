@@ -8,7 +8,6 @@
 
 #include "srf_engine/app.hpp"
 #include "srf_engine/net/net_peer.hpp"
-#include "srf_engine/net/origin.hpp"
 #include "srf_engine/util/json.hpp"
 #include "test_framework.hpp"
 #include "test_keys.hpp"

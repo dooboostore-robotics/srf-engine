@@ -852,7 +852,7 @@ Every App has a name and an id:
 
 Every hello carries `name=` and `id=`; a hello without a non-zero `id=` is rejected.
 
-- **Inside a subscription callback, a service handler or an action's execute**, `srf_engine::net::message_origin()` (`srf_engine/net/origin.hpp`) returns the sender as `{id, name, node, node_class, node_id}`:
+- **Inside a subscription callback, a service handler or an action's execute**, `srf_engine::net::message_origin()` (`srf_engine/net/message_origin.hpp`) returns the sender as `{id, name, node, node_class, node_id}`:
   - `id == 0` (`!remote()`): the message was published or the call was made inside this App.
   - The name is known for Apps reached through a relay too (`__apps`). It is empty for an App never heard of.
   - `node` and `node_class`: the node that published the topic message and its C++ class with namespaces (`srf_mux::TwistMuxNode`, the form of `plugin_name` in ROS 2), also for messages of this App and through relays. In a service handler `node` is the node that called, of this App or another, and `node_class` is empty; in an action's execute it is the node that sent the goal. Both are empty for messages published or calls made without a node.

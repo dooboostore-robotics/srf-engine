@@ -4,9 +4,8 @@
 #include <cstdint>
 #include <vector>
 
-#include "srf_engine/action_types.hpp"
-#include "srf_engine/msgs/control_msgs.hpp"
 #include "srf_engine/net/rpc_codec.hpp"
+#include "srf_engine/msgs/control_msgs.hpp"
 
 #include "codec_util.hpp"
 

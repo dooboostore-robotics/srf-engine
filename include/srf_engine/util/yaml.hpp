@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "srf_engine/util/json.hpp"
-#include "srf_engine/util/i18n.hpp"
+#include "srf_engine/util/i18n/error.hpp"
 #include "srf_engine/util/strings.hpp"
 
 namespace srf_engine::yaml {

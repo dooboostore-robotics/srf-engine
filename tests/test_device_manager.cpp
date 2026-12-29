@@ -11,6 +11,7 @@
 #include "srf_engine/device/control.hpp"
 #include "srf_engine/device/device_manager.hpp"
 #include "srf_engine/device/sensor.hpp"
+#include "srf_engine/time/simulated_time_source.hpp"
 
 #include "test_framework.hpp"
 

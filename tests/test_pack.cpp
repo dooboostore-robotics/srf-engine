@@ -18,7 +18,6 @@
 
 #include "../src/net/pack.hpp"
 #include "srf_engine/context.hpp"
-#include "srf_engine/net/rpc_codec.hpp"
 #include "srf_engine/net/topic_codec.hpp"
 #include "srf_engine/util/json.hpp"
 #include "test_framework.hpp"

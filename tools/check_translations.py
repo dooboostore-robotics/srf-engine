@@ -75,7 +75,7 @@ def sources(repo):
         parts = path.relative_to(repo).parts
         if parts[0] == "bench" or any(p in SKIP or p.startswith("build") for p in parts):
             continue
-        if path.suffix in (".cpp", ".hpp", ".mm") and path.name not in ("i18n.hpp", "i18n.cpp"):
+        if path.suffix in (".cpp", ".hpp", ".mm") and path.name != "i18n.cpp" and path.parent.name != "i18n":
             yield path, COMMENT.sub(lambda m: " " if m[0][0] == "/" else m[0], path.read_text(encoding="utf-8")).replace(WIRE, "")
         elif path.suffix in (".js", ".ts") and path.name != "i18n.ts" and ("www" in parts or parts[:4] == ("src", "web", "front", "src") or parts[:2] == ("viz", "web")):
             yield path, JS_COMMENT.sub(lambda m: " " if m[0][0] == "/" else re.sub(r"/\*[^\n]*?\*/" + (r"|//[^\n]*" if "gl_" in m[0] else ""), "", m[0]) if m[0][0] == "`" else m[0], path.read_text(encoding="utf-8")).replace(WIRE, "")

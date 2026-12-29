@@ -1,0 +1,188 @@
+#include "srf_engine/topic/subscription_base.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <utility>
+
+#include "srf_engine/executor/executor.hpp"
+#include "srf_engine/executor/strand.hpp"
+#include "srf_engine/log/log.hpp"
+#include "srf_engine/net/message_origin.hpp"
+#include "srf_engine/net/node_name.hpp"
+#include "srf_engine/qos.hpp"
+#include "srf_engine/topic/channel_base.hpp"
+#include "srf_engine/topic/deadline_missed.hpp"
+#include "srf_engine/topic/deadline_watch.hpp"
+#include "srf_engine/topic/delivery.hpp"
+#include "srf_engine/topic/subscription_stats.hpp"
+#include "srf_engine/topic/topic_state.hpp"
+#include "srf_engine/util/i18n/error.hpp"
+
+namespace srf_engine::detail {
+
+SubscriptionBase::SubscriptionBase(std::string topic, QoS qos, Executor& executor, std::shared_ptr<Strand> strand,
+                                   const std::shared_ptr<TopicState>& state, std::weak_ptr<ChannelBase> channel)
+    : topic_(std::move(topic)),
+      qos_(qos),
+      executor_(executor),
+      strand_(std::move(strand)),
+      state_(state),
+      channel_(std::move(channel)),
+      time_(state->time),
+      watch_(DeadlineWatch::start(qos.deadline, state->time, state->timers, strand_)) {}
+
+bool SubscriptionBase::accept(const Delivery& delivery, double now) {
+  if (qos_.deadline > 0.0 && !(delivery.deadline > 0.0 && delivery.deadline <= qos_.deadline)) {  // ROS 2 (DDS) 의 호환 규칙: offered <= requested
+    if (incompatible_.fetch_add(1, std::memory_order_relaxed) == 0) {
+      const std::string from = delivery.origin == 0 ? std::string("this App") : net::app_name(delivery.origin);
+      char offered[48] = "none";
+      if (delivery.deadline > 0.0) std::snprintf(offered, sizeof(offered), "%g s", delivery.deadline);
+      system_log(LogLevel::Warn, "srf.topic", "'%s': its messages are not taken. The subscription wants a deadline of %g s, the publisher (%s) offers: %s. Give the QoS of the publisher a deadline of at most %g s (the rule of ROS 2)", topic_.c_str(), qos_.deadline, from.c_str(), offered, qos_.deadline);
+    }
+    return false;
+  }
+  if (now > delivery.expires) {
+    expired_.fetch_add(1, std::memory_order_relaxed);
+    return false;
+  }
+  if (watch_) watch_->touch(now);
+  return true;
+}
+
+bool SubscriptionBase::deliver(const Delivery& delivery) {
+  const double now = time_->monotonic();
+  if (now > delivery.expires) {
+    expired_.fetch_add(1, std::memory_order_relaxed);
+    return false;
+  }
+  age_unknown_.store(!delivery.age_known, std::memory_order_relaxed);
+  lifespan_.store(std::isfinite(delivery.expires), std::memory_order_relaxed);
+  age_.store(delivery.age_known ? std::max(0.0, now - delivery.sent) : -1.0, std::memory_order_relaxed);
+  return true;
+}
+
+SubscriptionStats SubscriptionBase::stats() const {
+  SubscriptionStats stats;
+  stats.received = delivered();
+  stats.dropped = dropped();
+  stats.expired = expired_.load(std::memory_order_relaxed);
+  stats.incompatible = incompatible_.load(std::memory_order_relaxed);
+  stats.age = age_.load(std::memory_order_relaxed);
+  stats.age_unknown = age_unknown_.load(std::memory_order_relaxed);
+  stats.deadline = qos_.deadline;
+  if (watch_) stats.deadline_missed = watch_->missed(), stats.late = watch_->late();
+  return stats;
+}
+
+void SubscriptionBase::set_node(NodeCell node) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  node_ = std::move(node);
+}
+
+NodeCell SubscriptionBase::node() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return node_;
+}
+
+bool SubscriptionBase::addressed(const Delivery& delivery) const {
+  if (delivery.to.any()) return true;
+  static const net::detail::NodeName unknown;
+  const auto* named = node_of(node());
+  const auto& mine = named ? *named : unknown;
+  const auto state = state_.lock();
+  return state && delivery.to.matches(state->self_id, state->self_name, mine.node, mine.id);
+}
+
+void SubscriptionBase::on_deadline_missed(DeadlineCallback callback) {
+  if (!watch_) throw i18n::ErrorOf<std::logic_error>("srf-engine.topic.on_deadline_missed_the_qos", topic_.c_str());
+  watch_->set_callback(std::move(callback));
+}
+
+void SubscriptionBase::schedule() {
+  bool post = false;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!paused_ && !scheduled_ && !closed_.load(std::memory_order_relaxed)) {
+      scheduled_ = true;
+      post = true;
+    }
+  }
+  if (post) {
+    post_drain();
+  }
+}
+
+void SubscriptionBase::post_drain() {
+  auto task = [self = shared_from_this()] { self->drain(); };
+  if (strand_) {
+    strand_->post(std::move(task), &topic_);
+  } else {
+    executor_.post(std::move(task));
+  }
+}
+
+bool SubscriptionBase::yield() {
+  if (!(strand_ ? strand_->waiting() : executor_.waiting())) {
+    return false;  // 혼자면 할당 없이 이어서 한다
+  }
+  auto task = [self = shared_from_this()] { self->drain(); };
+  if (!strand_) {
+    return executor_.yield(std::move(task));
+  }
+  strand_->post(std::move(task), &topic_);
+  return true;
+}
+
+void SubscriptionBase::start() {
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    paused_ = false;
+  }
+  schedule();
+}
+
+void SubscriptionBase::close() {
+  closed_.store(true, std::memory_order_release);
+  if (watch_) watch_->stop();
+  std::lock_guard<std::mutex> lock(mutex_);
+  clear_queue_locked();
+}
+
+void SubscriptionBase::cancel() {
+  if (closed_.exchange(true, std::memory_order_acq_rel)) {
+    return;
+  }
+  if (watch_) watch_->stop();
+  auto state = state_.lock();
+  SubscriptionHook subscription_hook;
+  if (state) {
+    std::lock_guard<std::mutex> lock(state->mutex);
+    if (auto channel = channel_.lock()) {
+      std::lock_guard<std::mutex> channel_lock(channel->mutex);
+      auto subscribers = std::make_shared<SubscriberList>(*channel->subscribers);
+      subscribers->erase(std::remove_if(subscribers->begin(), subscribers->end(),
+                                        [this](const std::shared_ptr<SubscriptionBase>& subscriber) {
+                                          return subscriber.get() == this;
+                                        }),
+                         subscribers->end());
+      channel->subscribers = std::move(subscribers);
+    }
+    subscription_hook = state->subscription_hook;
+  }
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    clear_queue_locked();
+  }
+  if (subscription_hook) {
+    subscription_hook();
+  }
+}
+
+}  // namespace srf_engine::detail

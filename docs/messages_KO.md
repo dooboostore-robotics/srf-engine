@@ -159,7 +159,7 @@ classDiagram
 | `SetParametersResponse` | `results[]`: `successful`, `reason` | `set_parameters_atomically`에도 쓴다: 파라미터마다 결과 하나 |
 | `ListParametersResponse` | `result[]`: 이름들 | prefix가 없다 |
 
-`ParameterEvent`([`parameter.hpp`](../include/srf_engine/parameter.hpp), 토픽 `parameter_events`)는 바뀐 것 하나를 담는다: `node`, `name`, `declared`(`true` = 선언됨, `false` = 바뀜), `old_value`, `new_value`. ROS 2는 새로 생긴 것, 바뀐 것, 지워진 것의 목록을 보낸다.
+`ParameterEvent`([`parameter/parameter_event.hpp`](../include/srf_engine/parameter/parameter_event.hpp), 토픽 `parameter_events`)는 바뀐 것 하나를 담는다: `node`, `name`, `declared`(`true` = 선언됨, `false` = 바뀜), `old_value`, `new_value`. ROS 2는 새로 생긴 것, 바뀐 것, 지워진 것의 목록을 보낸다.
 
 ## control_msgs
 
@@ -187,7 +187,7 @@ classDiagram
 
 ## 액션
 
-액션은 서비스 둘과 토픽 하나다, [`action_types.hpp`](../include/srf_engine/action_types.hpp). goal, feedback, result는 내가 만든 타입이다.
+액션은 서비스 둘과 토픽 하나다, [`action/action_types.hpp`](../include/srf_engine/action/action_types.hpp). goal, feedback, result는 내가 만든 타입이다.
 
 | 타입 | 필드 | 쓰는 곳 |
 |---|---|---|

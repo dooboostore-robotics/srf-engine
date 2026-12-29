@@ -15,7 +15,7 @@ flowchart LR
 ## Writing a text
 
 ```cpp
-#include "srf_engine/util/i18n.hpp"
+#include "srf_engine/util/i18n/in_language.hpp"
 using namespace srf_engine::i18n;
 
 int main(int argc, char** argv) {

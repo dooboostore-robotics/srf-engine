@@ -17,7 +17,6 @@
 
 #include "srf_engine/app_config.hpp"
 #include "srf_engine/util/strings.hpp"
-#include "srf_engine/util/i18n.hpp"
 
 namespace srf_engine::yaml {
 

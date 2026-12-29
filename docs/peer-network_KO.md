@@ -852,7 +852,7 @@ App에는 이름과 id가 있다:
 
 모든 hello에 `name=`과 `id=`가 실린다. 0이 아닌 `id=`가 없는 hello는 거절한다.
 
-- **구독 콜백, 서비스 처리 함수, 액션의 execute 안에서** `srf_engine::net::message_origin()`(`srf_engine/net/origin.hpp`)이 보낸 쪽을 `{id, name, node, node_class, node_id}`로 준다:
+- **구독 콜백, 서비스 처리 함수, 액션의 execute 안에서** `srf_engine::net::message_origin()`(`srf_engine/net/message_origin.hpp`)이 보낸 쪽을 `{id, name, node, node_class, node_id}`로 준다:
   - `id == 0` (`!remote()`): 이 App 안에서 냈거나 불렀다.
   - 중앙 서버를 거쳐 닿는 App의 이름도 안다(`__apps`). 한 번도 들은 적 없는 App이면 비어 있다.
   - `node`와 `node_class`: 토픽 메시지를 낸 노드와 namespace까지 붙은 C++ 클래스(`srf_mux::TwistMuxNode`, ROS 2 `plugin_name`의 모양). 이 App의 메시지든, 중앙 서버를 거쳐 온 것이든 같다. 서비스 처리 함수에서 `node`는 부른 노드이고(이 App의 것이든 다른 App의 것이든) `node_class`는 비어 있다. 액션의 execute에서 `node`는 goal을 보낸 노드다. 노드 없이 낸 메시지와 노드 없이 부른 호출에서는 둘 다 비어 있다.

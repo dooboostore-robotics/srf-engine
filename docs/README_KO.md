@@ -53,12 +53,12 @@ flowchart TB
 | Context | executor, 토픽, 서비스, 타이머, 파라미터, 시간을 한데 묶은 것. 노드는 딱 하나의 Context에 속한다 | [`context.hpp`](../include/srf_engine/context.hpp) |
 | App | Context를 만들고, 노드를 만들어 갖고, 사라질 때 치운다 | [`app.hpp`](../include/srf_engine/app.hpp) |
 | 노드 | 상속해서 쓰는 바탕 클래스. 구독, 내는 쪽, 타이머, 서비스, 파라미터를 만든다 | [`node.hpp`](../include/srf_engine/node.hpp) |
-| 토픽 / QoS | 이름 붙은 메시지 통로. `shared_ptr<const T>`를 복사 없이 함께 쓴다 | [`topic.hpp`](../include/srf_engine/topic.hpp), [`qos.hpp`](../include/srf_engine/qos.hpp) |
-| Executor / Strand | 함께 쓰는 작업 스레드 묶음 + 노드마다 차례대로 도는 줄 하나 | [`executor.hpp`](../include/srf_engine/executor.hpp) |
-| Timer / TimeSource | 주기마다 도는 콜백, 실제 시간과 시뮬레이션 시간 | [`time/timer.hpp`](../include/srf_engine/time/timer.hpp), [`time/time.hpp`](../include/srf_engine/time/time.hpp) |
-| 파라미터 | 선언한 설정, 검사 함수, 바뀔 때의 콜백, 원격 서비스 | [`parameter.hpp`](../include/srf_engine/parameter.hpp) |
-| 서비스 | 답을 기다리는 요청 - 응답 | [`service.hpp`](../include/srf_engine/service.hpp) |
-| 액션 | Goal / Feedback / Result가 있는 오래 걸리는 일 | [`action.hpp`](../include/srf_engine/action.hpp) |
+| 토픽 / QoS | 이름 붙은 메시지 통로. `shared_ptr<const T>`를 복사 없이 함께 쓴다 | [`topic/`](../include/srf_engine/topic), [`qos.hpp`](../include/srf_engine/qos.hpp) |
+| Executor / Strand | 함께 쓰는 작업 스레드 묶음 + 노드마다 차례대로 도는 줄 하나 | [`executor/`](../include/srf_engine/executor) |
+| Timer / TimeSource | 주기마다 도는 콜백, 실제 시간과 시뮬레이션 시간 | [`time/`](../include/srf_engine/time) |
+| 파라미터 | 선언한 설정, 검사 함수, 바뀔 때의 콜백, 원격 서비스 | [`parameter/`](../include/srf_engine/parameter) |
+| 서비스 | 답을 기다리는 요청 - 응답 | [`service/`](../include/srf_engine/service) |
+| 액션 | Goal / Feedback / Result가 있는 오래 걸리는 일 | [`action/`](../include/srf_engine/action) |
 | TF | 좌표계 나무와 변환 기록 (이 라이브러리가 아니라 srf-tf에 있다) | [srf-tf](https://github.com/dooboostore-robotics/srf-tf) |
 
 ---
@@ -669,7 +669,8 @@ sequenceDiagram
 ROS 2 액션처럼 **Goal(무엇을) → Feedback(얼마나) → Result(결과)** 가 있는 오래 걸리는 일이다. 취소할 수 있다.
 
 ```cpp
-#include "srf_engine/action.hpp"
+#include "srf_engine/action/action_client.hpp"
+#include "srf_engine/action/action_server.hpp"
 using Goal = srf_engine::msgs::String; using Feedback = srf_engine::msgs::String; using Result = srf_engine::msgs::String;
 
 // Server

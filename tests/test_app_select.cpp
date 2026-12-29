@@ -8,10 +8,10 @@
 #include <thread>
 #include <tuple>
 
-#include "srf_engine/action.hpp"
+#include "srf_engine/action/action_client.hpp"
+#include "srf_engine/action/action_server.hpp"
 #include "srf_engine/context.hpp"
 #include "srf_engine/net/net_peer.hpp"
-#include "srf_engine/net/origin.hpp"
 #include "srf_engine/net/rpc.hpp"
 #include "srf_engine/util/json.hpp"
 #include "test_framework.hpp"

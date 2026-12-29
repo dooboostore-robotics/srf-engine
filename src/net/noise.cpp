@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <stdexcept>
 
-#include "srf_engine/util/i18n.hpp"
+#include "srf_engine/util/i18n/error.hpp"
 
 namespace srf_engine::net {
 

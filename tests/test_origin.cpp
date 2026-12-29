@@ -8,7 +8,8 @@
 #include <thread>
 #include <vector>
 
-#include "srf_engine/action.hpp"
+#include "srf_engine/action/action_client.hpp"
+#include "srf_engine/action/action_server.hpp"
 #include "srf_engine/app.hpp"
 #include "srf_engine/net/topic_detail.hpp"
 #include "srf_engine/node.hpp"
