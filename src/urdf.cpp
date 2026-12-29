@@ -399,6 +399,7 @@ UrdfRobot parse_urdf(std::string_view text, const std::map<std::string, std::str
       const std::string lower = attribute(*limit, "lower");
       const std::string upper = attribute(*limit, "upper");
       const std::string velocity = attribute(*limit, "velocity");
+      const std::string effort = attribute(*limit, "effort");
       parsed.has_limits = !lower.empty() && !upper.empty();
       if (parsed.has_limits) {
         parsed.lower = std::stod(lower);
@@ -406,6 +407,9 @@ UrdfRobot parse_urdf(std::string_view text, const std::map<std::string, std::str
       }
       if (!velocity.empty()) {
         parsed.velocity = std::stod(velocity);
+      }
+      if (!effort.empty()) {
+        parsed.effort = std::stod(effort);
       }
     }
     robot.joints.push_back(std::move(parsed));

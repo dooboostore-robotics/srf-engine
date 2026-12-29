@@ -26,6 +26,7 @@ const char* kUrdf = R"(
     <child link="wheel_link"/>
     <origin xyz="0 0.1 0" rpy="0 0 0"/>
     <axis xyz="0 0 1"/>
+    <limit effort="2.5" velocity="3"/>
   </joint>
   <link name="wheel_link">
     <visual>
@@ -68,6 +69,9 @@ SRF_TEST(urdf_parses_tree_and_geometry) {
   for (const auto& joint : robot.joints) {
     if (joint.name == "wheel_joint") {
       found_movable = joint.movable();
+      CHECK_NEAR(2.5, joint.effort, 1e-12);
+    } else {
+      CHECK_NEAR(0.0, joint.effort, 1e-12);  // 적지 않았다
     }
   }
   CHECK(found_movable);

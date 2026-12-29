@@ -51,6 +51,7 @@ struct UrdfJoint {
   double lower = 0.0;
   double upper = 0.0;
   double velocity = 0.0;
+  double effort = 0.0;  // 0 = not told
 
   [[nodiscard]] bool movable() const {
     return type == "continuous" || type == "revolute" || type == "prismatic";
