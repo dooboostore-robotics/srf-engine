@@ -2,10 +2,13 @@
 
 #include <chrono>
 #include <exception>
+#include <future>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include "srf_engine/context.hpp"
+#include "srf_engine/net/origin_state.hpp"
 
 namespace srf_engine {
 
@@ -72,14 +75,20 @@ std::string LifecycleServiceClient::deactivate_everywhere() {
   }
   const auto owners = context_.services().owners(name_ + "/change_state");
   if (owners.empty()) return "no " + name_ + " is connected";
-  std::string failed;
+  std::vector<std::future<std::string>> answers;  // 한꺼번에: 답이 없는 App 이 다른 App 의 멈추기를 늦추면 안 된다
   for (const auto app : owners) {
-    try {
-      if (const auto why = deactivate(net::app_id(app)); !why.empty()) failed += (failed.empty() ? "" : "; ") + why;
-    } catch (const std::exception& error) {
-      failed += (failed.empty() ? "" : "; ") + std::string(error.what());
-    }
+    answers.push_back(std::async(std::launch::async, [this, app, stop = net::detail::call_stop()] {
+      net::detail::call_stop() = stop;
+      try {
+        return deactivate(net::app_id(app));
+      } catch (const std::exception& error) {
+        return std::string(error.what());
+      }
+    }));
   }
+  std::string failed;
+  for (auto& answer : answers)
+    if (const auto why = answer.get(); !why.empty()) failed += (failed.empty() ? "" : "; ") + why;
   return failed;
 }
 
