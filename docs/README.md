@@ -174,6 +174,7 @@ Node(Context& context, std::string name = {}, std::map<std::string, ParamValue> 
 |---|---|
 | `subscribe<T>(topic, callback, qos = QOS_DEFAULT, group = MutuallyExclusive)` | Subscribe |
 | `subscribe<T>(topic, callback, qos, from, where = {})` | Only messages of the Apps `from` ([how to name them](peer-network.md)) and those `where(message)` accepts. They are dropped before the queue |
+| `receive_from(from, topics = {})` | Changes the Apps the subscriptions of this node receive from, while running. `topics` sets single topics apart (an empty choice = all, `net::no_app()` = none). An App that is not chosen does not even send. It holds for present and later subscriptions, not for the results of goals an `ActionClient` sent |
 | `create_publisher<T>(topic, qos = QOS_DEFAULT)` | Publisher handle (for frequently published topics). `get_subscription_count()` = 0: nobody receives it, here or in other Apps |
 | `publish<T>(topic, message, qos = QOS_DEFAULT)` | One-off publish (value or `shared_ptr<const T>`) |
 | `publish<T>(topic, message, qos, to)` | The same, but of the other Apps only `to` gets it |

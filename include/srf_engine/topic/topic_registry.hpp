@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -64,13 +65,14 @@ class TopicRegistry {
   }
   // 보낸 App · 노드로 (from: {"pak"} · {"pak:lidar_front"} · {":lidar_front"}, 어느 항목에든 맞으면 한 번) + 내용으로 (where, 없어도 된다)
   //   노드를 적은 항목은 이 App 의 노드에도 맞는다. App 만 적은 항목은 다른 App 의 것만 받는다
-  //   shortcut: 받는 쪽에서만 거른다 — 다른 App 의 것도 Wi-Fi 는 탄다. 대역폭이 문제면 구독 광고에 실어 보내는 쪽에서 거른다
+  //   고른 App 은 구독 광고에 실린다: 다른 App 은 보내지 않는다. 노드와 where 는 받는 쪽에서 거른다
   template <class T>
   Subscription<T> subscribe(const std::string& topic, std::function<void(const T&)> callback, QoS qos,
                             net::AppFilter from, std::function<bool(const T&)> where = {},
                             std::shared_ptr<Strand> strand = nullptr, std::string_view node = {}) {
     auto state = state_;
     std::function<bool(const T&, const detail::Delivery&)> filter;
+    const auto asked = from;
     const bool narrowed = from.names_apps();  // ":lidar_front" 는 App 을 고른 것이 아니다 (only_from_chosen_apps)
     if (!from.any() || where) {
       filter = [from = std::move(from), where = std::move(where), id = state->self_id, name = state->self_name](const T& message, const detail::Delivery& delivery) {
@@ -88,6 +90,8 @@ class TopicRegistry {
       impl = std::make_shared<detail::SubscriptionImpl<T>>(topic, qos, executor_, std::move(strand), state, channel,
                                                            std::move(callback), std::move(filter));
       impl->only_from = narrowed;
+      impl->ask_from(asked);
+      if (const auto chosen = state->receive_from.find(node); chosen != state->receive_from.end()) impl->choose_from(chosen->second.of(topic));
       impl->set_node(state->node_locked(node));  // 아래의 남은 값이 이 노드의 것인지 보기 전에
       std::lock_guard<std::mutex> channel_lock(channel->mutex);
       {
@@ -230,6 +234,12 @@ class TopicRegistry {
   }
   // 이 App 이 닫히기 시작한다. Context::shutdown 이 콜백을 기다리기 전에 부른다: 결과를 기다리는 콜백이 풀려야 그 기다림이 끝난다
   void tell_closing();
+
+  // 이 노드의 구독 (지금 것과 뒤에 만드는 것) 이 받을 App 을 바꾼다. 비면 모두. topics: 토픽마다 다르게 (net::no_app() = 받지 않는다). 부를 때마다 앞의 것을 갈아 끼운다
+  //   맞지 않는 App 은 보내지 않는다. 새로 맞은 App 의 latched 는 남은 것을 준다. 이 App 안에서 낸 것은 늘 받는다. 구독할 때 적은 from 은 그대로 함께 거른다
+  void receive_from(std::string_view node, net::AppFilter from, std::map<std::string, net::AppFilter> topics = {});
+  // 구독이 있는 토픽 → 다른 App 들에게 알릴, 받을 App (구독들을 합친 것)
+  [[nodiscard]] std::map<std::string, net::AppFilter> wanted() const;
 
   // 이 토픽의 구독이 모두 어느 App 의 것인지 적었나 (구독이 없으면 false) — clients 를 둔 App 이 목록에 없는 상대의 데이터를 받을지 볼 때
   [[nodiscard]] bool only_from_chosen_apps(const std::string& topic) const;

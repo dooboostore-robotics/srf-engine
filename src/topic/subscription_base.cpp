@@ -100,6 +100,34 @@ bool SubscriptionBase::addressed(const Delivery& delivery) const {
   return state && delivery.to.matches(state->self_id, state->self_name, mine.node, mine.id);
 }
 
+void SubscriptionBase::ask_from(net::AppFilter from) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  asked_ = std::move(from);
+}
+
+void SubscriptionBase::choose_from(net::AppFilter from) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  chosen_ = std::move(from);
+}
+
+net::AppFilter SubscriptionBase::chosen_from() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return chosen_;
+}
+
+net::AppFilter SubscriptionBase::wanted_from() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  const auto chosen = chosen_.apps();
+  return chosen.any() ? asked_.apps() : chosen;  // 둘 다 있으면 하나만 알린다 (넉넉한 쪽): 둘 다에 맞는지는 받은 뒤에 본다
+}
+
+bool SubscriptionBase::from_chosen_app(const Delivery& delivery) const { return delivery.origin == 0 || chosen_from().matches(delivery.origin); }
+
+void SubscriptionBase::pause() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  ++paused_;
+}
+
 void SubscriptionBase::on_deadline_missed(DeadlineCallback callback) {
   if (!watch_) throw i18n::ErrorOf<std::logic_error>("srf-engine.topic.on_deadline_missed_the_qos", topic_.c_str());
   watch_->set_callback(std::move(callback));
@@ -109,7 +137,7 @@ void SubscriptionBase::schedule() {
   bool post = false;
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!paused_ && !scheduled_ && !closed_.load(std::memory_order_relaxed)) {
+    if (paused_ == 0 && !scheduled_ && !closed_.load(std::memory_order_relaxed)) {
       scheduled_ = true;
       post = true;
     }
@@ -143,7 +171,7 @@ bool SubscriptionBase::yield() {
 void SubscriptionBase::start() {
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    paused_ = false;
+    --paused_;
   }
   schedule();
 }

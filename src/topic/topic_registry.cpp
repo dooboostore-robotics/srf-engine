@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -87,6 +88,56 @@ bool TopicRegistry::only_from_chosen_apps(const std::string& topic) const {
   std::lock_guard<std::mutex> channel_lock(found->second->mutex);
   const auto& subscribers = *found->second->subscribers;
   return !subscribers.empty() && std::all_of(subscribers.begin(), subscribers.end(), [](const auto& subscriber) { return subscriber->only_from.load(); });
+}
+
+void TopicRegistry::receive_from(std::string_view node, net::AppFilter from, std::map<std::string, net::AppFilter> topics) {
+  std::vector<std::shared_ptr<detail::SubscriptionBase>> paused;
+  detail::SubscriptionHook hook;
+  {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    if (state_->stopping.load()) return;
+    const auto cell = state_->node_locked(node);
+    if (!cell) return;
+    const auto& chosen = state_->receive_from.insert_or_assign(std::string(node), detail::ReceiveFrom{std::move(from), std::move(topics)}).first->second;
+    const double now = state_->time->monotonic();
+    for (const auto& [topic, channel] : state_->channels) {
+      std::vector<std::pair<std::shared_ptr<detail::SubscriptionBase>, net::AppFilter>> changed;  // 구독, 앞서 받던 App
+      {
+        std::lock_guard<std::mutex> channel_lock(channel->mutex);
+        for (const auto& subscriber : *channel->subscribers) {
+          if (subscriber->node() != cell || subscriber->from_every_app.load()) continue;
+          auto before = subscriber->chosen_from();
+          const auto& next = chosen.of(topic);
+          if (before.any() == next.any() && net::to_string(before) == net::to_string(next)) continue;
+          subscriber->choose_from(next);
+          if (subscriber->qos().latched()) changed.emplace_back(subscriber, std::move(before));
+        }
+      }
+      if (changed.empty()) continue;
+      for (const auto& [subscriber, before] : changed) subscriber->pause(), paused.push_back(subscriber);  // 콜백이 잠금 안에서 돌지 않게 (스레드 없는 Executor)
+      channel->each_kept([&, &changed = changed](const std::shared_ptr<const void>& message, const QoS&, const detail::Delivery& delivery) {
+        for (const auto& [subscriber, before] : changed)
+          if (delivery.origin != 0 && !before.matches(delivery.origin)) subscriber->push(message, delivery, now);
+      });
+    }
+    hook = state_->subscription_hook;
+  }
+  for (const auto& subscriber : paused) subscriber->start();
+  if (hook) hook();
+}
+
+std::map<std::string, net::AppFilter> TopicRegistry::wanted() const {
+  std::lock_guard<std::mutex> lock(state_->mutex);
+  std::map<std::string, net::AppFilter> out;
+  for (const auto& [topic, channel] : state_->channels) {
+    std::lock_guard<std::mutex> channel_lock(channel->mutex);
+    for (const auto& subscriber : *channel->subscribers) {
+      const auto from = subscriber->wanted_from();
+      const auto [found, fresh] = out.try_emplace(topic, from);
+      if (!fresh) found->second = found->second.either(from);
+    }
+  }
+  return out;
 }
 
 std::vector<TopicEndpoint> TopicRegistry::endpoints() const {

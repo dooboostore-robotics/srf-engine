@@ -174,6 +174,7 @@ Node(Context& context, std::string name = {}, std::map<std::string, ParamValue> 
 |---|---|
 | `subscribe<T>(topic, callback, qos = QOS_DEFAULT, group = MutuallyExclusive)` | 구독 |
 | `subscribe<T>(topic, callback, qos, from, where = {})` | `from`에 든 App의 메시지([이름 쓰는 법](peer-network_KO.md)) 가운데 `where(message)`가 받아 주는 것만. 나머지는 큐에 들어가기 전에 버린다 |
+| `receive_from(from, topics = {})` | 이 노드의 구독이 받을 App 을 켜진 채로 바꾼다. `topics` 는 토픽마다 다르게 (빈 고름 = 모두, `net::no_app()` = 아무도). 고르지 않은 App 은 보내지도 않는다. 이미 있는 구독과 나중 구독에 모두 걸리고, `ActionClient` 가 보낸 goal 의 결과에는 걸리지 않는다 |
 | `create_publisher<T>(topic, qos = QOS_DEFAULT)` | 내는 쪽 핸들 (자주 내는 토픽용). `get_subscription_count()` = 0: 여기서도 다른 App에서도 아무도 받지 않는다 |
 | `publish<T>(topic, message, qos = QOS_DEFAULT)` | 한 번 내기 (값 또는 `shared_ptr<const T>`) |
 | `publish<T>(topic, message, qos, to)` | 같지만, 다른 App 가운데 `to`만 받는다 |

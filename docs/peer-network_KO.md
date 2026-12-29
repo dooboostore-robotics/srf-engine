@@ -139,10 +139,10 @@ sequenceDiagram
   participant B as Peer B (듣는 쪽)
   A->>B: TCP 연결
   par 양쪽이 동시에
-    A->>B: __hello  version=19, auth=1, name=pc, id=…, encrypt=1, key=(공개)
-    B->>A: __hello  version=19, auth=1, name=robot, id=…, encrypt=1, key=(공개)
+    A->>B: __hello  version=20, auth=1, name=pc, id=…, encrypt=1, key=(공개)
+    B->>A: __hello  version=20, auth=1, name=robot, id=…, encrypt=1, key=(공개)
   end
-  Note over A,B: 버전이 다르면 → 바로 끊는다<br/>"상대 v18, 이쪽 v19 — 같은 srf 버전으로 빌드하라"
+  Note over A,B: 버전이 다르면 → 바로 끊는다<br/>"상대 v19, 이쪽 v20 — 같은 srf 버전으로 빌드하라"
   A->>B: __auth 1  (Noise IK, B의 열쇠를 가진 쪽만 읽을 수 있다)
   Note over B: 이 이름이 이 열쇠로 목록에 있나? 없으면 답 없이 끊는다
   B->>A: __auth 2  (B의 열쇠를 증명한다)
@@ -484,7 +484,7 @@ codec이 없는 타입도 **이 프로세스 안에서는 그대로 된다**. �
 | `__pong` | ping의 글, 그다음 그것이 온 때와 답할 때의 받는 쪽 시스템 시각 (App이 시뮬레이션 시간이면 대신 `sim`) | `__ping`의 답. 왕복 시간과 시계 차이를 준다 |
 | `__clocks` | 줄마다 `app id, offset, uncertainty, hops` 하나 | 2초마다: 이 App 뒤에 있는 App들의 시계 차이 ([clock-sync.md](clock-sync_KO.md)) |
 | `__discover_request` | (없음) | 최신 토픽 목록이 필요할 때 |
-| `__subscribe` | 줄마다 `topic TAB hops TAB app id` 하나: 구독하는 App (receive_remap의 원래 이름 포함). `srf/session`은 모든 목록에 있고 그 App으로 가는 길을 알려 준다. `clients`가 있는 App은 여기에 다른 것을 적지 않는다 | ready 바로 뒤, 그리고 구독이 바뀔 때마다 |
+| `__subscribe` | 줄마다 `topic TAB hops TAB app id [TAB Apps]` 하나: 구독하는 App (receive_remap의 원래 이름 포함). `srf/session`은 모든 목록에 있고 그 App으로 가는 길을 알려 준다. `clients`가 있는 App은 여기에 다른 것을 적지 않는다 | ready 바로 뒤, 그리고 구독이 바뀔 때마다. 끝의 Apps 는 그 구독이 받을 App (`receive_from` · `from`): 거기에 없는 App 은 보내지 않는다. 비면 모두 |
 | `__services` | 줄마다 `service TAB hops TAB app id` 하나: 그것을 주는 App | ready 바로 뒤, 그리고 서비스가 바뀔 때마다 |
 
 ### 6.5 RPC 봉투
@@ -630,6 +630,8 @@ robot1이 내면 중앙 서버가 받아 robot2와 robot3에게 넘긴다(robot1
 peer가 이웃마다 보내는 `__subscribe`에는 자기 구독 **더하기 다른 모든 이웃의 구독**이 들어 있고(split horizon), 저마다 구독하는 App과 hop 수가 붙는다.
 바뀔 때만 다시 보낸다. 그래서 줄 `A ← B ← C`에서 C가 A의 카메라를 구독하면, B에 구독하는 것이 없어도 B가 C 대신 A에게 달라고 한다.
 A는 프레임을 B에게 **한 번만** 보낸다. B가 C에게(그리고 B에 붙어 있으면 D, E, …에게) 넘긴다.
+
+**받을 App 도 같이 퍼진다.** `node.receive_from({"pak"})` 이나 `subscribe(…, from)` 으로 고른 App 은 광고에 붙어 가고, 중계하는 App 은 그대로 넘긴다. 그래서 고르지 않은 App 은 처음부터 보내지 않는다. 한 App 안의 구독들이 고른 것은 합친다. 다시 고르면 그 App 의 남긴 (latched) 값이 다시 온다. 노드까지 적은 고름은 App 까지만 광고하고, 노드는 받은 뒤에 거른다.
 
 ```mermaid
 flowchart LR

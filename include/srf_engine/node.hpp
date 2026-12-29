@@ -106,6 +106,13 @@ class Node {
     return subscription;
   }
 
+  // 이 노드의 구독이 받을 App 을 켜진 채로 바꾼다 (TopicRegistry::receive_from 과 같다). topics: 토픽마다 다르게
+  void receive_from(net::AppFilter from, const std::map<std::string, net::AppFilter>& topics = {}) {
+    std::map<std::string, net::AppFilter> resolved;
+    for (const auto& [topic, apps] : topics) resolved.insert_or_assign(context_.resolve_name(name_, topic), apps);
+    context_.topics().receive_from(name_, std::move(from), std::move(resolved));
+  }
+
   // 같은 토픽을 자주 발행하면 손잡이를 만들어 두고 쓴다 (publish마다 이름 조회가 없다).
   template <class T>
   Publisher<T> create_publisher(const std::string& topic, QoS qos = QOS_DEFAULT) {

@@ -30,7 +30,7 @@ struct TopicType {
                   QoS qos) = nullptr;
   std::shared_ptr<srf_engine::detail::SubscriptionBase> (*subscribe)(TopicRegistry& topics, const std::string& topic,
                                                               std::function<void(const void*)> callback,
-                                                              QoS qos) = nullptr;
+                                                              QoS qos, std::string_view node) = nullptr;  // node: 구독하는 노드 (receive_from), 없으면 빈 글
   void (*to_json)(std::string& out, const void* message) = nullptr;  // bag export용. 없으면 내보내지 않는다
 };
 
@@ -60,8 +60,8 @@ void fill_routing(TopicType& type) {
     topics.publish<T>(topic, std::static_pointer_cast<const T>(std::move(message)), qos);
   };
   type.subscribe = [](TopicRegistry& topics, const std::string& topic, std::function<void(const void*)> callback,
-                      QoS qos) {
-    return topics.subscribe<T>(topic, [callback = std::move(callback)](const T& message) { callback(&message); }, qos)
+                      QoS qos, std::string_view node) {
+    return topics.subscribe<T>(topic, [callback = std::move(callback)](const T& message) { callback(&message); }, qos, net::AppFilter{}, {}, nullptr, node)
         .base();
   };
 }

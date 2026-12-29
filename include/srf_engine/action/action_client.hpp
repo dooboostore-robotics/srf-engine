@@ -63,6 +63,7 @@ class ActionClient {
   // 노드 안에서 만들 때: 그 노드의 diagnostics 에 action_client 로 나오고, 이름 바꾸기 (remappings) 가 액션 이름에 걸린다.
   ActionClient(Node& node, std::string name) : ActionClient(node.context(), node.resolve_name(name)) {
     node.record_interface("action_client", name_, msgs::message_type_name<Goal>());
+    event_subscription_.base()->from_every_app = true;  // 노드가 받을 App 을 바꿔도 (receive_from) 보낸 goal 의 결과는 온다. set_node 보다 먼저
     event_subscription_.base()->set_node(node.context().topics().node_cell(node.name()));
   }
 

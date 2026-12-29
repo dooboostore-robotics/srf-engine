@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "srf_engine/net/app_filter.hpp"
 #include "srf_engine/net/node_name.hpp"
 #include "srf_engine/qos.hpp"
 #include "srf_engine/time/system_time_source.hpp"
@@ -34,6 +35,16 @@ using SubscriptionHook = std::function<void()>;
 using PublishHooks = std::vector<std::pair<std::uint64_t, PublishHook>>;
 using OriginGone = std::function<void(std::uint64_t)>;  // 끊긴 App 의 id. 0 = 이 App 이 닫혔다 (모두 끊긴 것)
 
+// 노드 하나가 받을 App (TopicRegistry::receive_from). topics: 토픽마다 다르게 받을 것
+struct ReceiveFrom {
+  net::AppFilter from;
+  std::map<std::string, net::AppFilter> topics;
+  [[nodiscard]] const net::AppFilter& of(const std::string& topic) const {
+    const auto found = topics.find(topic);
+    return found == topics.end() ? from : found->second;
+  }
+};
+
 struct TopicState {
   // mutex: 채널 표(이름 → 채널), 훅 목록 교체, subscription_hook. 발행 경로에서는 잡지 않는다 (Publisher).
   mutable std::mutex mutex;
@@ -42,6 +53,7 @@ struct TopicState {
   std::set<std::string, std::less<>> inactive;  // active 가 아닌 LifecycleNode 들
   std::set<std::string, std::less<>> leaving;   // active 를 떠나는 중: 아직 내지만 새 goal 은 받지 않는다
   std::map<std::string, NodeCell, std::less<>> nodes;  // 노드 이름 → 이름칸 (노드가 사라져도 남는다: 이름은 Context 안에서 다시 쓰이지 않는다)
+  std::map<std::string, ReceiveFrom, std::less<>> receive_from;  // 노드 이름 → 받을 App
   NodeCell node_locked(std::string_view node) {
     if (node.empty()) return nullptr;
     auto found = nodes.find(node);

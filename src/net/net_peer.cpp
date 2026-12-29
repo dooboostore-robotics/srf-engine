@@ -87,6 +87,7 @@ constexpr std::uint8_t kPeerControl = kFramePeerControl;
 // v18: 서비스를 부른 노드 (RPC 봉투), 서비스가 불린 것을 알리는 토픽 <서비스>/_service_event (Kind::ServiceEvent)
 // v19: 노드 id (__nodes · RPC 봉투), 고른 노드에게만 보내기 (토픽 뒤의 "\1글", RPC 봉투의 to), 공개키를 앞말 없이 base64 만
 //   (번호는 그대로) __fallback: 붙어 온 App 에게 이 App 이 안 되면 갈 서버를 알린다. 모르는 App 은 흘려 넘긴다
+// v20: 구독 광고 (__subscribe · 세션 안의 목록) 의 줄 끝에 그 구독이 받을 App (wire_text). 맞지 않는 App 은 보내지 않는다
 //   지금 값은 kPeerProtocolVersion (net_peer.hpp)
 constexpr int kMaxHops = 8;  // 이보다 먼 구독 · 서비스는 광고하지 않고, RPC 는 이만큼 넘게 중계하지 않는다 (고리에서 사라진 것이 계속 돌지 않게)
 constexpr std::size_t kMaxPendingPerHost = 4;  // 한 주소에서 핸드셰이크 중인 연결 상한 (한 곳이 전체 상한을 다 쥐지 않게)
@@ -437,6 +438,15 @@ struct ClockEntry {
   bool simulated = false;
 };
 
+// 어떤 App 이 어떤 토픽을 구독한다는 광고
+struct Wanted {
+  int hops = 0;     // 0 = 그 peer 의 것, 1 = 그 peer 너머
+  std::string text; // from 의 글. 비면 모두
+  AppFilter from;   // 누가 낸 것을 받나
+  bool readable = true;  // 아니면 from 은 "아무도" 이고, 다음 광고 때 다시 읽어 본다
+  bool operator==(const Wanted& other) const { return hops == other.hops && text == other.text; }
+};
+
 struct Peer : public std::enable_shared_from_this<Peer> {
   Peer(PeerNetwork::Impl& owner_value, int fd_value, std::string endpoint_value, bool keyed_value, std::optional<Key> server_public_key_value = {})
       : owner(owner_value), fd(fd_value), endpoint(std::move(endpoint_value)), keyed(keyed_value), server_public_key(server_public_key_value) {}
@@ -539,7 +549,7 @@ struct Peer : public std::enable_shared_from_this<Peer> {
   }
   std::mutex subscription_mutex;
   std::set<std::string> subscriptions;              // 이 peer 가 원하는 토픽 (보낼지 볼 때)
-  std::map<std::pair<std::string, std::uint64_t>, int> subscription_apps;  // (토픽, 구독한 App) → 거리 (0 = 그 peer 의 것, 1 = 그 peer 너머) — 이어 알릴 때 · 누구에게 가는지 볼 때
+  std::map<std::pair<std::string, std::uint64_t>, Wanted> subscription_apps;  // (토픽, 구독한 App) → 거리와 받을 App — 이어 알릴 때 · 누구에게 가는지 볼 때
   std::string advertised_subscriptions;  // 이 peer 에게 마지막으로 보낸 __subscribe (subscription_mutex) — 바뀔 때만 다시 보낸다
   std::mutex services_mutex;
   std::map<std::pair<std::string, std::uint64_t>, int> services;   // 이 peer 로 닿는 (서비스, 주인 App id) → 거리 (0 = 그 peer 의 것, 1 = 그 peer 가 중계)
@@ -640,7 +650,8 @@ struct PeerNetwork::Impl {
   std::atomic<bool> way_cut{false};  // 보내는 쪽이 끊긴 연결이 생겼다
   std::deque<std::shared_ptr<Peer>> retired;
   std::mutex subscriptions_mutex;
-  std::vector<std::string> subscriptions;
+  std::map<std::string, Wanted> subscriptions;  // 토픽 → 받을 App (이 App 안의 구독을 합친 것)
+  std::mutex update_mutex;  // 구독을 읽어 subscriptions 에 적기까지: 겹치면 옛것이 새것을 덮는다. subscriptions_mutex 보다 먼저
   std::mutex latched_mutex;
   // TransientLocal 토픽의 마지막 프레임들 (발행자 depth만큼). 나중에 구독한 피어에게 다시 보낸다.
   // tf_static처럼 발행자마다 메시지가 따로인 토픽도 depth 안에서 모두 남는다.
@@ -852,7 +863,9 @@ struct PeerNetwork::Impl {
     }
     {
       std::lock_guard<std::mutex> lock(subscriptions_mutex);
-      out["subscribes"] = list(subscriptions);
+      std::vector<std::string> names;
+      for (const auto& [topic, ad] : subscriptions) names.push_back(topic);
+      out["subscribes"] = list(names);
     }
     std::vector<std::string> services;
     for (const auto& name : service_names())
@@ -2090,7 +2103,7 @@ struct PeerNetwork::Impl {
         // 2 초마다 묻고 답하므로 3 초 조용하면 죽은 길일 수 있다 (전원이 나간 것은 TCP 가 10 초쯤 뒤에 안다): 다른 길이 있으면 그리로
         //   곧 끊을 길 (서버 옮기기 · 빼기) 도 같다
         const bool last = peer->leaving.load() || steady_ns() - peer->heard_ns.load() > 3'000'000'000;
-        const int hops = (peer->remote_id == app ? 0 : found->second + 1) + (last ? kMaxHops + 2 : 0);
+        const int hops = (peer->remote_id == app ? 0 : found->second.hops + 1) + (last ? kMaxHops + 2 : 0);
         auto& [best, ways] = nearest.try_emplace(app, 2 * kMaxHops + 5, std::vector<std::shared_ptr<Peer>>{}).first->second;
         if (hops < best) best = hops, ways.clear();
         if (hops == best) ways.push_back(peer);
@@ -2189,7 +2202,7 @@ struct PeerNetwork::Impl {
     }
     {
       std::lock_guard<std::mutex> lock(subscriptions_mutex);
-      if (std::all_of(subscriptions.begin(), subscriptions.end(), about_topic)) return;
+      if (std::all_of(subscriptions.begin(), subscriptions.end(), [](const auto& entry) { return about_topic(entry.first); })) return;
     }
     const auto known = known_apps();
     for (const auto app : advertised_by(kLockedTopic)) {
@@ -2212,13 +2225,14 @@ struct PeerNetwork::Impl {
     out.erase(origin_id);
     return out;
   }
-  std::set<std::uint64_t> advertised_by(const char* topic) {  // 이 이름을 구독 광고에 실은 App 들
+  std::set<std::uint64_t> advertised_by(const char* topic) {  // 이 이름을 구독 광고에 실은 App 들 (이 App 의 것을 받는)
     std::set<std::uint64_t> out;
     std::lock_guard<std::mutex> lock(peers_mutex);
     for (const auto& peer : peers) {
       if (!peer || !peer->connected()) continue;
       std::lock_guard<std::mutex> subscription_lock(peer->subscription_mutex);
-      for (auto it = peer->subscription_apps.lower_bound({topic, 0}); it != peer->subscription_apps.end() && it->first.first == topic; ++it) out.insert(it->first.second);
+      for (auto it = peer->subscription_apps.lower_bound({topic, 0}); it != peer->subscription_apps.end() && it->first.first == topic; ++it)
+        if (it->second.from.matches(origin_id)) out.insert(it->first.second);
     }
     return out;
   }
@@ -2290,20 +2304,20 @@ struct PeerNetwork::Impl {
 
   // 세션 안에서 (도장과 함께) 받은 구독 목록: 그 App 에게 보낼 토픽들
   std::mutex lists_mutex;
-  std::map<std::uint64_t, std::set<std::string>> lists;
+  std::map<std::uint64_t, std::map<std::string, Wanted>> lists;  // App → 토픽 → 받을 App
   std::set<std::uint64_t> listeners(const std::string& topic, const AppFilter& to = {}) {
     std::set<std::uint64_t> out;
     if (!options.security_on()) return out;
     std::lock_guard<std::mutex> lock(lists_mutex);
     for (const auto& [app, topics] : lists)
-      if (topics.count(topic) != 0 && to.matches(app)) out.insert(app);
+      if (const auto found = topics.find(topic); found != topics.end() && found->second.from.matches(origin_id) && to.matches(app)) out.insert(app);
     return out;
   }
   void send_list(std::uint64_t app) {
     std::string text;
     {
       std::lock_guard<std::mutex> lock(subscriptions_mutex);
-      text = join_lines(subscriptions);
+      for (const auto& [topic, ad] : subscriptions) text += topic + (ad.text.empty() ? "" : "\t" + ad.text) + "\n";
     }
     const auto route = route_to(app);
     if (!route) return;
@@ -2358,8 +2372,19 @@ struct PeerNetwork::Impl {
       }
     }
     if (!got.list || (got.trust != Trust::Mine && !options.trust_known_apps)) return;  // 목록에 없는 App 에게는 아무 토픽도 주지 않는다
-    std::set<std::string> topics, added;
-    for (auto& line : split_lines(*got.list)) topics.insert(std::move(line));
+    std::map<std::string, AppFilter> built;  // 글 → 필터. 앞 목록의 것부터
+    {
+      std::lock_guard<std::mutex> lock(lists_mutex);
+      if (const auto known = lists.find(from); known != lists.end())
+        for (const auto& [topic, ad] : known->second)
+          if (ad.readable) built.emplace(ad.text, ad.from);
+    }
+    std::map<std::string, Wanted> topics;
+    std::set<std::string> added;  // 새로 이 App 의 것을 받는 토픽
+    for (const auto& line : split_lines(*got.list)) {
+      const std::size_t tab = line.find('\t');
+      topics.insert_or_assign(line.substr(0, tab), read_wanted(from, 0, tab == std::string::npos ? std::string() : line.substr(tab + 1), built));
+    }
     bool first = false;
     Replay kept;  // 늦게 온 구독자에게 latched 를 주인이 직접
     {
@@ -2368,7 +2393,10 @@ struct PeerNetwork::Impl {
         std::lock_guard<std::mutex> lock(lists_mutex);
         first = lists.count(from) == 0;
         auto& known = lists[from];
-        std::set_difference(topics.begin(), topics.end(), known.begin(), known.end(), std::inserter(added, added.end()));
+        for (const auto& [topic, theirs] : topics) {
+          const auto before = known.find(topic);
+          if (theirs.from.matches(origin_id) && (before == known.end() || !before->second.from.matches(origin_id))) added.insert(topic);
+        }
         known = std::move(topics);
       }
       std::map<std::string, std::set<std::uint64_t>> wanted;
@@ -2404,24 +2432,25 @@ struct PeerNetwork::Impl {
     std::lock_guard<std::mutex> lock(lists_mutex);
     for (const auto app : apps)
       if (const auto found = lists.find(app); found != lists.end())
-        for (const auto& topic : found->second) out[topic].insert(app);
+        for (const auto& [topic, theirs] : found->second)
+          if (theirs.from.matches(origin_id)) out[topic].insert(app);
     return out;
   }
   // 한 peer 의 구독 광고가 before 에서 now 로 바뀌었다 (끊겼으면 빈 것). 이 peer 로는 더 닿지 않거나 멀어진 (그 너머의 길이 끊겼다) App 들에게 남긴 값을 다시 준다: 끊긴 길의 큐에 있다가 못 갔을 수 있다
   //   다른 길이 있으면 그리로 (이미 받은 App 은 순번을 보고 버린다), 없으면 못 간 것으로 적어 (deliver) 다시 닿을 때 준다. 구독 자체는 잊지 않는다 — 다시 닿으면 바로 이어진다
-  using Ads = std::map<std::pair<std::string, std::uint64_t>, int>;
+  using Ads = std::map<std::pair<std::string, std::uint64_t>, Wanted>;
   std::atomic<std::uint64_t> replays{0};
   void replay_around(const Ads& before, const Ads& now) {
     std::set<std::uint64_t> apps;
     for (auto it = before.lower_bound({kSessionTopic, 0}); it != before.end() && it->first.first == kSessionTopic; ++it)
-      if (const auto still = now.find(it->first); still == now.end() || still->second > it->second) apps.insert(it->first.second);
+      if (const auto still = now.find(it->first); still == now.end() || still->second.hops > it->second.hops) apps.insert(it->first.second);
     if (apps.empty()) return;
     std::map<std::string, std::set<std::uint64_t>> wanted;
     if (locked()) {
       wanted = wanted_by(apps);
     } else {
-      for (const auto& [key, hops] : before)
-        if (apps.count(key.second) != 0) wanted[key.first].insert(key.second);
+      for (const auto& [key, ad] : before)
+        if (apps.count(key.second) != 0 && ad.from.matches(origin_id)) wanted[key.first].insert(key.second);
     }
     std::unique_lock<std::mutex> lock(latched_mutex);
     const auto entries = kept_for(wanted);
@@ -3265,14 +3294,14 @@ struct PeerNetwork::Impl {
   //   kMaxHops 를 넘으면 사라진다 (거리가 없으면 서로를 받쳐 영영 남았다)
   void send_subscribe(Peer& peer, bool force = false) {
     std::lock_guard<std::mutex> advertise_lock(advertise_mutex);
-    std::map<std::pair<std::string, std::uint64_t>, int> best;  // (토픽, 구독한 App) → 거리
+    std::map<std::pair<std::string, std::uint64_t>, std::pair<int, std::string>> best;  // (토픽, 구독한 App) → 거리, 받을 App 의 글
     {
       std::lock_guard<std::mutex> lock(subscriptions_mutex);
-      for (const auto& topic : subscriptions)
-        if (!locked() || about_topic(topic)) best[{topic, origin_id}] = 0;  // 목록이 있으면 내 구독은 세션 안에서만 알린다 (send_list) — 목록에 없는 App 이 보내도 받지 않으니까
+      for (const auto& [topic, ad] : subscriptions)
+        if (!locked() || about_topic(topic)) best[{topic, origin_id}] = {0, ad.text};  // 목록이 있으면 내 구독은 세션 안에서만 알린다 (send_list) — 목록에 없는 App 이 보내도 받지 않으니까
     }
-    best[{kSessionTopic, origin_id}] = 0;
-    if (locked()) best[{kLockedTopic, origin_id}] = 0;
+    best[{kSessionTopic, origin_id}] = {};
+    if (locked()) best[{kLockedTopic, origin_id}] = {};
     const auto tells = advertises_to(peer);
     std::vector<std::shared_ptr<Peer>> snapshot;
     {
@@ -3282,14 +3311,14 @@ struct PeerNetwork::Impl {
     for (const auto& other : snapshot) {
       if (!other || other.get() == &peer || !other->usable()) continue;
       std::lock_guard<std::mutex> lock(other->subscription_mutex);
-      for (const auto& [key, hops] : other->subscription_apps) {
-        if (hops + 1 > kMaxHops || !tells(key.first, key.second)) continue;
+      for (const auto& [key, ad] : other->subscription_apps) {
+        if (ad.hops + 1 > kMaxHops || !tells(key.first, key.second)) continue;
         const auto found = best.find(key);
-        if (found == best.end() || found->second > hops + 1) best[key] = hops + 1;
+        if (found == best.end() || found->second.first > ad.hops + 1) best[key] = {ad.hops + 1, ad.text};
       }
     }
-    std::string text;  // 토픽 \t 거리 \t 구독한 App id (16 진수)
-    for (const auto& [key, hops] : best) text += key.first + "\t" + std::to_string(hops) + "\t" + hex_id(key.second) + "\n";
+    std::string text;  // 토픽 \t 거리 \t 구독한 App id (16 진수) [\t 받을 App]
+    for (const auto& [key, ad] : best) text += key.first + "\t" + std::to_string(ad.first) + "\t" + hex_id(key.second) + (ad.second.empty() ? "" : "\t" + ad.second) + "\n";
     {
       std::lock_guard<std::mutex> lock(peer.subscription_mutex);
       if (!force && text == peer.advertised_subscriptions) return;
@@ -3320,7 +3349,7 @@ struct PeerNetwork::Impl {
   // 이 프로세스 안에 이 토픽 구독자가 있나 (받은 프레임을 디코드할지)
   bool locally_subscribed(const std::string& topic) {
     std::lock_guard<std::mutex> lock(subscriptions_mutex);
-    return std::binary_search(subscriptions.begin(), subscriptions.end(), topic);
+    return subscriptions.count(topic) != 0;
   }
 
   // 이 토픽을 보낼 곳. peers: 받는 App 을 적지 않고 그대로 보낼 이웃, apps: 받는 App 을 적어 길 하나로 보낼 것 (deliver) —
@@ -3330,8 +3359,9 @@ struct PeerNetwork::Impl {
     std::set<std::uint64_t> apps;
     bool requested = false;  // 구독을 알린 App 이 있다 (코덱 경고용)
   };
+  // publisher: 처음 낸 App (중계하면 이 App 이 아니다). 그것을 받겠다고 한 구독에만 보낸다
   template <class Allowed>
-  Receivers receivers(const std::string& topic, const AppFilter& to, bool is_latched, const Peer* except, const Allowed& allowed) {
+  Receivers receivers(const std::string& topic, const AppFilter& to, bool is_latched, std::uint64_t publisher, const Peer* except, const Allowed& allowed) {
     Receivers out;
     std::vector<std::shared_ptr<Peer>> snapshot;
     {
@@ -3349,7 +3379,8 @@ struct PeerNetwork::Impl {
       };
       std::lock_guard<std::mutex> lock(peer->subscription_mutex);
       if (!peer->discovered && !is_latched) add(peer->remote_id);  // 아직 구독을 모른다. latched 는 구독을 알렸을 때 준다
-      for (auto it = peer->subscription_apps.lower_bound({topic, 0}); it != peer->subscription_apps.end() && it->first.first == topic; ++it) add(it->first.second), out.requested = out.requested || wanted;
+      for (auto it = peer->subscription_apps.lower_bound({topic, 0}); it != peer->subscription_apps.end() && it->first.first == topic; ++it)
+        if (it->second.from.matches(publisher)) add(it->first.second), out.requested = out.requested || wanted;
       if (wanted) out.peers.push_back(peer);
     }
     if (!about_topic(topic) && (is_latched || twice || !to.any())) out.peers.clear();
@@ -3374,7 +3405,7 @@ struct PeerNetwork::Impl {
   void forward(Peer& from, const std::shared_ptr<const Frame>& frame) {
     if (!about_topic(frame->topic) && !relay_now()->given.enabled) return;  // 중계 안 함: 직접 연결된 쪽끼리만
     const auto origin = read_origin(*frame).first;
-    const auto to = receivers(frame->topic, {}, false, &from, [&](std::uint64_t app) { return app != origin && relays_topic(frame->topic, origin, app); });
+    const auto to = receivers(frame->topic, {}, false, origin, &from, [&](std::uint64_t app) { return app != origin && relays_topic(frame->topic, origin, app); });
     for (const auto& peer : to.peers) peer->send(frame, Peer::WhenFull::drop);
     if (to.apps.empty()) return;
     Address address;
@@ -3382,21 +3413,44 @@ struct PeerNetwork::Impl {
     pass_on(from, frame->topic, *frame, address);
   }
 
-  void update_subscriptions() {
-    std::vector<std::string> topics;
-    for (const auto& info : context.topics().topic_info()) {
-      if (info.subscribers > 0) {
-        topics.push_back(info.topic);
-        // receive_remap: 로컬 cmd_vel_teleop을 구독해도 peer에게는 cmd_vel을 달라고 해야 한다.
-        for (const auto& [remote, local] : options.receive_remap) {
-          if (local == info.topic && remote != info.topic) {
-            topics.push_back(remote);
-          }
-        }
-      }
+  // 보낼 수 없는 글 (너무 많은 App · 되풀이 수를 적은 regex) 이면 모두 달라고 한다: 거르기는 구독이 받은 뒤에 한다
+  static Wanted advertised(const AppFilter& from) {
+    try {
+      return {0, detail::wire_text(from), from};
+    } catch (const std::invalid_argument&) {
+      return {};
     }
-    std::sort(topics.begin(), topics.end());
-    topics.erase(std::unique(topics.begin(), topics.end()), topics.end());
+  }
+  // 상대의 광고 한 줄. built: 이미 지은 필터 (글 → 필터) — regex 를 광고마다 다시 짓지 않고, 서로 다른 글의 수를 묶는다. 읽을 수 없으면 아무것도 보내지 않는다
+  static constexpr std::size_t kMaxWantedTexts = 256;
+  Wanted read_wanted(std::uint64_t app, int hops, std::string text, std::map<std::string, AppFilter>& built) {
+    if (text.empty()) return {hops, {}, {}};
+    auto found = built.find(text);
+    if (found == built.end()) {
+      AppFilter from = no_app();
+      try {
+        if (built.size() >= kMaxWantedTexts) throw std::invalid_argument("too many different App lists");
+        from = detail::read_wire(text);
+      } catch (const std::exception& error) {
+        complain("wanted " + hex_id(app), "'" + tag(app) + "' 의 구독 광고를 읽을 수 없다: " + error.what());
+        return {hops, std::move(text), std::move(from), false};
+      }
+      found = built.emplace(text, std::move(from)).first;
+    }
+    return {hops, std::move(text), found->second};
+  }
+
+  void update_subscriptions() {
+    std::unique_lock<std::mutex> turn(update_mutex);
+    auto wanted = context.topics().wanted();
+    // receive_remap: 로컬 cmd_vel_teleop을 구독해도 peer에게는 cmd_vel을 달라고 해야 한다.
+    std::map<std::string, AppFilter> remapped;
+    for (const auto& [remote, local] : options.receive_remap)
+      if (const auto found = wanted.find(local); found != wanted.end() && remote != local) remapped.emplace(remote, found->second);
+    for (const auto& [remote, from] : remapped)
+      if (const auto [found, fresh] = wanted.try_emplace(remote, from); !fresh) found->second = found->second.either(from);
+    std::map<std::string, Wanted> topics;
+    for (const auto& [topic, from] : wanted) topics.emplace(topic, advertised(from));
     {
       std::lock_guard<std::mutex> lock(subscriptions_mutex);
       if (topics == subscriptions) {
@@ -3404,13 +3458,19 @@ struct PeerNetwork::Impl {
       }
       {
         std::lock_guard<std::mutex> seen_lock(seen_mutex);
-        std::erase_if(latched_seen, [&](const auto& entry) { return !entry.second.kept && !std::binary_search(subscriptions.begin(), subscriptions.end(), bare_topic(std::get<0>(entry.first))); });
+        std::erase_if(latched_seen, [&](const auto& entry) {  // 받지 않던 App 의 것도: 다시 받을 때 중복이라고 버리지 않게
+          if (entry.second.kept) return false;
+          const auto asked = subscriptions.find(bare_topic(std::get<0>(entry.first)));
+          return asked == subscriptions.end() || !asked->second.from.matches(std::get<1>(entry.first));
+        });
       }
       subscriptions = topics;
     }
+    turn.unlock();
     if (peer_debug()) {
-      system_log(LogLevel::Debug, "srf.net", "subscribe %zu topics: %s", topics.size(),
-                   join_lines(topics).c_str());
+      std::string names;
+      for (const auto& [topic, ad] : topics) names += topic + "\n";
+      system_log(LogLevel::Debug, "srf.net", "subscribe %zu topics: %s", topics.size(), names.c_str());
     }
     propagate_subscriptions();
     send_lists();
@@ -3681,7 +3741,7 @@ struct PeerNetwork::Impl {
       if (event == nullptr) {
         return;
       }
-      auto to = locked() ? Receivers{} : receivers(topic, {}, false, nullptr, [](std::uint64_t) { return true; });
+      auto to = locked() ? Receivers{} : receivers(topic, {}, false, origin_id, nullptr, [](std::uint64_t) { return true; });
       to.apps.merge(listeners(topic));  // 보안을 켰으면 확인된 App 에게만
       if (to.peers.empty() && to.apps.empty()) {
         return;
@@ -3710,7 +3770,7 @@ struct PeerNetwork::Impl {
     const bool open = !locked() || about_topic(topic);  // 구독 광고만 보고 보내도 되나 (목록이 있으면 확인된 구독자에게만)
     const auto find_receivers = [&] {
       if (open) {
-        targets = receivers(topic, to, is_latched, nullptr, [](std::uint64_t) { return true; });
+        targets = receivers(topic, to, is_latched, origin_id, nullptr, [](std::uint64_t) { return true; });
       } else {
         targets.apps = listeners(topic, to);
         targets.requested = !targets.apps.empty();
@@ -4053,7 +4113,13 @@ struct PeerNetwork::Impl {
       } else if (frame.topic == "__subscribe") {
         const std::string text(frame.payload.begin(), frame.payload.end());
         std::set<std::string> requested;
-        std::map<std::pair<std::string, std::uint64_t>, int> apps;
+        Ads apps;
+        std::map<std::string, AppFilter> built;
+        {
+          std::lock_guard<std::mutex> lock(peer.subscription_mutex);
+          for (const auto& [key, ad] : peer.subscription_apps)
+            if (ad.readable) built.emplace(ad.text, ad.from);
+        }
         for (const auto& line : split_lines(text)) {
           const std::size_t tab = line.find('\t');
           const std::size_t tab2 = tab == std::string::npos ? tab : line.find('\t', tab + 1);
@@ -4063,8 +4129,9 @@ struct PeerNetwork::Impl {
           const auto hops = read_hops(std::string_view(line).substr(tab + 1, tab2 - tab - 1), app == peer.remote_id);
           if (!hops) continue;
           const std::string topic = line.substr(0, tab);
+          const std::size_t tab3 = line.find('\t', tab2 + 1);
           requested.insert(topic);
-          apps[{topic, app}] = *hops;
+          apps[{topic, app}] = read_wanted(app, *hops, tab3 == std::string::npos ? std::string() : line.substr(tab3 + 1), built);
         }
         std::vector<std::shared_ptr<Peer>> others;
         {
@@ -4078,14 +4145,17 @@ struct PeerNetwork::Impl {
           std::map<std::string, std::set<std::uint64_t>> added;
           {
             std::lock_guard<std::mutex> lock(peer.subscription_mutex);
-            for (const auto& [key, hops] : apps)
-              if (peer.subscription_apps.count(key) == 0) added[key.first].insert(key.second);
+            for (const auto& [key, ad] : apps)
+              if (const auto known = peer.subscription_apps.find(key); ad.from.matches(origin_id) && (known == peer.subscription_apps.end() || !known->second.from.matches(origin_id))) added[key.first].insert(key.second);
             peer.subscriptions = std::move(requested);
             before = std::exchange(peer.subscription_apps, apps);
           }
           for (const auto& other : others) {  // 다른 길로 벌써 준 App 은 뺀다
             std::lock_guard<std::mutex> lock(other->subscription_mutex);
-            for (auto& [topic, who] : added) std::erase_if(who, [&, &name = topic](std::uint64_t app) { return other->subscription_apps.count({name, app}) != 0; });
+            for (auto& [topic, who] : added) std::erase_if(who, [&, &name = topic](std::uint64_t app) {
+              const auto known = other->subscription_apps.find({name, app});
+              return known != other->subscription_apps.end() && known->second.from.matches(origin_id);
+            });
           }
           if (!locked()) kept = kept_for(added);  // 켰으면 확인된 구독 목록 (on_session) 으로 준다
         }

@@ -8,6 +8,7 @@
 
 #include "srf_engine/executor/executor.hpp"
 #include "srf_engine/executor/strand.hpp"
+#include "srf_engine/net/app_filter.hpp"
 #include "srf_engine/qos.hpp"
 #include "srf_engine/time/time_source.hpp"
 #include "srf_engine/topic/deadline_missed.hpp"
@@ -44,6 +45,13 @@ class SubscriptionBase : public std::enable_shared_from_this<SubscriptionBase> {
 
   virtual void push(const std::shared_ptr<const void>& message, const Delivery& delivery, double now) = 0;
   virtual void drain() = 0;  // Executor가 부르는 큐 비우기 (같은 구독 안에서 순서 보장)
+  // 이 구독이 받을 App. asked: 구독할 때 적은 것 (거르기는 그 구독의 filter 가 한다), chosen: 나중에 바꾸는 것 (TopicRegistry::receive_from)
+  void ask_from(net::AppFilter from);
+  void choose_from(net::AppFilter from);
+  [[nodiscard]] net::AppFilter chosen_from() const;
+  [[nodiscard]] net::AppFilter wanted_from() const;  // 다른 App 들에게 알릴 것 (노드는 뺀다). 맞지 않는 App 은 보내지 않는다
+  std::atomic<bool> from_every_app{false};  // receive_from 이 건드리지 않는다: 보낸 goal 의 답 (ActionClient) 은 지금 고른 App 이 아니어도 와야 한다
+  void pause();  // 큐에 쌓기만 한다. 부른 수만큼 start() 할 때까지
   std::atomic<bool> only_from{false};  // 어느 App 의 것만 받을지 적은 구독 (net::AppFilter::names_apps)
   virtual void forget_origin(std::uint64_t origin) = 0;  // App 이 떠났다. 이미 받은 것은 콜백까지 가지만, 떠난 App 들의 것은 노드 이름마다 (명령은 모두 합쳐) depth 개까지다
   virtual void origin_back(std::uint64_t origin) = 0;    // 그 App 이 다시 붙었다: 남은 것은 다시 그 App 의 몫이다
@@ -57,6 +65,7 @@ class SubscriptionBase : public std::enable_shared_from_this<SubscriptionBase> {
 
   // 큐에 넣어도 되나: deadline 이 맞고 lifespan 이 안 지났다 (아니면 세고 false)
   bool accept(const Delivery& delivery, double now);
+  [[nodiscard]] bool from_chosen_app(const Delivery& delivery) const;  // 이 App 안에서 낸 것은 늘 받는다
   // 콜백에 줘도 되나: 큐에서 기다리는 사이 lifespan 이 지났으면 세고 false
   bool deliver(const Delivery& delivery);
   void schedule();
@@ -71,8 +80,9 @@ class SubscriptionBase : public std::enable_shared_from_this<SubscriptionBase> {
   std::weak_ptr<ChannelBase> channel_;  // cancel()이 이 채널의 구독 목록에서만 자신을 뺀다
   mutable std::mutex mutex_;
   NodeCell node_;  // mutex_
+  net::AppFilter asked_, chosen_;  // mutex_
   bool scheduled_ = false;
-  bool paused_ = true;
+  int paused_ = 1;  // 만든 쪽의 start() 를 기다린다
   std::atomic<bool> closed_{false};
   std::atomic<std::uint64_t> dropped_{0};
   std::atomic<std::uint64_t> delivered_{0};

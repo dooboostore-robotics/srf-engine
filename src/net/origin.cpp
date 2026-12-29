@@ -242,6 +242,16 @@ std::string entry_text(const AppEntry& entry) {
 }
 }  // namespace
 
+AppFilter AppFilter::either(const AppFilter& other) const {
+  if (any() || other.any()) return {};
+  std::map<std::string, AppEntry> out;  // 글 차례로: 같은 것을 합치면 늘 같은 글이다
+  for (const auto* entries : {entries_.get(), other.entries_.get()})
+    for (const auto& entry : *entries) out.emplace(entry_text(entry), entry);
+  std::vector<AppEntry> all;
+  for (auto& [text, entry] : out) all.push_back(std::move(entry));
+  return AppFilter(std::move(all));
+}
+
 std::string to_string(const AppFilter& app) {
   if (app.any()) return "all";
   std::string out;

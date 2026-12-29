@@ -36,7 +36,7 @@ class SubscriptionImpl final : public SubscriptionBase {
         callback_(std::move(callback)), filter_(std::move(filter)) {}
 
   void push(const std::shared_ptr<const void>& message, const Delivery& delivery, double now) override {
-    if (!addressed(delivery)) return;
+    if (!addressed(delivery) || !from_chosen_app(delivery)) return;
     auto typed = std::shared_ptr<const T>(message, static_cast<const T*>(message.get()));
     if (filter_ && !filter_(*typed, delivery)) {
       return;  // 큐에 넣기 전에 거른다: 걸러질 메시지가 KEEP_LAST 자리를 밀어내지 않게
@@ -54,7 +54,7 @@ class SubscriptionImpl final : public SubscriptionBase {
       if (qos_.depth.has_value()) {
         dropped_.fetch_add(keep_last(queue_, queue_.back().second, *qos_.depth, counts_by_node(qos_)), std::memory_order_relaxed);
       }
-      if (!paused_ && !scheduled_) {
+      if (paused_ == 0 && !scheduled_) {
         scheduled_ = true;
         post = true;
       }

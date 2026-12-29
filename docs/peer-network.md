@@ -139,10 +139,10 @@ sequenceDiagram
   participant B as Peer B (listening)
   A->>B: TCP connect
   par both sides at once
-    A->>B: __hello  version=19, auth=1, name=pc, id=…, encrypt=1, key=(public)
-    B->>A: __hello  version=19, auth=1, name=robot, id=…, encrypt=1, key=(public)
+    A->>B: __hello  version=20, auth=1, name=pc, id=…, encrypt=1, key=(public)
+    B->>A: __hello  version=20, auth=1, name=robot, id=…, encrypt=1, key=(public)
   end
-  Note over A,B: different version → disconnect immediately<br/>"상대 v18, 이쪽 v19 — 같은 srf 버전으로 빌드하라"<br/>(peer v18, local v19 — build both with the same srf version)
+  Note over A,B: different version → disconnect immediately<br/>"상대 v19, 이쪽 v20 — 같은 srf 버전으로 빌드하라"<br/>(peer v19, local v20 — build both with the same srf version)
   A->>B: __auth 1  (Noise IK, only the holder of B's key can read it)
   Note over B: is this name listed with this key? If not, disconnect without an answer
   B->>A: __auth 2  (proves B's key)
@@ -484,7 +484,7 @@ A type without a codec **still works locally**; if a remote peer subscribes to t
 | `__pong` | the ping's text, then the receiver's system time when it arrived and when it answers (`sim` instead when the App runs on simulated time) | answer to `__ping`; gives the round trip and the clock offset |
 | `__clocks` | one `app id, offset, uncertainty, hops` per line | every 2 s: clock offsets of the Apps behind this one ([clock-sync.md](clock-sync.md)) |
 | `__discover_request` | (none) | when the latest topic list is needed |
-| `__subscribe` | one `topic TAB hops TAB app id` per line: the App that subscribes (including the original names from receive_remap). `srf/session` is in every list and gives the way to that App. An App with `clients` lists nothing else here | right after ready, and whenever subscriptions change |
+| `__subscribe` | one `topic TAB hops TAB app id [TAB Apps]` per line: the App that subscribes (including the original names from receive_remap). `srf/session` is in every list and gives the way to that App. An App with `clients` lists nothing else here | right after ready, and whenever subscriptions change. The Apps at the end are those the subscription wants (`receive_from`, `from`): another App does not send. Empty means all |
 | `__services` | one `service TAB hops TAB app id` per line: the App that serves it | right after ready, and whenever services change |
 
 ### 6.5 RPC envelope
@@ -630,6 +630,8 @@ When robot1 publishes, the hub receives it and relays it to robot2 and robot3 (i
 A peer's `__subscribe` to each neighbour lists its own subscriptions **plus every other neighbour's** (split horizon), each with the subscribing App and a hop count, and is
 sent again only when it changes. So in a chain `A ← B ← C`, when C subscribes to A's camera, B asks A for it on C's behalf — even if nothing in B
 subscribes — and A sends each frame **once**, to B. B forwards it to C (and D, E, … if they are connected to B).
+
+**The wanted Apps travel with it.** What `node.receive_from({"pak"})` or `subscribe(…, from)` chooses is written into the list, and a relaying App hands it on, so an App that nobody chose does not send at all. The choices of the subscriptions of one App are joined. Choosing an App again brings its latched values again. A choice of a node is told as its App; the node is sorted out on arrival.
 
 ```mermaid
 flowchart LR

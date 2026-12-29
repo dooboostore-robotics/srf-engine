@@ -38,6 +38,7 @@ class AppFilter {
   [[nodiscard]] bool names_apps() const;  // 항목마다 App 을 적었다 (":lidar_front" 가 없다)
   [[nodiscard]] AppFilter apps() const;                  // App 부분만. App 을 적지 않은 항목 (":lidar_front") 이 있으면 모두
   [[nodiscard]] AppFilter at(std::uint64_t app) const;   // 그 App 하나로 좁힌다. 노드 부분은 그대로
+  [[nodiscard]] AppFilter either(const AppFilter& other) const;  // 둘 가운데 하나에라도 맞으면. 하나라도 비면 (모두) 모두
   [[nodiscard]] std::uint64_t exact() const;  // id 를 다 적은 항목 하나뿐이면 그 id, 아니면 0
 
  private:
@@ -47,6 +48,8 @@ class AppFilter {
 [[nodiscard]] inline AppFilter app_named(std::string name) { return AppFilter(std::vector<AppEntry>{{0, std::move(name), 0, nullptr}}); }  // 이름 그대로 (regex 로 읽지 않는다)
 [[nodiscard]] AppFilter apps_named(const std::vector<std::string>& names);  // 이름들 그대로. 비면 모두
 [[nodiscard]] inline AppFilter app_id(std::uint64_t id) { return AppFilter(std::vector<AppEntry>{{id, {}, 16, nullptr}}); }
+
+[[nodiscard]] inline AppFilter no_app() { return app_id(0); }  // 아무 App 에도 맞지 않는다 (빈 목록은 모두다)
 
 // 한 항목의 글 → 필터. 비었거나, id 가 16 진 6~16 자리가 아니거나, regex 가 잘못됐으면 까닭을 적은 std::invalid_argument
 [[nodiscard]] AppFilter parse_app(std::string_view text);
