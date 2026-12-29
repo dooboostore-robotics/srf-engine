@@ -27,6 +27,7 @@ struct TopicSwitch {
   bool clear = false;                    // 끌 때 빈 것을 한 번 낸다 (latched). 받는 쪽이 빈 것을 "내려라 · 지워라" 로 읽는 토픽 (map · map_markers …) 에는 켜지 않는다
   std::string warning{};                 // 끄면 생기는 일. 있으면 끌 때 WARN, 없으면 INFO
   std::function<void(bool on)> on_change{};  // 바뀐 뒤 (켤 때 새로 만들어 내기 등)
+  bool always = false;                   // LifecycleNode 가 inactive 여도 낸다 (rosout · diagnostics · parameter_events · transition_event)
 };
 
 // srf 노드의 기본형: Context를 반드시 가진다. 이름은 Context 안에서 유일해야 한다.
@@ -49,7 +50,8 @@ class Node {
 
   // 이 노드가 만든 타이머/구독/서비스를 정리한다 (여러 번 불러도 안전). 도는 콜백은 끝날 때까지 기다린다 (CallbackGroup::Reentrant 의 것은 기다리지 않는다).
   //   두 노드의 콜백이 동시에 서로를 정리하면 둘 다 끝나지 않는다 (2 초마다 로그에 무엇을 기다리는지)
-  void shutdown();
+  // 물려받은 클래스는 소멸자의 첫 줄에서 부른다: ~Node 가 기다릴 때는 그 클래스의 멤버가 이미 없다. 자기 스레드가 있으면 그것부터 끝낸 (join) 뒤에
+  virtual void shutdown();
 
   // 이 노드가 쓰는 토픽 · 서비스 · 액션 이름의 실제 이름 (Context::Options::remappings). 아래 publish/subscribe/… 는 스스로 푼다 —
   // Node 를 거치지 않는 것 (Sensor 가 context().topics() 로 내는 토픽 …) 에 이름을 넘길 때 쓴다
@@ -239,6 +241,8 @@ class Node {
 
  private:
   friend class App;  // 다 만든 노드의 note_class
+  friend class LifecycleNode;  // note_lifecycle
+  void note_lifecycle(std::uint8_t level, const std::string& state, const std::string& reason);  // diagnostics 에 상태와 까닭을
   void note_class();  // 이 노드의 클래스를 토픽에 알린다 (바뀌었을 때만). 생성자 안에서는 그때까지 만들어진 클래스라, 낼 때 · 구독할 때마다와 App 이 다 만든 뒤에 본다
   void record_publisher(const std::string& topic, const std::string& resolved, std::string_view type);  // 처음이면 스위치도
   void apply_switch(const std::string& parameter);
@@ -263,6 +267,8 @@ class Node {
   std::vector<ServiceServer> services_;
   mutable std::mutex interfaces_mutex_;
   std::vector<Interface> interfaces_;
+  std::uint8_t lifecycle_level_ = 0;  // interfaces_mutex_. LifecycleNode 만 쓴다 (state 가 비면 보통 노드)
+  std::string lifecycle_state_, lifecycle_reason_;
   struct Switch {
     std::string topic;  // 이름 바꾸기를 푼 것
     TopicSwitch options;

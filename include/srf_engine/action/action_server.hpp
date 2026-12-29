@@ -113,6 +113,10 @@ class ActionServer {
   using Handle = ServerGoalHandle<Goal, Feedback>;
 
   SendGoalResponse on_send_goal(const SendGoalRequest& request) {
+    if (node_ != nullptr && !context_.topics().node_active(node_->node)) {  // nav2 의 SimpleActionServer 와 같다
+      system_log(LogLevel::Warn, node_->node.c_str(), "a goal of '%s' is refused: the node is not active", name_.c_str());
+      return SendGoalResponse{false};
+    }
     Goal goal;
     try {
       goal = std::any_cast<Goal>(request.goal);
@@ -170,6 +174,7 @@ class ActionServer {
         }
         handle = it->second;
       }
+      if (node_ != nullptr && !context_.topics().node_active(node_->node)) handle->request_cancel();  // 그 사이 노드가 꺼졌다
       if (!handle->is_cancel_requested()) {
         try {
           const net::detail::OriginScope scope(handle->origin(), handle->node());  // 실행 스레드에서도 net::message_origin() = goal 을 보낸 App · 노드

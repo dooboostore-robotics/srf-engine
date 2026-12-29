@@ -60,7 +60,10 @@ add_library(srf_engine STATIC
   src/net/codecs/parameters.cpp
   src/net/codecs/control.cpp
   src/net/codecs/actions.cpp
+  src/net/codecs/lifecycle.cpp
   src/node.cpp
+  src/lifecycle/state_machine.cpp
+  src/lifecycle/lifecycle_node.cpp
   src/math.cpp
   src/parameter/param_value.cpp
   src/parameter/parameter_manager.cpp
@@ -134,6 +137,7 @@ if(SRF_BUILD_TESTS)
     tests/test_node_select.cpp
     tests/test_app_select.cpp
     tests/test_topic_switch.cpp
+    tests/test_lifecycle.cpp
     tests/test_cloud_io.cpp
     tests/test_timers.cpp
     tests/test_parameters.cpp

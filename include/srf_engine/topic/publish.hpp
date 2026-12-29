@@ -57,6 +57,15 @@ void publish_to(TopicState& state, Channel<T>& channel, const std::string& topic
   }
 }
 
+// 진단을 끄는 말
+template <class Names>
+msgs::DiagnosticArray diagnostics_off(double stamp, const Names& names) {
+  msgs::DiagnosticArray off;
+  off.header.stamp = stamp;
+  for (const auto& name : names) off.status.push_back({0, name, DIAGNOSTIC_OFF, "", {}});
+  return off;
+}
+
 inline bool moves(const msgs::Twist& v) { return v.linear.x != 0.0 || v.linear.y != 0.0 || v.linear.z != 0.0 || v.angular.x != 0.0 || v.angular.y != 0.0 || v.angular.z != 0.0; }
 
 // 스위치를 지나 낸다. 꺼져 있으면 latched 만 기억해 두고 (켤 때 낸다) 돌아간다
@@ -65,9 +74,10 @@ void publish_gated(const std::shared_ptr<TopicState>& state, const std::shared_p
                    const std::shared_ptr<const T>& message, QoS qos, const NodeCell& node, PublishGate* gate) {
   constexpr bool velocity = std::is_same_v<T, msgs::Twist>, diagnostics = std::is_same_v<T, msgs::DiagnosticArray>;
   if (gate != nullptr) {
-    const bool on = gate->on.load(std::memory_order_acquire);
+    bool on = gate->on.load(std::memory_order_acquire);
     if (velocity || diagnostics || qos.latched()) {
       std::lock_guard<std::mutex> lock(gate->mutex);
+      on = gate->on.load();  // 그 사이 열렸으면 이것도 나간다
       if (!gate->send) {
         gate->send = [weak = std::weak_ptr<TopicState>(state), channel, topic, qos, node](const std::shared_ptr<const void>& what) {
           const auto alive = weak.lock();
@@ -100,8 +110,10 @@ void publish_gated(const std::shared_ptr<TopicState>& state, const std::shared_p
     if constexpr (velocity) {
       if (!moves(*message)) return;
     } else {
-      last.header = message->header;
-      for (const auto& status : message->status) last.status.push_back({0, status.name, DIAGNOSTIC_OFF, "", {}});
+      if (gate->enabled) return;  // 노드가 inactive 일 뿐이다 (turn_gate 와 같다): 진단을 끈 것이 아니다
+      std::vector<std::string> names;
+      for (const auto& status : message->status) names.push_back(status.name);
+      last = diagnostics_off(message->header.stamp, names);
     }
     publish_to<T>(*state, *channel, topic, std::make_shared<const T>(std::move(last)), qos, node);
   }

@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <string_view>
 #include <typeindex>
@@ -38,6 +39,8 @@ struct TopicState {
   mutable std::mutex mutex;
   std::unordered_map<std::string, std::shared_ptr<ChannelBase>> channels;
   std::unordered_map<std::string, std::vector<std::pair<std::string, std::shared_ptr<PublishGate>>>> gates;  // 토픽 → (노드, 스위치)
+  std::set<std::string, std::less<>> inactive;  // active 가 아닌 LifecycleNode 들
+  std::set<std::string, std::less<>> leaving;   // active 를 떠나는 중: 아직 내지만 새 goal 은 받지 않는다
   std::map<std::string, NodeCell, std::less<>> nodes;  // 노드 이름 → 이름칸 (노드가 사라져도 남는다: 이름은 Context 안에서 다시 쓰이지 않는다)
   NodeCell node_locked(std::string_view node) {
     if (node.empty()) return nullptr;

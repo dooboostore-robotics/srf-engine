@@ -441,6 +441,7 @@ docs/          the engine guide, built-in nodes, peer networking
 |---|---|
 | [엔진 가이드](docs/README_KO.md) | Context · 노드 · 토픽과 QoS · Executor와 노드별 strand · Timer · 파라미터 · 서비스 · 액션 · 수학 · URDF · 메시지 · 로깅 · Extension · 유틸리티 |
 | [**Peer 네트워킹 (PeerNetwork)**](docs/peer-network_KO.md) | 로봇과 로봇, 프로세스와 프로세스: 탐색 · 연결 수명 주기 · 보안 · 바이트 단위 메시지 구성 · 송신 스케줄링 · 플릿 전체 flooding과 루프 방지 · 서비스와 액션 · 검증 · ROS 2와 비교 |
+| [**라이프사이클**](docs/lifecycle_KO.md) | ROS 2 처럼 상태가 있는 노드: `LifecycleNode`, 전이와 서비스, 장치가 빠졌다 돌아올 때 |
 | [**플러그인**](docs/plugins_KO.md) | 갈아끼우는 부분의 공통 바탕: 이름 → 만드는 함수, 도는 중에 바꾸기, 내 것 더하기 |
 | [**여러 PC 의 시계**](docs/clock-sync_KO.md) | PC 들의 시계가 얼마나 어긋났는지 보기, 인터넷 없이 chrony로 맞추기 |
 

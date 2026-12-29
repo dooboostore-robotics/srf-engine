@@ -282,10 +282,14 @@ class TopicRegistry {
   // 이 App 의 발행자 · 구독 모두 (다른 App 의 것까지는 net::topic_detail)
   [[nodiscard]] std::vector<TopicEndpoint> endpoints() const;
   // 노드가 내는 토픽의 스위치 (Node::switch_topic 이 부른다). 이미 있으면 그대로 둔다
-  void add_switch(const std::string& topic, const std::string& node, std::string parameter, bool on, bool clear);
+  void add_switch(const std::string& topic, const std::string& node, std::string parameter, bool on, bool clear, bool always = false);
   // 켜고 끈다. 바뀌었으면 true. 끌 때 속도 명령은 0, clear 인 latched 는 빈 것을 한 번 내고, 켤 때 latched 는 밀린 것을 바로 낸다
   bool set_publishing(const std::string& topic, const std::string& node, bool on);
   [[nodiscard]] bool publishing(const std::string& topic, std::string_view node) const;
+  // 노드가 active 가 아니면 그 노드의 토픽은 (always 말고) 나가지 않는다 (LifecycleNode 가 부른다). 끌 때 속도 명령은 0 을 한 번, 켤 때 latched 는 밀린 것을 낸다. 파라미터는 그대로다
+  void set_node_active(const std::string& node, bool active);
+  void set_node_leaving(const std::string& node);               // 곧 active 를 떠난다: 아직 내지만 node_active 는 false. 다음 set_node_active 까지
+  [[nodiscard]] bool node_active(std::string_view node) const;  // LifecycleNode 가 아니면 true
   // 이 App 의 발행자가 있는데 모두 꺼져 있나 (안 오는 것이 고장이 아니다)
   [[nodiscard]] bool silenced(const std::string& topic) const;
   // 끝난 노드를 발행자에서 뺀다 (Node::shutdown)
@@ -295,6 +299,7 @@ class TopicRegistry {
   void set_node(std::string_view node, std::string node_class, std::uint64_t id);
 
  private:
+  bool turn_gate(const std::string& topic, const std::string& node, std::atomic<bool> detail::PublishGate::*which, bool value);
   void install_hooks_locked(std::shared_ptr<const detail::PublishHooks> hooks) {
     state_->hook_versions.push_back(std::move(hooks));
     state_->publish_hooks.store(state_->hook_versions.back().get(), std::memory_order_release);

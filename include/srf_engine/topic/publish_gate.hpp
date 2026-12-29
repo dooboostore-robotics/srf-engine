@@ -19,7 +19,10 @@ namespace srf_engine::detail {
 struct PublishGate {
   std::string parameter;  // 켜고 끄는 파라미터 이름
   bool clear = false;     // latched 토픽을 끌 때 빈 것 (T{}) 을 한 번 낸다
-  std::atomic<bool> on{true};
+  bool always = false;    // 노드가 inactive 여도 낸다 (rosout · diagnostics …)
+  std::atomic<bool> enabled{true};  // 파라미터의 값
+  std::atomic<bool> active{true};   // 노드의 상태 (LifecycleNode. 보통 노드는 늘 true)
+  std::atomic<bool> on{true};       // enabled && active — 발행은 이것만 본다
 
   std::mutex mutex;  // 아래 모두
   std::deque<std::shared_ptr<const void>> kept;  // latched: 노드가 마지막에 낸 depth 개 (꺼진 동안의 것도)

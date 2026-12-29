@@ -440,6 +440,7 @@ docs/          the engine guide, built-in nodes, peer networking
 |---|---|
 | [Engine guide](docs/README.md) | Context · Node · Topics and QoS · Executor and per-node strands · Timers · Parameters · Services · Actions · math · URDF · Messages · Logging · Extensions · Utilities |
 | [**Peer networking (PeerNetwork)**](docs/peer-network.md) | Robot to robot, process to process: discovery · connection lifecycle · security · byte-level message layout · send scheduling · fleet-wide flooding and loop prevention · services and actions · validation · comparison with ROS 2 |
+| [**Lifecycle**](docs/lifecycle.md) | Nodes with states as in ROS 2: `LifecycleNode`, its transitions and services, a device that goes and comes back |
 | [**Plugins**](docs/plugins.md) | The base of every swappable part: name → factory, switching while it runs, adding your own |
 | [**Clocks of several PCs**](docs/clock-sync.md) | How far apart the clocks of the PCs are, and setting them with chrony without Internet |
 

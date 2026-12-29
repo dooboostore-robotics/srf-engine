@@ -102,7 +102,7 @@ std::vector<TopicEndpoint> TopicRegistry::endpoints() const {
       const auto [node, node_class, id] = named(cell);
       TopicEndpoint endpoint{name, channel->type_name, node, node_class, true, qos};
       endpoint.node_id = id;
-      if (const auto gate = state_->gate_locked(name, node)) endpoint.parameter = gate->parameter, endpoint.on = gate->on.load();
+      if (const auto gate = state_->gate_locked(name, node)) endpoint.parameter = gate->parameter, endpoint.on = gate->enabled.load();
       result.push_back(std::move(endpoint));
     }
     for (const auto& subscriber : *channel->subscribers) {
@@ -114,17 +114,48 @@ std::vector<TopicEndpoint> TopicRegistry::endpoints() const {
   return result;
 }
 
-void TopicRegistry::add_switch(const std::string& topic, const std::string& node, std::string parameter, bool on, bool clear) {
+void TopicRegistry::add_switch(const std::string& topic, const std::string& node, std::string parameter, bool on, bool clear, bool always) {
   std::lock_guard<std::mutex> lock(state_->mutex);
   if (state_->gate_locked(topic, node)) return;
   auto gate = std::make_shared<detail::PublishGate>();
   gate->parameter = std::move(parameter);
   gate->clear = clear;
-  gate->on = on;
+  gate->always = always;
+  gate->enabled = on;
+  gate->active = always || state_->inactive.count(node) == 0;
+  gate->on = gate->enabled && gate->active;
   state_->gates[topic].emplace_back(node, std::move(gate));
 }
 
 bool TopicRegistry::set_publishing(const std::string& topic, const std::string& node, bool on) {
+  return turn_gate(topic, node, &detail::PublishGate::enabled, on);
+}
+
+void TopicRegistry::set_node_active(const std::string& node, bool active) {
+  std::vector<std::string> topics;
+  {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    state_->leaving.erase(node);
+    if (active) state_->inactive.erase(node);
+    else state_->inactive.insert(node);
+    for (const auto& [topic, gates] : state_->gates)
+      for (const auto& [name, gate] : gates) if (name == node && !gate->always) topics.push_back(topic);
+  }
+  for (const auto& topic : topics) turn_gate(topic, node, &detail::PublishGate::active, active);
+}
+
+void TopicRegistry::set_node_leaving(const std::string& node) {
+  std::lock_guard<std::mutex> lock(state_->mutex);
+  state_->leaving.insert(node);
+}
+
+bool TopicRegistry::node_active(std::string_view node) const {
+  std::lock_guard<std::mutex> lock(state_->mutex);
+  return state_->inactive.count(node) == 0 && state_->leaving.count(node) == 0;
+}
+
+bool TopicRegistry::turn_gate(const std::string& topic, const std::string& node, std::atomic<bool> detail::PublishGate::*which, bool value) {
+  const bool by_parameter = which == &detail::PublishGate::enabled;
   std::shared_ptr<detail::PublishGate> gate;
   bool alone = true;  // 이 토픽을 내는 (켜진) 다른 노드가 없다
   {
@@ -146,24 +177,24 @@ bool TopicRegistry::set_publishing(const std::string& topic, const std::string& 
   net::AppFilter to;
   {
     std::lock_guard<std::mutex> lock(gate->mutex);
-    if (gate->on.exchange(on) == on) return false;  // 문을 먼저 닫는다: 아래의 0 뒤에 다른 스레드의 속도가 나가지 않게
+    if (((*gate).*which).exchange(value) == value) return false;
+    const bool on = gate->enabled && gate->active;
+    const bool empties = by_parameter && !value && gate->clear && !gate->kept.empty() && alone;  // 받은 쪽에 남은 것을 지운다. 노드가 inactive 여도
+    if (gate->on.exchange(on) == on && !empties) return true;  // 다른 쪽이 이미 막고 있다. 문을 먼저 닫는다: 아래의 0 뒤에 다른 스레드의 속도가 나가지 않게
     send = gate->send;
     if (on) {
       messages.assign(gate->kept.end() - static_cast<std::ptrdiff_t>(gate->unsent), gate->kept.end());
       gate->unsent = 0;
     } else {
       for (const auto& weak : gate->watches) if (const auto watch = weak.lock()) watch->rest();
-      if (!gate->statuses.empty()) {
-        msgs::DiagnosticArray array;
-        array.header.stamp = state_->time->now();
-        for (const auto& name : gate->statuses) array.status.push_back({0, name, DIAGNOSTIC_OFF, "", {}});
-        messages.push_back(std::make_shared<const msgs::DiagnosticArray>(std::move(array)));
+      if (by_parameter && !gate->statuses.empty()) {
+        messages.push_back(std::make_shared<const msgs::DiagnosticArray>(detail::diagnostics_off(state_->time->now(), gate->statuses)));
         gate->statuses.clear();
       } else if (gate->moving) {
         messages.push_back(nullptr);
         to = gate->to;
         gate->moving = false;
-      } else if (gate->clear && !gate->kept.empty() && alone) {  // 다른 노드도 내고 있으면 그 값을 덮지 않는다
+      } else if (empties) {  // 다른 노드도 내고 있으면 그 값을 덮지 않는다
         messages.push_back(nullptr);
         gate->unsent = gate->kept.size();
       }

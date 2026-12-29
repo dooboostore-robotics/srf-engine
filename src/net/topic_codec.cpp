@@ -1,4 +1,5 @@
 #include "srf_engine/net/topic_codec.hpp"
+#include "srf_engine/msgs/lifecycle_msgs.hpp"
 #include "srf_engine/msgs/nvblox_msgs.hpp"
 #include "srf_engine/parameter/parameter_event.hpp"
 
@@ -965,6 +966,25 @@ std::optional<ParameterEvent> decode_parameter_event(Reader& r) {
   return event;
 }
 
+// ---- TransitionEvent (lifecycle_msgs) ----
+void encode(Writer& w, const msgs::lifecycle_msgs::TransitionEvent& event) {
+  w.f64(event.stamp);
+  w.u8(event.transition.id);
+  w.str(event.transition.label);
+  for (const auto* state : {&event.start_state, &event.goal_state}) w.u8(state->id), w.str(state->label);
+  w.str(event.reason);
+}
+
+msgs::lifecycle_msgs::TransitionEvent decode_transition_event(Reader& r) {
+  msgs::lifecycle_msgs::TransitionEvent event;
+  event.stamp = r.f64();
+  event.transition.id = r.u8();
+  event.transition.label = r.str();
+  for (auto* state : {&event.start_state, &event.goal_state}) state->id = r.u8(), state->label = r.str();
+  event.reason = r.str();
+  return event;
+}
+
 // ---- JSON (bag export) ----
 void jnum(std::string& o, double v) {
   if (!std::isfinite(v)) {
@@ -1320,6 +1340,19 @@ void json(std::string& o, const msgs::ServiceEvent& e) {
   }
   if (!e.ok) jstr(j.key("error"), e.error);
 }
+void json(std::string& o, const msgs::lifecycle_msgs::TransitionEvent& e) {
+  const auto part = [](std::string& out, const auto& value) {
+    JObject j(out);
+    jint(j.key("id"), value.id);
+    jstr(j.key("label"), value.label);
+  };
+  JObject j(o);
+  jnum(j.key("stamp"), e.stamp);
+  part(j.key("transition"), e.transition);
+  part(j.key("start_state"), e.start_state);
+  part(j.key("goal_state"), e.goal_state);
+  jstr(j.key("reason"), e.reason);
+}
 void json(std::string& o, const ParameterEvent& e) {
   JObject j(o);
   jstr(j.key("node"), e.node);
@@ -1384,6 +1417,7 @@ struct Registry {
              entry<msgs::CameraInfo>(Kind::CameraInfo, [](Reader& r) { return decode_camera_info(r); }),
              entry<msgs::nvblox_msgs::Mesh>(Kind::Mesh, [](Reader& r) { return decode_mesh(r); }),
              entry<msgs::ServiceEvent>(Kind::ServiceEvent, [](Reader& r) { return decode_service_event(r); }),
+             entry<msgs::lifecycle_msgs::TransitionEvent>(Kind::TransitionEvent, [](Reader& r) { return decode_transition_event(r); }),
          }) {
       add_locked(type);
     }

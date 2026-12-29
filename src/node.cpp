@@ -39,7 +39,7 @@ Node::Node(Context& context, std::string name, std::map<std::string, ParamValue>
         return level.value_or(LogLevel::Info);
       });
   create_parameter_services();
-  for (const char* topic : {ROSOUT_TOPIC_NAME, DIAGNOSTICS_TOPIC_NAME, "parameter_events"}) switch_topic(topic);
+  for (const char* topic : {ROSOUT_TOPIC_NAME, DIAGNOSTICS_TOPIC_NAME, "parameter_events"}) switch_topic(topic, {.always = true});
   diagnostics_period_ = context_.parameters().declare<double>(
       name_, "node_diagnostics_period", 5.0, [](const double& period) { return period >= 0.0; },
       [this](const double& period) { restart_diagnostics(period); });
@@ -101,7 +101,7 @@ void Node::switch_topic(const std::string& topic, TopicSwitch options) {
     system_log(LogLevel::Error, name_.c_str(), "'%s' 의 스위치 %s 를 만들지 못했다 — 늘 켜져 있다: %s", topic.c_str(), parameter.c_str(), error.what());
     return;
   }
-  context_.topics().add_switch(resolved, name_, parameter, on, options.clear);
+  context_.topics().add_switch(resolved, name_, parameter, on, options.clear, options.always);
   switches_.push_back({resolved, std::move(options)});
 }
 
@@ -152,9 +152,15 @@ msgs::DiagnosticStatus Node::diagnostic_status() const {
     std::lock_guard<std::mutex> lock(interfaces_mutex_);
     subscriptions = subscriptions_;
     watches = watches_;
+    if (!lifecycle_state_.empty()) {
+      status.level = lifecycle_level_;
+      status.message = lifecycle_state_ + (lifecycle_reason_.empty() ? "" : " (" + lifecycle_reason_ + ")") + (status.message.empty() ? "" : " · " + status.message);
+      status.values.push_back({"lifecycle/state", lifecycle_state_});
+      status.values.push_back({"lifecycle/reason", lifecycle_reason_});
+    }
   }
   const auto warn = [&status](const std::string& topic, const char* why) {
-    status.level = 1;
+    status.level = std::max<std::uint8_t>(status.level, 1);
     status.message += " · " + topic + " " + why;
   };
   for (const auto& subscription : subscriptions) {
@@ -186,6 +192,13 @@ void Node::keep_subscription(std::shared_ptr<detail::SubscriptionBase> subscript
 void Node::keep_watch(const std::string& topic, const std::shared_ptr<detail::DeadlineWatch>& watch) {
   std::lock_guard<std::mutex> lock(interfaces_mutex_);
   watches_.emplace_back(topic, watch);
+}
+
+void Node::note_lifecycle(std::uint8_t level, const std::string& state, const std::string& reason) {
+  std::lock_guard<std::mutex> lock(interfaces_mutex_);
+  lifecycle_level_ = level;
+  lifecycle_state_ = state;
+  lifecycle_reason_ = reason;
 }
 
 void Node::restart_diagnostics(double period) {

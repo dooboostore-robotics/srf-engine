@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Nodes with states, as in rclcpp_lifecycle: `LifecycleNode` (`srf_engine/lifecycle/lifecycle_node.hpp`; unconfigured, inactive, active, finalized), the `lifecycle_msgs` services and `<node>/transition_event` (wire Kind 26, with a `reason`). Inactive blocks publishing only. `autostart()` brings a node up by itself, `follow_device()` makes it inactive while its device is away. `Node::shutdown()` is virtual ([docs/lifecycle.md](docs/lifecycle.md)).
 - `hardware::Hardware` has an E-STOP: `e_stop(level)`, `e_stop_reset()`, `e_stop_level()`, with `EStop::ReleaseTorque` (0, default) and `EStop::HoldTorque` (1). How to stop is up to the device; one that moves nothing leaves them as they are.
 - `ServerGoalHandle::abort()`: a goal ends as `Aborted` and still brings its result (error code and reason) to the client, as `abort(result)` of ROS 2.
 - `srf_engine::net::detail::call_stop()`: a thread sets it to a flag, and the service calls it waits in throw (`service '…': the caller is closing`) once the flag is true. Used by `run_in_background` of srf-viz.
