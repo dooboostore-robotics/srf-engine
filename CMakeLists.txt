@@ -64,6 +64,7 @@ add_library(srf_engine STATIC
   src/node.cpp
   src/lifecycle/state_machine.cpp
   src/lifecycle/lifecycle_node.cpp
+  src/lifecycle/lifecycle_service_client.cpp
   src/math.cpp
   src/parameter/param_value.cpp
   src/parameter/parameter_manager.cpp

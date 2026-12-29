@@ -12,6 +12,7 @@
 #include "srf_engine/action/action_server.hpp"
 #include "srf_engine/context.hpp"
 #include "srf_engine/lifecycle/lifecycle_node.hpp"
+#include "srf_engine/lifecycle/lifecycle_service_client.hpp"
 #include "srf_engine/net/rpc.hpp"
 #include "srf_engine/net/topic_codec.hpp"
 #include "test_framework.hpp"
@@ -414,6 +415,25 @@ SRF_TEST(lifecycle_no_new_goal_once_the_node_is_leaving) {
   node.during_deactivate = {};
   CHECK(node.activate());
   CHECK(client.send_goal(String{"b"})->result(2.0).status == GoalStatus::Succeeded);
+}
+
+SRF_TEST(lifecycle_client_switches_a_node_and_gives_its_reason) {
+  Context context;
+  Probe probe(context);
+  LifecycleServiceClient client(context, "probe");
+  settle();
+  CHECK_EQ(std::string(), client.activate());  // 이미 켜져 있다
+  CHECK_EQ(std::string(), client.deactivate());
+  CHECK(client.get_state().id == State::PRIMARY_STATE_INACTIVE);
+  CHECK_EQ(std::string(), client.deactivate_everywhere());
+  std::string off;
+  probe.during_activate = [&] { off = client.deactivate(); };  // 켜지는 동안 껐다
+  CHECK(!client.activate().empty());
+  CHECK(client.get_state().id == State::PRIMARY_STATE_INACTIVE);
+  probe.during_activate = nullptr;
+  CHECK(!client.change_state("configure").empty());  // 이 상태에서는 못 한다
+  LifecycleServiceClient nobody(context, "nobody");
+  CHECK(nobody.deactivate_everywhere().find("nobody") != std::string::npos);
 }
 
 SRF_TEST(lifecycle_messages_survive_the_wire) {

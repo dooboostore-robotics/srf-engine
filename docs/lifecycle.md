@@ -67,4 +67,12 @@ The two marked lines are needed because C++ does not call a derived class's `on_
 | `<node>/get_available_transitions`, `<node>/get_transition_graph` | `lifecycle_msgs/srv/GetAvailableTransitions` |
 | `<node>/transition_event` | `lifecycle_msgs/TransitionEvent`, two per transition. Differs from ROS 2: latched, and has a `reason` |
 
+From C++, `srf_engine::LifecycleServiceClient` (`nav2_util::LifecycleServiceClient`) changes the state of another node, also in another App, and gives the reason when it did not:
+
+```cpp
+srf_engine::LifecycleServiceClient lidar(context, "lidar");
+if (const auto why = lidar.activate(); !why.empty()) logger.warn("%s", why.c_str());
+lidar.deactivate_everywhere();   // in every App that has this node. Pressed while it is being activated, off wins
+```
+
 The node's status in `diagnostics` starts with the state and reason: WARN while the device is missing, ERROR after an error.
