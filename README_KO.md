@@ -408,9 +408,9 @@ srf_engine::App app(create_nodes, options,
 
 | 저장소 | 하드웨어 | 제공하는 것 |
 |---|---|---|
-| [realsense-srf](https://github.com/dooboostore-robotics/realsense-srf) | Intel RealSense D400 (D435) | `RealSenseNode` · `RealSenseDevice` (librealsense2) · `RealSenseSensor` (color / depth `Image`, 진단) · depth→color 정렬 |
-| [lds03-srf](https://github.com/dooboostore-robotics/lds03-srf) | ROBOTIS LDS-03 2D 라이다 | `Lds03Node` · `Lds03Device` · `Lds03Sensor` (`LaserScan`) |
-| [opencr-srf](https://github.com/dooboostore-robotics/opencr-srf) | ROBOTIS OpenCR 1.0 (TurtleBot3 + OpenMANIPULATOR-X) | `OpenCrNode` · `OpenCrSerial` · `OpenCrControl` (바퀴 + 팔 인터페이스) · `OpenCrImu` (`Imu`) · 보드 펌웨어 |
+| [realsense-srf](https://github.com/dooboostore-robotics/realsense-srf) | Intel RealSense D400 (D435) | `RealSenseNode` · `RealSenseHardware` (librealsense2) · `RealSenseSensor` (color / depth `Image`, 진단) · depth→color 정렬 |
+| [lds03-srf](https://github.com/dooboostore-robotics/lds03-srf) | ROBOTIS LDS-03 2D 라이다 | `Lds03Node` · `Lds03Hardware` · `Lds03Sensor` (`LaserScan`) |
+| [opencr-srf](https://github.com/dooboostore-robotics/opencr-srf) | ROBOTIS OpenCR 1.0 (TurtleBot3 + OpenMANIPULATOR-X) | `OpenCrNode` · `OpenCrHardware` · `OpenCrControl` (바퀴 + 팔 인터페이스) · `OpenCrImuSensor` (`Imu`) · 보드 펌웨어 |
 
 드라이버들은 [`srf_engine/hardware/hardware.hpp`](include/srf_engine/hardware/hardware.hpp)(장치 수명 주기)와 [`srf_engine/util/serial.hpp`](include/srf_engine/util/serial.hpp)(POSIX 시리얼 헬퍼, `srf_engine::serial`)를 함께 쓴다.
 

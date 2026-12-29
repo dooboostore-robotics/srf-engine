@@ -7,7 +7,9 @@
 #include <vector>
 
 #include "srf_engine/context.hpp"
-#include "srf_engine/plugin.hpp"
+#include "srf_engine/plugin/plugin.hpp"
+#include "srf_engine/plugin/plugin_registry.hpp"
+#include "srf_engine/plugin/plugin_slot.hpp"
 #include "test_framework.hpp"
 
 namespace {

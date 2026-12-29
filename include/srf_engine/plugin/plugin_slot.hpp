@@ -1,7 +1,5 @@
 #pragma once
 
-// 갈아 끼우는 알고리즘 (플래너 · 제어기 …). pluginlib 대신 이름 → 만드는 함수의 표다 (정적 연결).
-//   라이브러리가 종류마다 인터페이스를 정하고 (srf-nav 의 NavPlannerPlugin …), 앱은 그것을 상속받아 표에 더한다. 만드는 법: docs/plugins.md
 #include <functional>
 #include <map>
 #include <memory>
@@ -12,38 +10,11 @@
 
 #include "srf_engine/msgs.hpp"
 #include "srf_engine/node.hpp"
+#include "srf_engine/plugin/plugin_registry.hpp"
 #include "srf_engine/util/i18n.hpp"
 #include "srf_engine/util/json.hpp"
 
 namespace srf_engine {
-
-// 모든 종류가 같이 가지는 것. 준비 (configure · initialize) 는 종류마다 받는 것이 달라 각자 정한다
-class Plugin {
- public:
-  virtual ~Plugin() = default;
-  [[nodiscard]] virtual std::string type() const = 0;                       // 등록한 이름과 같게
-  [[nodiscard]] virtual std::string description() const { return type(); }  // 사람이 읽는 한 줄 (list_plugins · viz)
-};
-
-template <class T>
-class PluginRegistry {
- public:
-  using Factory = std::function<std::unique_ptr<T>()>;
-  void add(const std::string& type, Factory factory) { factories_[type] = std::move(factory); }
-  [[nodiscard]] std::unique_ptr<T> create(const std::string& type) const {  // 없으면 nullptr
-    const auto it = factories_.find(type);
-    return it == factories_.end() ? nullptr : it->second();
-  }
-  [[nodiscard]] bool contains(const std::string& type) const { return factories_.count(type) != 0; }
-  [[nodiscard]] std::vector<std::string> names() const {
-    std::vector<std::string> out;
-    for (const auto& [type, factory] : factories_) out.push_back(type);
-    return out;
-  }
-
- private:
-  std::map<std::string, Factory> factories_;
-};
 
 // "my::Planner" → "Planner". 켤 때 안 부른 type 을 고르면 이것이 id 다 (파라미터는 <id>.*)
 inline std::string plugin_class_name(const std::string& type) {

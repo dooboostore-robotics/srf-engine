@@ -8,7 +8,7 @@
 
 | 층 | 가진 것 | 예 |
 |---|---|---|
-| srf-engine (`srf_engine/plugin.hpp`) | `Plugin`(이름과 한 줄 설명), `PluginRegistry<T>`(이름 → 만드는 함수), `PluginSlot<T>`(불러온 것들과 지금 것) | |
+| srf-engine (`srf_engine/plugin/`) | `Plugin`(이름과 한 줄 설명), `PluginRegistry<T>`(이름 → 만드는 함수), `PluginSlot<T>`(불러온 것들과 지금 것) | |
 | 라이브러리 | 종류: `Plugin` 을 상속받고 노드가 부를 함수를 정한 클래스, 그리고 기본 플러그인들 | srf-nav `NavPlannerPlugin` · `NavControllerPlugin`, srf-manipulation `MoveItPlannerPlugin` · `MoveItKinematicsPlugin` · `MoveItControllerManagerPlugin` |
 | 앱 | 라이브러리의 종류를 상속받아 만든 클래스를 registry 에 더한 것 | 아래의 `my_app::StraightPlanner` |
 

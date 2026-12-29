@@ -8,7 +8,7 @@ English · [한국어](plugins_KO.md)
 
 | Layer | Has | Example |
 |---|---|---|
-| srf-engine (`srf_engine/plugin.hpp`) | `Plugin` (a name and one line about itself), `PluginRegistry<T>` (name → factory), `PluginSlot<T>` (the loaded ones and the current one) | |
+| srf-engine (`srf_engine/plugin/`) | `Plugin` (a name and one line about itself), `PluginRegistry<T>` (name → factory), `PluginSlot<T>` (the loaded ones and the current one) | |
 | A library | A kind: a class derived from `Plugin` with the functions its node calls, and the built-in ones | srf-nav `NavPlannerPlugin` · `NavControllerPlugin`, srf-manipulation `MoveItPlannerPlugin` · `MoveItKinematicsPlugin` · `MoveItControllerManagerPlugin` |
 | An app | Its own class derived from the library's kind, added to the registry | `my_app::StraightPlanner` below |
 
