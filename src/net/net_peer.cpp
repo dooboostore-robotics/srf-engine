@@ -606,7 +606,8 @@ struct PeerNetwork::Impl {
   PeerNetworkOptions options;
   std::atomic<bool> stopping{false};
   int listen_fd = -1;
-  std::uint16_t bound_port = 0;
+  std::atomic<std::uint16_t> bound_port{0};  // 0 = 문을 열지 않았다
+  std::mutex listen_mutex;                   // 문을 여는 것과 닫는 것 (켜진 채로도 연다: listen)
   std::thread accept_thread;
   // 붙어 가는 서버의 자리 하나. 스레드 하나가 붙고, 끊기면 다시 붙고, 안 되면 예비로 옮긴다 (servers_mutex: name · home · at · trying · peer · handed)
   struct Server {
@@ -761,13 +762,13 @@ struct PeerNetwork::Impl {
     out["app"] = options.name;
     out["id"] = hex_id(origin_id);
     out["protocol"] = kPeerProtocolVersion;
-    out["listen"] = options.listen_enabled() ? static_cast<int>(bound_port) : 0;
+    out["listen"] = static_cast<int>(bound_port.load());
     // 이 App 이 처리하는 것이 모두 clients 의 App 이 보낸 것으로 확인된 것인가 (누구를 적었는지는 알리지 않는다) — 셸처럼 아무에게나 주면 안 되는 것이 본다
     out["authenticated"] = locked();
     out["relay"] = relay_json(*relay_now());
     // 받는 것 (구독 + 서비스, 이 소개 서비스와 AppNode 의 것은 빼고) 의 수: 0 이면 명령을 보낼 데가 없는 App 이다 (중계만 하는 router) — viz 가 저절로 대상으로 고르지 않는다
     std::size_t receives = 0;
-    for (const auto& name : service_names()) receives += about_app(name) || (locked() && app_service(name)) ? 0 : 1;
+    for (const auto& name : service_names()) receives += about_app(name) || app_service(name) ? 0 : 1;
     {
       std::lock_guard<std::mutex> lock(subscriptions_mutex);
       receives += subscriptions.size();
@@ -885,7 +886,7 @@ struct PeerNetwork::Impl {
   std::map<std::string, std::unique_ptr<RpcLane>> own_lanes;  // CallbackGroup::Reentrant 인 서비스마다 하나 (첫 요청에 생긴다)
   // 끝나는 중이면 nullptr
   RpcLane* lane_for(const std::string& service) {
-    if (locked() && app_service(service)) return &app_lane;
+    if (app_service(service)) return &app_lane;
     if (!context.services().reentrant(service)) return &rpc_lane;
     std::lock_guard<std::mutex> lock(own_lanes_mutex);
     if (stopping.load()) return nullptr;
@@ -896,7 +897,7 @@ struct PeerNetwork::Impl {
     }
     return lane.get();
   }
-  static bool app_service(const std::string& name) { return name.rfind("app/", 0) == 0; }
+  static bool app_service(const std::string& name) { return name.rfind("app/", 0) == 0; }  // AppNode 의 것
 
   void thread_started() {
     std::lock_guard<std::mutex> lock(active_mutex);
@@ -949,47 +950,16 @@ struct PeerNetwork::Impl {
     context.services().set_remote_owners([this](const std::string& name, const AppFilter& to) { return owners(name, to); });
     context.services().set_change_hook([this] { advertise_services(); });
     rpc_lane.worker = std::thread([this] { rpc_loop(rpc_lane); });
-    if (locked()) app_lane.worker = std::thread([this] { rpc_loop(app_lane); });
+    app_lane.worker = std::thread([this] { rpc_loop(app_lane); });
     // srf app graph: 앱마다 자기 연결 · 토픽 · 서비스를 알려 주는 서비스. 이름에 앱 id — 앱마다 다르다 (중계로 어느 앱에서든 다 부를 수 있다)
     graph_service.emplace(context.services().create_service<msgs::Empty, msgs::String>(
         std::string(kGraphServicePrefix) + hex_id(origin_id), [this](const msgs::Empty&) { return msgs::String{graph_json()}; }, ServiceIntrospection::Metadata));
 
     if (options.listen_enabled()) {
-      listen_fd = ::socket(AF_INET, SOCK_STREAM, 0);
-      if (listen_fd < 0) {
-        throw std::runtime_error("PeerNetwork: socket() failed");
+      {
+        std::lock_guard<std::mutex> lock(listen_mutex);
+        open_door(options.host, options.port);
       }
-      int enabled = 1;
-      (void)::setsockopt(listen_fd, SOL_SOCKET, SO_REUSEADDR, &enabled, sizeof(enabled));
-      sockaddr_in address{};
-      address.sin_family = AF_INET;
-      address.sin_addr.s_addr = htonl(INADDR_ANY);
-      const std::string bind_address = options.host;
-      if (!bind_address.empty() && bind_address != "0.0.0.0" && bind_address != "*") {
-        if (::inet_pton(AF_INET, bind_address.c_str(), &address.sin_addr) != 1) {
-          ::close(listen_fd);
-          listen_fd = -1;
-          throw std::runtime_error("PeerNetwork: 잘못된 bind 주소: " + bind_address);
-        }
-      }
-      address.sin_port = htons(options.port);
-      if (::bind(listen_fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) {
-        ::close(listen_fd);
-        listen_fd = -1;
-        throw std::runtime_error("PeerNetwork: bind failed (port " + std::to_string(options.port) + ")");
-      }
-      if (::listen(listen_fd, 16) != 0) {
-        ::close(listen_fd);
-        listen_fd = -1;
-        throw std::runtime_error("PeerNetwork: listen failed");
-      }
-      socklen_t length = sizeof(address);
-      if (::getsockname(listen_fd, reinterpret_cast<sockaddr*>(&address), &length) == 0) {
-        bound_port = ntohs(address.sin_port);
-      } else {
-        bound_port = options.port;
-      }
-      accept_thread = std::thread([this] { accept_loop(); });
       if (options.announce) {
         announce_thread = std::thread([this] { announce_loop(); });
         system_log(LogLevel::Info, "srf.net", "UDP %u로 위치를 알린다 (srf app list 로 보인다, 끄려면 announce=false)",
@@ -1005,6 +975,39 @@ struct PeerNetwork::Impl {
       }
     }
     reaper_thread = std::thread([this] { reap_loop(); });
+  }
+
+  // 소켓을 열고 받기 시작한다. listen_mutex 를 쥐고 부른다
+  void open_door(const std::string& host, std::uint16_t port) {
+    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) throw std::runtime_error("PeerNetwork: socket() failed");
+    const auto fail = [fd](const std::string& why) {
+      ::close(fd);
+      throw std::runtime_error("PeerNetwork: " + why);
+    };
+    int enabled = 1;
+    (void)::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &enabled, sizeof(enabled));
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_ANY);
+    if (!host.empty() && host != "0.0.0.0" && host != "*" && ::inet_pton(AF_INET, host.c_str(), &address.sin_addr) != 1) fail("잘못된 bind 주소: " + host);
+    address.sin_port = htons(port);
+    if (::bind(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) fail("bind failed (port " + std::to_string(port) + ")");
+    if (::listen(fd, 16) != 0) fail("listen failed");
+    socklen_t length = sizeof(address);
+    listen_fd = fd;
+    bound_port = ::getsockname(fd, reinterpret_cast<sockaddr*>(&address), &length) == 0 ? ntohs(address.sin_port) : port;
+    accept_thread = std::thread([this] { accept_loop(); });
+  }
+  void listen(const std::string& host, std::uint16_t port) {
+    if (!started) throw std::runtime_error("네트워크가 꺼진 App 이다");
+    std::lock_guard<std::mutex> lock(listen_mutex);
+    if (stopping.load()) throw std::runtime_error("App 이 꺼지는 중이다");
+    if (listen_fd >= 0) return;
+    open_door(host, port);
+    const bool outside = host.rfind("127.", 0) != 0;
+    system_log(outside && !locked() ? LogLevel::Warn : LogLevel::Info, "srf.net", "port %u is open now%s", static_cast<unsigned>(bound_port.load()),
+               locked() ? ": the Apps in network.clients may connect" : outside ? ": security is off, anyone on this network may connect and send commands" : "");
   }
 
   void shutdown() {
@@ -1045,8 +1048,9 @@ struct PeerNetwork::Impl {
       if (lane->worker.joinable()) lane->worker.join();
     }
     // accept 스레드는 poll 주기(200 ms) 안에 stopping을 보고 끝난다. 끝난 뒤에 소켓을 닫는다 (fd를 읽는 중에 바꾸지 않는다).
-    if (accept_thread.joinable()) {
-      accept_thread.join();
+    {
+      std::lock_guard<std::mutex> lock(listen_mutex);  // 이 뒤의 listen 은 stopping 을 보고 거절한다
+      if (accept_thread.joinable()) accept_thread.join();
     }
     announce_cv.notify_all();
     if (announce_thread.joinable()) {
@@ -2729,7 +2733,7 @@ struct PeerNetwork::Impl {
     int enabled = 1;
     (void)::setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &enabled, sizeof(enabled));
     const std::string beacon = "srf-beacon\nversion=" + std::to_string(kPeerProtocolVersion) + "\nname=" + options.name +
-                               "\nport=" + std::to_string(bound_port) + "\nauth=" + (locked() ? "1" : "0") + "\nid=" + hex_id(origin_id);
+                               "\nport=" + std::to_string(bound_port.load()) + "\nauth=" + (locked() ? "1" : "0") + "\nid=" + hex_id(origin_id);
     sockaddr_in broadcast{};
     broadcast.sin_family = AF_INET;
     broadcast.sin_port = htons(options.discovery_port);
@@ -4573,7 +4577,11 @@ std::vector<std::string> PeerNetwork::remote_services() const {
   return impl_ ? impl_->remote_services() : std::vector<std::string>{};
 }
 
-std::uint16_t PeerNetwork::port() const { return impl_ ? impl_->bound_port : 0; }
+std::uint16_t PeerNetwork::port() const { return impl_ ? impl_->bound_port.load() : 0; }
+
+void PeerNetwork::listen(const std::string& host, std::uint16_t port) { impl_->listen(host, port); }
+
+std::string PeerNetwork::public_key() const { return security() && !impl_->options.secret_key.empty() ? public_key_of(impl_->options.secret_key) : std::string(); }
 
 std::vector<std::string> PeerNetwork::peer_endpoints() const {
   return impl_ ? impl_->peer_endpoints() : std::vector<std::string>{};

@@ -1,6 +1,6 @@
 extends: ./default.yaml
 translation:
-  "srf-engine.app.appnode_works_only_in_a": "AppNode 는 보안 (network.security) 을 켠 네트워크에서만 만든다"
+  "srf-engine.app.appnode_works_only_in_a": "AppNode 는 네트워크가 있는 앱에서만 만든다"
   "srf-engine.app.changed_after_a_restart_of": "바꿨다. 앱을 다시 켜면 설정 파일대로 돌아간다"
   "srf-engine.app.connected_after_a_restart_of": "붙었다. 앱을 다시 켜면 설정 파일의 서버로 돌아간다"
   "srf-engine.app.disconnected_after_a_restart_of": "떨어졌다. 앱을 다시 켜면 설정 파일의 서버로 돌아간다"

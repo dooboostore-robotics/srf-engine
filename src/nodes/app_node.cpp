@@ -37,7 +37,7 @@ msgs::TriggerResponse answer(const char* what, const std::string& done, Do&& run
 
 AppNode::AppNode(Context& context) : Node(context, "app") {
   auto* network = context.peer_network();
-  if (network == nullptr || !network->security()) throw i18n::ErrorOf<std::invalid_argument>("srf-engine.app.appnode_works_only_in_a");
+  if (network == nullptr) throw i18n::ErrorOf<std::invalid_argument>("srf-engine.app.appnode_works_only_in_a");
   using Request = msgs::ServerRequest;
   using Response = msgs::TriggerResponse;
   // 열쇠 자리에 비밀키를 잘못 넣을 수 있다: 받은 것을 이벤트에도 싣지 않는다
@@ -47,6 +47,7 @@ AppNode::AppNode(Context& context) : Node(context, "app") {
     }, introspection);
   };
   add_ = serve("app/add_server", ServiceIntrospection::Metadata, "add a server", "srf-engine.app.connected_after_a_restart_of", [network](const Request& request) { network->add_server(server_of(request)); });
+  if (!network->security()) return;  // 누가 부르는지 확인하지 못한다: "여기로도 붙어라" 만 받고, 붙어 있는 것을 떼거나 옮기거나 중계를 바꾸는 것은 받지 않는다
   remove_ = serve("app/remove_server", ServiceIntrospection::Metadata, "remove a server", "srf-engine.app.removed_after_a_restart_of", [network](const Request& request) { network->remove_server(named(request)); });
   move_ = serve("app/move_server", ServiceIntrospection::Metadata, "move to a server", "srf-engine.app.moved_it_does_not_go", [network](const Request& request) { network->move_server(server_of(request)); });
   connect_ = serve("app/connect_server", ServiceIntrospection::Metadata, "connect to a server", "srf-engine.app.connected_after_a_restart_of", [network](const Request& request) { network->connect_server(named(request)); });

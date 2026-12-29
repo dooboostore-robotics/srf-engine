@@ -80,7 +80,7 @@ flowchart LR
 
 | Node | Default name | Summary |
 |---|---|---|
-| [app](app.md) | `app` | In every App with `network.security` on, made by `App` itself: `app/add_server`, `app/remove_server`, `app/move_server` … change its servers, their fallbacks and the relay while it runs |
+| [app](app.md) | `app` | In every App with a network, made by `App` itself: `app/add_server`, `app/remove_server`, `app/move_server` … change its servers, their fallbacks and the relay while it runs. With `network.security` off only `app/add_server` |
 
 ### Tasks
 

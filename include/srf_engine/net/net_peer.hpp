@@ -173,7 +173,8 @@ struct PeerNetworkOptions {
   }
   [[nodiscard]] bool security_on() const { return security.value_or(false); }
   [[nodiscard]] bool listen_enabled() const { return !host.empty(); }
-  [[nodiscard]] bool enabled() const { return listen_enabled() || !servers.empty(); }
+  bool standby = false;  // 붙을 서버도 여는 문도 없이 켠다: 켜진 뒤에 add_server · listen 을 부르는 App (viz)
+  [[nodiscard]] bool enabled() const { return listen_enabled() || !servers.empty() || standby; }
 };
 
 // 같은 네트워크에서 알림(비콘)을 보내는 SRF 앱. net::discover()가 돌려준다.
@@ -267,7 +268,10 @@ class PeerNetwork {
   // 그 서버의 예비를 바꾼다 (nullopt = 없앤다). 이름이 비면 이 App 의 것 (PeerNetworkOptions::fallback): 붙어 온 App 들에게 바로 알린다
   void set_fallback(const std::string& name, const std::optional<PeerFallback>& fallback);
   void set_relay(const PeerRelay& relay);
+  // 켜진 채로 문을 연다 (port 0 = OS 가 고른다, port() 로 안다): 그때부터 다른 App 이 이 App 에 붙어 올 수 있다. 이미 열려 있으면 그대로 둔다. 같은 네트워크에 알리지는 (announce) 않는다. 못 열면 std::exception
+  void listen(const std::string& host, std::uint16_t port = 0);
   [[nodiscard]] bool security() const;  // PeerNetworkOptions::security
+  [[nodiscard]] std::string public_key() const;  // 이 App 의 공개키 (보안을 켰을 때만, 아니면 빈 글): 상대의 network.clients 에 적을 것
 
   // 네트워크에서 받은 토픽을 로컬로 발행하는 중인지 (재브로드캐스트 방지).
   [[nodiscard]] static bool receiving();

@@ -2,7 +2,7 @@ English · [한국어](app_KO.md)
 
 # app — change an App's network while it runs
 
-> **Summary**: Every App with `network.security` on has this node, named `app`. Its services change the servers the App connects to, their fallbacks and the relay, without a restart. Nobody creates it, and it is not in `App::nodes()`.
+> **Summary**: Every App with a network has this node, named `app`. With `network.security` on its services change the servers the App connects to, their fallbacks and the relay, without a restart. With security off only `app/add_server` is there. Nobody creates it, and it is not in `App::nodes()`.
 
 ## When to use
 
@@ -43,7 +43,7 @@ sequenceDiagram
   end
 ```
 
-- **Who may call**: the Apps in `network.clients`, as for every service. With security off the node does not exist.
+- **Who may call**: the Apps in `network.clients`, as for every service. With security off anyone who reaches the App may call `app/add_server` (the viewers' "Connect to me"), and the other services do not exist.
 - **Which App**: every App has these names, so choose one with `to`. When several fit, the call is an error with the candidates. Without `to` the nearest App answers.
 - **Until the restart.** app.yaml is not changed: a restarted App connects to the servers written there. After a move the App does not go back to the old server by itself, even if the new one goes away (unless it has a `fallback`).
 - The other services of the App are answered meanwhile (these have a thread of their own).

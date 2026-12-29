@@ -110,7 +110,7 @@ struct Silent {
 
 }  // namespace
 
-SRF_TEST(app_node_is_there_only_with_security_on) {
+SRF_TEST(app_node_takes_only_add_server_with_security_off) {
   App on(nullptr, options("robot", {"pc"}));
   CHECK(on.nodes().empty() && on.context().services().has_service("app/add_server") && on.context().services().has_service("app/move_server"));
   CHECK_EQ(0.0, about(on)["receives"].as_double());  // 중계만 하는 App 은 여전히 명령을 받는 App 이 아니다
@@ -120,11 +120,50 @@ SRF_TEST(app_node_is_there_only_with_security_on) {
   PeerNetworkOptions unsaid;
   unsaid.host = "127.0.0.1", unsaid.announce = false;
   App plain(nullptr, unsaid);  // 말이 없으면 끔이다
-  CHECK(!plain.context().services().has_service("app/add_server"));
-  CHECK(!open.context().services().has_service("app/add_server") && !alone.context().services().has_service("app/add_server"));
+  for (App* app : {&open, &plain}) {
+    auto& services = app->context().services();
+    CHECK(services.has_service("app/add_server"));
+    for (const char* closed : {"app/remove_server", "app/move_server", "app/connect_server", "app/disconnect_server", "app/return_server", "app/set_fallback", "app/set_relay"}) CHECK(!services.has_service(closed));
+    CHECK(app->context().peer_network()->public_key().empty());
+  }
+  CHECK_EQ(0.0, about(plain)["receives"].as_double());
+  CHECK_EQ(public_key("robot"), on.context().peer_network()->public_key());
+  CHECK(!alone.context().services().has_service("app/add_server"));
   bool refused = false;
-  try { srf_engine::nodes::AppNode node(open.context()); } catch (const std::invalid_argument&) { refused = true; }  // 앱이 손으로 만들어도
+  try { srf_engine::nodes::AppNode node(alone.context()); } catch (const std::invalid_argument&) { refused = true; }  // 네트워크가 없는 앱이 손으로 만들어도
   CHECK(refused);
+}
+
+// 보안을 끈 App 들: 붙기만 하던 App (viz) 이 켜진 채로 문을 열고 "나에게 붙어라" 고 한다
+SRF_TEST(app_node_attaches_to_a_door_that_opened_later) {
+  const auto plain = [](const char* name) {
+    PeerNetworkOptions out;
+    out.name = name, out.standby = true, out.announce = false;
+    return out;
+  };
+  auto door = plain("robot");
+  door.host = "127.0.0.1";
+  App robot(nullptr, door), viewer(nullptr, plain("viewer"));  // viewer: 서버도 문도 없이 켰다
+  auto& network = *viewer.context().peer_network();
+  CHECK(network.running() && network.port() == 0 && about(viewer)["listen"].as_int() == 0);
+  network.add_server({"127.0.0.1:" + std::to_string(port(robot))});
+  network.listen("127.0.0.1");
+  const auto opened = network.port();
+  CHECK(opened != 0 && about(viewer)["listen"].as_int() == opened);
+  network.listen("127.0.0.1");  // 이미 열려 있다
+  CHECK_EQ(opened, network.port());
+  TriggerResponse answer;
+  CHECK(eventually([&] {
+    try { answer = viewer.context().services().call<ServerRequest, TriggerResponse>("app/add_server", {"127.0.0.1", opened, ""}, app_named("robot")); } catch (const std::exception&) {}
+    return answer.success;
+  }));
+  CHECK_EQ(std::size_t{1}, about(robot)["servers"].as_array().size());
+  bool taken = false;
+  try { network.listen("127.0.0.1"), robot.context().peer_network()->listen("127.0.0.1", opened); } catch (const std::exception&) { taken = true; }
+  CHECK(!taken);  // robot 의 문은 이미 열려 있다: 그대로
+  App late(nullptr, plain("late"));
+  try { late.context().peer_network()->listen("127.0.0.1", opened); } catch (const std::exception&) { taken = true; }
+  CHECK(taken && late.context().peer_network()->port() == 0);  // 남이 쓰는 포트
 }
 
 SRF_TEST(app_node_adds_and_removes_a_server) {

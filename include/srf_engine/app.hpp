@@ -41,7 +41,7 @@ class App {
   std::unique_ptr<Context> context_;
   Extensions extensions_;  // context_보다 먼저 소멸한다 (Context&를 들고 있다)
   std::vector<std::unique_ptr<Node>> nodes_;
-  std::unique_ptr<Node> app_node_;  // nodes::AppNode: 보안을 켠 네트워크에 있을 때만
+  std::unique_ptr<Node> app_node_;  // nodes::AppNode: 네트워크가 있을 때만
   bool shutdown_ = false;
 };
 

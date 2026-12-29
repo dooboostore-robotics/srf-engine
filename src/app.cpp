@@ -30,7 +30,7 @@ App::App(NodeCreate node_create, Context::Options options, Extensions extensions
       nodes_ = node_create(*context_);
       for (const auto& node : nodes_) if (node) node->note_class();
     }
-    if (const auto* network = context_->peer_network(); network != nullptr && network->security()) {
+    if (context_->peer_network() != nullptr) {
       app_node_ = std::make_unique<nodes::AppNode>(*context_);
       app_node_->note_class();
     }

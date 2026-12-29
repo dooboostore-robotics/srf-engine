@@ -207,7 +207,7 @@ Security is one switch, `network.security` in app.yaml (`PeerNetworkOptions::sec
 - **Security is per App, by intent.** An App in `clients` may do everything: there are no permissions per topic, service or action.
 - A program that only attaches (the `srf` commands, a viewer without `--peer-port`) goes by what it is given: on when it gets a key (`--secret-key-file`, `--server-public-key`, `--app-public-key`) or `--config` has any of these fields, off when it gets none. A program that opens a door (`srf app run router`, a viewer with `--peer-port`) follows the rule above; `--security on|off` overrides the file.
 
-- With security off there is no remote shell and no `AppNode` (`app/add_server` and the like).
+- With security off there is no remote shell, and of the services of the [`app` node](nodes/app.md) only `app/add_server` is there: anyone who reaches the App may ask it to connect to one more App, such as their viewer. Removing or moving servers, fallbacks and the relay need security on.
 
 To turn it on, for each robot:
 

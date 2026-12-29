@@ -207,7 +207,7 @@ flowchart LR
 - **보안은 일부러 App 단위다.** `clients`에 있는 App은 무엇이든 할 수 있다. 토픽, 서비스, 액션마다의 권한은 없다.
 - 붙기만 하는 프로그램(`srf` 명령, `--peer-port` 없는 뷰어)은 받은 것을 따른다: 열쇠를 받으면(`--secret-key-file`, `--server-public-key`, `--app-public-key`, 또는 `--config`에 이 칸이 하나라도 있으면) 켜고, 없으면 끈다. 문을 여는 프로그램(`srf app run router`, `--peer-port`를 쓴 뷰어)은 위의 규칙을 따르고, `--security on|off`가 파일을 이긴다.
 
-- 보안이 꺼져 있으면 원격 셸과 `AppNode`(`app/add_server` 같은 서비스)가 없다.
+- 보안이 꺼져 있으면 원격 셸이 없고, [`app` 노드](nodes/app_KO.md)의 서비스는 `app/add_server` 하나만 있다: 이 App에 닿는 누구나 자기 뷰어 같은 다른 App에도 붙으라고 부탁할 수 있다. 서버를 빼고 옮기는 것, 예비, 중계는 보안을 켜야 한다.
 
 켜려면 로봇마다 이렇게 한다:
 
