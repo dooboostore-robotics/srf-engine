@@ -67,4 +67,12 @@ class LidarNode : public srf_engine::LifecycleNode {
 | `<노드>/get_available_transitions`, `<노드>/get_transition_graph` | `lifecycle_msgs/srv/GetAvailableTransitions` |
 | `<노드>/transition_event` | `lifecycle_msgs/TransitionEvent`, 전이마다 둘. ROS 2 와 다른 점: latched 이고 `reason` 이 있다 |
 
+C++ 에서는 `srf_engine::LifecycleServiceClient` (`nav2_util::LifecycleServiceClient`) 가 다른 노드의 상태를 바꾼다. 다른 App 의 것도 되고, 안 바뀌면 까닭을 준다:
+
+```cpp
+srf_engine::LifecycleServiceClient lidar(context, "lidar");
+if (const auto why = lidar.activate(); !why.empty()) logger.warn("%s", why.c_str());
+lidar.deactivate_everywhere();   // 이 노드가 있는 App 모두에서. 켜지는 중에 끄면 끄기가 이긴다
+```
+
 `diagnostics` 의 노드 상태는 상태와 까닭으로 시작한다: 장치가 없으면 WARN, 오류 뒤에는 ERROR.
