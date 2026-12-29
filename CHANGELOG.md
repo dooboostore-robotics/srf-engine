@@ -24,6 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `Node::receive_from(from, topics)` and `TopicRegistry::receive_from`: the Apps a node receives from, changed while it runs. The choice, and the `from` of a subscription, is told to the other Apps, so an App that is not chosen does not send (was: sent and dropped on arrival).
 - `UrdfJoint::effort`: `effort` of `<limit>` (0 = not told).
+- `LifecycleServiceClient::connected()`: whether an App with that node is attached.
 - `LifecycleServiceClient::deactivate_everywhere()` asks every App at once: one that does not answer no longer delays the others.
 - Nodes with states, as in rclcpp_lifecycle: `LifecycleNode` (`srf_engine/lifecycle/lifecycle_node.hpp`; unconfigured, inactive, active, finalized), the `lifecycle_msgs` services and `<node>/transition_event` (wire Kind 26, with a `reason`). Inactive blocks publishing only. `autostart()` brings a node up by itself, `follow_device()` makes it inactive while its device is away. `Node::shutdown()` is virtual ([docs/lifecycle.md](docs/lifecycle.md)).
 - `hardware::Hardware` has an E-STOP: `e_stop(level)`, `e_stop_reset()`, `e_stop_level()`, with `EStop::ReleaseTorque` (0, default) and `EStop::HoldTorque` (1). How to stop is up to the device; one that moves nothing leaves them as they are.

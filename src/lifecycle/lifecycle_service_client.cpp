@@ -68,6 +68,8 @@ std::string LifecycleServiceClient::deactivate(const net::AppFilter& to) {
   return change_state("deactivate", to);
 }
 
+bool LifecycleServiceClient::connected() const { return !context_.services().owners(name_ + "/change_state").empty(); }
+
 std::string LifecycleServiceClient::deactivate_everywhere() {
   {
     std::lock_guard<std::mutex> lock(mutex_);

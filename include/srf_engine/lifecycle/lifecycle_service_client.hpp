@@ -23,6 +23,7 @@ class LifecycleServiceClient {
   // activate 와 deactivate. 켜지는 동안 (activate 가 도는 동안) 끄면 켜지자마자 다시 끈다: 끄기가 늘 이긴다
   [[nodiscard]] std::string activate(const net::AppFilter& to = {});
   [[nodiscard]] std::string deactivate(const net::AppFilter& to = {});
+  [[nodiscard]] bool connected() const;                // 이 노드가 있는 App 이 하나라도 붙어 있나
   [[nodiscard]] std::string deactivate_everywhere();  // 이 노드가 있는 App 모두에서. 하나가 안 되어도 나머지는 끈다
 
  private:
