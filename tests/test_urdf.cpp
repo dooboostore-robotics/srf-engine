@@ -93,6 +93,18 @@ SRF_TEST(urdf_inline_visual_material_color) {
   CHECK(std::abs(robot.materials.at("grey")[0] - 0.5) < 1e-9);
 }
 
+SRF_TEST(urdf_mass_of_a_link) {
+  const auto robot = srf_engine::parse_urdf(R"(
+<robot name="x">
+  <link name="a"><inertial><origin xyz="0.1 0 -0.2" rpy="0 0 0"/><mass value="1.5"/></inertial></link>
+  <link name="b"/>
+  <joint name="j" type="fixed"><parent link="a"/><child link="b"/></joint>
+</robot>)");
+  CHECK(std::abs(robot.links[0].mass - 1.5) < 1e-9);
+  CHECK(std::abs(robot.links[0].center_of_mass[0] - 0.1) < 1e-9 && std::abs(robot.links[0].center_of_mass[2] + 0.2) < 1e-9);
+  CHECK(robot.links[1].mass == 0.0);
+}
+
 SRF_TEST(urdf_xacro_namespace_substitution) {
   const std::string text = R"(<robot name="x"><link name="${robot_name}base"/></robot>)";
   const auto robot = srf_engine::parse_urdf(text, {{"robot_name", "tb3_"}});

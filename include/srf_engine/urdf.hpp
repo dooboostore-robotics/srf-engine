@@ -37,6 +37,8 @@ struct UrdfLink {
   std::string name;
   std::vector<UrdfVisual> visuals;
   std::vector<UrdfVisual> collisions;
+  double mass = 0.0;                                 // kg. 0 = <inertial> 이 없다
+  std::array<double, 3> center_of_mass{0.0, 0.0, 0.0};  // m, link 의 좌표로
 };
 
 struct UrdfJoint {

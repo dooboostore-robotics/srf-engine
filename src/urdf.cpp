@@ -359,6 +359,10 @@ UrdfRobot parse_urdf(std::string_view text, const std::map<std::string, std::str
     parsed.name = name;
     parsed.visuals = parse_visuals(*link, "visual", "link " + name);
     parsed.collisions = parse_visuals(*link, "collision", "link " + name);
+    if (const XmlNode* inertial = child(*link, "inertial"); inertial != nullptr) {
+      if (const XmlNode* mass = child(*inertial, "mass"); mass != nullptr) parsed.mass = number(attribute(*mass, "value"), "link " + name + " mass");
+      if (const XmlNode* origin = child(*inertial, "origin"); origin != nullptr) parsed.center_of_mass = floats3(attribute(*origin, "xyz"), {0.0, 0.0, 0.0}, "link " + name + " inertial origin xyz");
+    }
     robot.links.push_back(std::move(parsed));
   }
 
