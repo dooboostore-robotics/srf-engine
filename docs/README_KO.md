@@ -801,9 +801,9 @@ SRF 메시지는 ROS 메시지와 **이름과 필드가 같은** 평범한 C++ �
 | std_msgs | `Header`, `String`, `Bool`, `Empty`, `ColorRGBA` |
 | geometry_msgs | `Vector3`, `Point`, `Point32`, `PointStamped`, `Quaternion`, `Pose`, `Pose2D`, `PoseStamped`, `PoseWithCovariance(Stamped)`, `Twist`, `TwistStamped`, `TwistWithCovariance`, `Transform`, `TransformStamped` |
 | nav_msgs | `Odometry`, `Path`, `OccupancyGrid`, `MapMetaData` |
-| sensor_msgs | `LaserScan`, `JointState`, `Imu`, `Image` (`jpeg`, `rgb8`, `bgr8`, `16UC1`), `CameraInfo` (`RegionOfInterest` 포함), `PointCloud2` (`PointField` 포함), `NavSatFix` (`NavSatStatus` 포함. 고도 NaN = 모름) |
+| sensor_msgs | `LaserScan`, `JointState`, `Imu`, `Image` (`jpeg`, `rgb8`, `bgr8`, `16UC1`), `CameraInfo` (`RegionOfInterest` 포함), `PointCloud2` (`PointField` 포함), `NavSatFix` (`NavSatStatus` 포함. 고도 NaN = 모름), `Joy`, `JoyFeedback`, `BatteryState` |
 | tf2_msgs | `TFMessage` |
-| srf_msgs | `Mesh`, `MeshBlock`, `Index3D` ([`msgs/srf_msgs.hpp`](../include/srf_engine/msgs/srf_msgs.hpp)): 색이 있는 삼각형 메시를 블록으로 나눠, 바뀐 블록만 보낸다. `make_mesh`가 메시 전체를 나눠 준다. `seq`는 메시지를 세고, 색의 alpha는 그 면이 어디서 왔는지를 말한다. `EsdfAndGradientsRequest` · `EsdfAndGradientsResponse` (서비스 `EsdfAndGradients`, 지우기 필드 없음)는 네트워크용 codec이 없다: 한 프로세스 안에서만. 네트워크에서는 위치가 블록 안에서 축마다 16비트, 법선과 색이 8비트다 |
+| srf_msgs | `Audio`: 소리 한 토막 (PCM). `Mesh`, `MeshBlock`, `Index3D` ([`msgs/srf_msgs.hpp`](../include/srf_engine/msgs/srf_msgs.hpp)): 색이 있는 삼각형 메시를 블록으로 나눠, 바뀐 블록만 보낸다. `make_mesh`가 메시 전체를 나눠 준다. `seq`는 메시지를 세고, 색의 alpha는 그 면이 어디서 왔는지를 말한다. `EsdfAndGradientsRequest` · `EsdfAndGradientsResponse` (서비스 `EsdfAndGradients`, 지우기 필드 없음)는 네트워크용 codec이 없다: 한 프로세스 안에서만. 네트워크에서는 위치가 블록 안에서 축마다 16비트, 법선과 색이 8비트다 |
 | diagnostic_msgs | `DiagnosticArray`, `DiagnosticStatus`, `KeyValue` |
 | rcl_interfaces | `Log`, 파라미터 서비스 메시지 ([`msgs/rcl_interfaces.hpp`](../include/srf_engine/msgs/rcl_interfaces.hpp)) |
 | std_srvs | `SetBoolRequest/Response`, `TriggerRequest/Response` |

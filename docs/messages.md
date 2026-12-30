@@ -70,6 +70,8 @@ A topic type has a number (`Kind`, [`net/net_protocol.hpp`](../include/srf_engin
 | 5 | `Imu` | 13 | `PoseWithCovarianceStamped` | 22 | `NavSatFix` |
 | 6 | `Odometry` | 14 | `Empty` | 23 | `CameraInfo` |
 | 7 | `JointState` | 15 | `Bool` | 24 | `srf_msgs::Mesh` |
+| 27 | `Joy` | 28 | `JoyFeedback` | 29 | `BatteryState` |
+| 30 | `srf_msgs::Audio` | | | | |
 | 8 | `OccupancyGrid` | 17 | `Image` | 64–255 | your own ([how](README.md#type-names-message_type_name)) |
 
 16 marks service and action frames. Any other type works as a topic only inside one process. Services and actions that cross the network: the [parameter services](#rcl_interfaces), `SetBool`, `Trigger`, the [controller manager services](#controller_manager_msgs) and `follow_joint_trajectory`. `String`, `Bool`, `Empty`, `MapMarkers` and `Mesh` can be a service request or answer too.
@@ -86,7 +88,7 @@ Fields as in ROS 2, except that a time is a `double` in seconds, a few single `f
 | tf2_msgs | `TFMessage` | |
 | diagnostic_msgs | `DiagnosticArray`, `DiagnosticStatus`, `KeyValue` | `level` 0 OK · 1 WARN · 2 ERROR · 3 STALE |
 | std_srvs | `SetBoolRequest` · `SetBoolResponse`, `TriggerRequest` · `TriggerResponse` | |
-| sensor_msgs | `LaserScan`, `JointState`, `Imu`, `Image`, `PointField`, `PointCloud2`, `NavSatStatus`, `NavSatFix`, `RegionOfInterest`, `CameraInfo` | see below |
+| sensor_msgs | `LaserScan`, `JointState`, `Imu`, `Image`, `PointField`, `PointCloud2`, `NavSatStatus`, `NavSatFix`, `RegionOfInterest`, `CameraInfo`, `Joy`, `JoyFeedback`, `BatteryState` | see below |
 
 ### sensor_msgs
 
@@ -99,6 +101,8 @@ Fields as in ROS 2, except that a time is a `double` in seconds, a few single `f
 | | `altitude` | m | Above the WGS 84 ellipsoid, not above sea level; unknown = NaN |
 | | `position_covariance` | m² | East, north, up |
 | `CameraInfo` | `k`, `p` | px | `k[0]` == 0: not calibrated. `header` is that of the image |
+| `Joy` | `axes`, `buttons` | | Axes −1–1, left and forward are +. Buttons 1 = pressed. What a number means is up to the sender |
+| `BatteryState` | `percentage` | | 0–1. This and every other value that is not measured: NaN |
 
 ## srf_msgs
 
@@ -126,6 +130,16 @@ What stands on a map. In ROS 2 this is spread over RViz markers, costmap filter 
 | `path` | `polygon`: 2 or more points in order, an open line without area |
 
 Zone kinds with a meaning: `keepout` and `speed` (property `speed_limit` [m/s]).
+
+`Audio` ([`msgs/srf_msgs.hpp`](../include/srf_engine/msgs/srf_msgs.hpp)) is a piece of sound. The field names are those of `audio_common_msgs`, and every piece can be read by itself.
+
+| `Audio` field | Type | Meaning |
+|---|---|---|
+| `header.stamp` | | When the first sample was measured |
+| `channels` | `uint8` | Interleaved |
+| `sample_rate` | `uint32` | Hz |
+| `sample_format` | `string` | `S16LE`: signed 16 bit, little endian, not compressed |
+| `data` | `uint8[]` | |
 
 `Mesh` and `EsdfAndGradients` are in [`msgs/srf_msgs.hpp`](../include/srf_engine/msgs/srf_msgs.hpp) (namespace `msgs::srf_msgs`): a colored surface in blocks, only the changed ones.
 

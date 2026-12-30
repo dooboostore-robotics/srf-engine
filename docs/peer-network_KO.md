@@ -449,7 +449,7 @@ point cloud와 raw 이미지는 되풀이되는 것을 zstd가 잘 찾도록 먼
 | 9 | Path | 19 | MapMarkers |
 | 10 | DiagnosticArray | **64~255** | **사용자 타입** |
 
-20(`DiagnosticStatus`), 21(`PointCloud2`), 22(`NavSatFix`), 23(`CameraInfo`), 24(`srf_msgs/Mesh`), 25(`srf_msgs/ServiceEvent`), 26(`lifecycle_msgs/TransitionEvent`)도 SRF 타입이다. 1~63은 SRF가 쓰는 번호다. 내 메시지를 64~255의 번호로 **한 번** **등록**하면 네트워크, bag, 웹이 모두 알아듣는다(peer끼리 번호가 같아야 한다):
+20(`DiagnosticStatus`), 21(`PointCloud2`), 22(`NavSatFix`), 23(`CameraInfo`), 24(`srf_msgs/Mesh`), 25(`srf_msgs/ServiceEvent`), 26(`lifecycle_msgs/TransitionEvent`), 27(`Joy`), 28(`JoyFeedback`), 29(`BatteryState`), 30(`srf_msgs/Audio`)도 SRF 타입이다. 1~63은 SRF가 쓰는 번호다. 내 메시지를 64~255의 번호로 **한 번** **등록**하면 네트워크, bag, 웹이 모두 알아듣는다(peer끼리 번호가 같아야 한다):
 
 ```cpp
 #include "srf_engine/net/topic_codec.hpp"

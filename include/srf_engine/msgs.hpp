@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <typeinfo>
@@ -174,6 +175,45 @@ struct Imu {
   std::array<double, 9> angular_velocity_covariance{};
   Vector3 linear_acceleration;
   std::array<double, 9> linear_acceleration_covariance{};
+};
+
+// sensor_msgs/Joy: 조이스틱 · 게임패드의 축과 단추. 자리의 뜻은 내는 쪽이 정한다.
+struct Joy {
+  Header header;
+  std::vector<float> axes;            // -1 ~ 1, 왼쪽 · 앞 (위) 이 +
+  std::vector<std::int32_t> buttons;  // 1 = 눌림
+};
+
+// sensor_msgs/JoyFeedback: 조이스틱 하나의 불 · 진동 · 소리
+struct JoyFeedback {
+  static constexpr std::uint8_t TYPE_LED = 0, TYPE_RUMBLE = 1, TYPE_BUZZER = 2;
+  std::uint8_t type = TYPE_LED;
+  std::uint8_t id = 0;
+  float intensity = 0.0F;  // 0 ~ 1
+};
+
+// sensor_msgs/BatteryState: 재지 못한 값은 NaN
+struct BatteryState {
+  static constexpr std::uint8_t POWER_SUPPLY_STATUS_UNKNOWN = 0, POWER_SUPPLY_STATUS_CHARGING = 1, POWER_SUPPLY_STATUS_DISCHARGING = 2, POWER_SUPPLY_STATUS_NOT_CHARGING = 3,
+                                POWER_SUPPLY_STATUS_FULL = 4;
+  static constexpr std::uint8_t POWER_SUPPLY_HEALTH_UNKNOWN = 0, POWER_SUPPLY_TECHNOLOGY_UNKNOWN = 0;
+  static constexpr float UNMEASURED = std::numeric_limits<float>::quiet_NaN();
+  Header header;
+  float voltage = UNMEASURED;          // V
+  float temperature = UNMEASURED;      // °C
+  float current = UNMEASURED;          // A, 쓰는 중이면 -
+  float charge = UNMEASURED;           // Ah
+  float capacity = UNMEASURED;         // Ah
+  float design_capacity = UNMEASURED;  // Ah
+  float percentage = UNMEASURED;       // 0 ~ 1
+  std::uint8_t power_supply_status = POWER_SUPPLY_STATUS_UNKNOWN;
+  std::uint8_t power_supply_health = POWER_SUPPLY_HEALTH_UNKNOWN;
+  std::uint8_t power_supply_technology = POWER_SUPPLY_TECHNOLOGY_UNKNOWN;
+  bool present = false;
+  std::vector<float> cell_voltage;
+  std::vector<float> cell_temperature;
+  std::string location;
+  std::string serial_number;
 };
 
 // sensor_msgs/NavSatStatus: 위성 항법 수신 상태. status >= STATUS_FIX 면 위치가 유효하다.
@@ -440,6 +480,9 @@ SRF_MSG_NAME(OccupancyGrid, "nav_msgs/OccupancyGrid")
 SRF_MSG_NAME(LaserScan, "sensor_msgs/LaserScan")
 SRF_MSG_NAME(JointState, "sensor_msgs/JointState")
 SRF_MSG_NAME(Imu, "sensor_msgs/Imu")
+SRF_MSG_NAME(Joy, "sensor_msgs/Joy")
+SRF_MSG_NAME(JoyFeedback, "sensor_msgs/JoyFeedback")
+SRF_MSG_NAME(BatteryState, "sensor_msgs/BatteryState")
 SRF_MSG_NAME(NavSatStatus, "sensor_msgs/NavSatStatus")
 SRF_MSG_NAME(NavSatFix, "sensor_msgs/NavSatFix")
 SRF_MSG_NAME(Image, "sensor_msgs/Image")

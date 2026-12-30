@@ -70,6 +70,8 @@ classDiagram
 | 5 | `Imu` | 13 | `PoseWithCovarianceStamped` | 22 | `NavSatFix` |
 | 6 | `Odometry` | 14 | `Empty` | 23 | `CameraInfo` |
 | 7 | `JointState` | 15 | `Bool` | 24 | `srf_msgs::Mesh` |
+| 27 | `Joy` | 28 | `JoyFeedback` | 29 | `BatteryState` |
+| 30 | `srf_msgs::Audio` | | | | |
 | 8 | `OccupancyGrid` | 17 | `Image` | 64–255 | 내가 만든 타입 ([방법](README_KO.md#타입-이름-message_type_name)) |
 
 16은 서비스와 액션 프레임의 표시다. 그 밖의 타입은 한 프로세스 안에서만 토픽으로 쓸 수 있다. 네트워크를 건너는 서비스와 액션은 [파라미터 서비스](#rcl_interfaces), `SetBool`, `Trigger`, [controller manager 서비스](#controller_manager_msgs), `follow_joint_trajectory`다. `String`, `Bool`, `Empty`, `MapMarkers`, `Mesh`는 서비스의 요청이나 응답으로도 쓸 수 있다.
@@ -86,7 +88,7 @@ classDiagram
 | tf2_msgs | `TFMessage` | |
 | diagnostic_msgs | `DiagnosticArray`, `DiagnosticStatus`, `KeyValue` | `level` 0 OK · 1 WARN · 2 ERROR · 3 STALE |
 | std_srvs | `SetBoolRequest` · `SetBoolResponse`, `TriggerRequest` · `TriggerResponse` | |
-| sensor_msgs | `LaserScan`, `JointState`, `Imu`, `Image`, `PointField`, `PointCloud2`, `NavSatStatus`, `NavSatFix`, `RegionOfInterest`, `CameraInfo` | 아래 참고 |
+| sensor_msgs | `LaserScan`, `JointState`, `Imu`, `Image`, `PointField`, `PointCloud2`, `NavSatStatus`, `NavSatFix`, `RegionOfInterest`, `CameraInfo`, `Joy`, `JoyFeedback`, `BatteryState` | 아래 참고 |
 
 ### sensor_msgs
 
@@ -99,6 +101,8 @@ classDiagram
 | | `altitude` | m | 해발이 아니라 WGS 84 타원체 위의 높이. 모르면 NaN |
 | | `position_covariance` | m² | 동, 북, 위 |
 | `CameraInfo` | `k`, `p` | px | `k[0]` == 0이면 보정 안 됨. `header`는 이미지의 것과 같다 |
+| `Joy` | `axes`, `buttons` | | 축은 −1–1, 왼쪽과 앞이 +. 단추는 1 = 눌림. 번호의 뜻은 내는 쪽이 정한다 |
+| `BatteryState` | `percentage` | | 0–1. 이것을 비롯해 재지 못한 값은 NaN |
 
 ## srf_msgs
 
@@ -126,6 +130,16 @@ classDiagram
 | `path` | `polygon`: 차례대로 점 2개 이상. 넓이가 없는 열린 선 |
 
 뜻이 정해진 zone 종류: `keepout`과 `speed` (속성 `speed_limit` [m/s]).
+
+`Audio` ([`msgs/srf_msgs.hpp`](../include/srf_engine/msgs/srf_msgs.hpp)) 는 소리 한 토막이다. 필드 이름은 `audio_common_msgs` 의 것이고, 토막 하나만 있어도 읽을 수 있다.
+
+| `Audio` 필드 | 타입 | 뜻 |
+|---|---|---|
+| `header.stamp` | | 첫 표본을 잰 시각 |
+| `channels` | `uint8` | 채널이 번갈아 들어 있다 |
+| `sample_rate` | `uint32` | Hz |
+| `sample_format` | `string` | `S16LE`: 부호 있는 16비트, little endian, 압축 없음 |
+| `data` | `uint8[]` | |
 
 `Mesh` 와 `EsdfAndGradients` 는 [`msgs/srf_msgs.hpp`](../include/srf_engine/msgs/srf_msgs.hpp) (namespace `msgs::srf_msgs`) 에 있다: 색 있는 면을 블록으로, 바뀐 블록만.
 

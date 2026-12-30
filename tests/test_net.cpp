@@ -22,6 +22,7 @@
 #include "srf_engine/time/simulated_time_source.hpp"
 #include "srf_engine/context.hpp"
 #include "srf_engine/msgs/rcl_interfaces.hpp"
+#include "srf_engine/msgs/srf_msgs.hpp"
 #include "srf_engine/net/topic_codec.hpp"
 #include <optional>
 #include "srf_engine/node.hpp"
@@ -232,6 +233,69 @@ SRF_TEST(net_camera_info_roundtrip) {
   codec->to_json(text, got.get());
   const auto json = srf_engine::Json::parse(text);
   CHECK(json && (*json)["k"].as_array().size() == 9 && (*json)["roi"]["do_rectify"].as_bool());
+}
+
+namespace {
+// 오간 것을 돌려준다. 어디서 잘려도 버리는지도 본다
+template <class T>
+std::shared_ptr<const T> through_codec(const T& message, srf_engine::net::Kind kind, srf_engine::Json& json) {
+  const auto* codec = srf_engine::net::find_topic_type(srf_engine::msgs::message_type_name<T>());
+  CHECK(codec != nullptr && codec->kind == kind);
+  if (codec == nullptr) return nullptr;
+  srf_engine::net::RpcWriter writer;
+  codec->encode(writer, &message);
+  for (std::size_t size = 0; size < writer.data.size(); ++size) CHECK(codec->decode(writer.data.data(), size) == nullptr);
+  auto got = std::static_pointer_cast<const T>(codec->decode(writer.data.data(), writer.data.size()));
+  CHECK(got != nullptr);
+  std::string text;
+  if (got) codec->to_json(text, got.get());
+  const auto parsed = srf_engine::Json::parse(text);
+  CHECK(parsed.has_value());
+  if (parsed) json = *parsed;
+  return got;
+}
+}  // namespace
+
+SRF_TEST(net_joy_roundtrip) {
+  using namespace srf_engine;
+  Json json;
+  const auto joy = through_codec(msgs::Joy{{12.5, "phone"}, {-1.0F, 0.25F}, {0, 1, -7}}, net::Kind::Joy, json);
+  CHECK(joy && joy->header.stamp == 12.5 && joy->header.frame_id == "phone");
+  CHECK(joy && joy->axes == std::vector<float>({-1.0F, 0.25F}) && joy->buttons == std::vector<std::int32_t>({0, 1, -7}));
+  CHECK_EQ(0.25, json["axes"].as_array().at(1).as_double());
+  CHECK_EQ(-7, static_cast<int>(json["buttons"].as_array().at(2).as_int()));
+
+  const auto feedback = through_codec(msgs::JoyFeedback{msgs::JoyFeedback::TYPE_RUMBLE, 2, 0.5F}, net::Kind::JoyFeedback, json);
+  CHECK(feedback && feedback->type == 1 && feedback->id == 2 && feedback->intensity == 0.5F);
+  CHECK_EQ(0.5, json["intensity"].as_double());
+}
+
+SRF_TEST(net_battery_state_roundtrip) {
+  using namespace srf_engine;
+  msgs::BatteryState battery;
+  battery.header = {12.5, "phone"};
+  battery.percentage = 0.75F;
+  battery.power_supply_status = msgs::BatteryState::POWER_SUPPLY_STATUS_CHARGING;
+  battery.present = true;
+  battery.cell_voltage = {3.5F, 3.75F};
+  battery.serial_number = "a1";
+  Json json;
+  const auto got = through_codec(battery, net::Kind::BatteryState, json);
+  CHECK(got && got->percentage == 0.75F && std::isnan(got->voltage) && got->power_supply_status == 1 && got->present);
+  CHECK(got && got->cell_voltage == battery.cell_voltage && got->cell_temperature.empty() && got->serial_number == "a1");
+  CHECK(json["voltage"].is_null() && json["percentage"].as_double() == 0.75);
+}
+
+SRF_TEST(net_audio_roundtrip) {
+  using namespace srf_engine;
+  msgs::srf_msgs::Audio audio;
+  audio.header = {12.5, "phone"};
+  audio.sample_rate = 16000;
+  audio.data = {1, 2, 3, 255};
+  Json json;
+  const auto got = through_codec(audio, net::Kind::Audio, json);
+  CHECK(got && got->channels == 1 && got->sample_rate == 16000 && got->sample_format == "S16LE" && got->data == audio.data);
+  CHECK_EQ(std::string("<4 bytes>"), json["data"].as_string());
 }
 
 // NavSatFix: 음수 상태 · 비트 · 공분산이 그대로 오가고, 모르는 고도 (NaN) 는 NaN 으로 남고 JSON 에서는 null

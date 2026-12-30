@@ -57,6 +57,10 @@ enum class Kind : std::uint8_t {
   Mesh = 24,
   ServiceEvent = 25,
   TransitionEvent = 26,
+  Joy = 27,
+  JoyFeedback = 28,
+  BatteryState = 29,
+  Audio = 30,
   // 1~63은 SRF 예약. 사용자 타입은 64~255 (register_topic_type).
 };
 

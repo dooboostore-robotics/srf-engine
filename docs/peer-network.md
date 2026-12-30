@@ -449,7 +449,7 @@ The body shrinks to 52 % (cloud), 41 % (depth) and 54 % (colour). For a 3.7 MB c
 | 9 | Path | 19 | MapMarkers |
 | 10 | DiagnosticArray | **64~255** | **user types** |
 
-Kinds 20 (`DiagnosticStatus`), 21 (`PointCloud2`), 22 (`NavSatFix`), 23 (`CameraInfo`), 24 (`srf_msgs/Mesh`), 25 (`srf_msgs/ServiceEvent`) and 26 (`lifecycle_msgs/TransitionEvent`) are SRF types too. Kinds 1~63 are reserved for SRF. **Register** your message **once** under a number in 64~255 and the network, bag and web all understand it (peers must use the same number):
+Kinds 20 (`DiagnosticStatus`), 21 (`PointCloud2`), 22 (`NavSatFix`), 23 (`CameraInfo`), 24 (`srf_msgs/Mesh`), 25 (`srf_msgs/ServiceEvent`), 26 (`lifecycle_msgs/TransitionEvent`), 27 (`Joy`), 28 (`JoyFeedback`), 29 (`BatteryState`) and 30 (`srf_msgs/Audio`) are SRF types too. Kinds 1~63 are reserved for SRF. **Register** your message **once** under a number in 64~255 and the network, bag and web all understand it (peers must use the same number):
 
 ```cpp
 #include "srf_engine/net/topic_codec.hpp"

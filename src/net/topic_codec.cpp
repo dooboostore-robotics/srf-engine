@@ -229,6 +229,46 @@ void encode(Writer& w, const msgs::Imu& message) {
   w.f64s(message.linear_acceleration_covariance.data(), message.linear_acceleration_covariance.size());
 }
 
+void encode(Writer& w, const std::vector<float>& values) {
+  w.u32(static_cast<std::uint32_t>(values.size()));
+  w.f32s(values.data(), values.size());
+}
+
+void encode(Writer& w, const msgs::Joy& message) {
+  encode(w, message.header);
+  encode(w, message.axes);
+  w.u32(static_cast<std::uint32_t>(message.buttons.size()));
+  for (const auto button : message.buttons) w.u32(static_cast<std::uint32_t>(button));
+}
+
+void encode(Writer& w, const msgs::JoyFeedback& message) {
+  w.u8(message.type);
+  w.u8(message.id);
+  w.f32(message.intensity);
+}
+
+void encode(Writer& w, const msgs::BatteryState& message) {
+  encode(w, message.header);
+  for (const float value : {message.voltage, message.temperature, message.current, message.charge, message.capacity, message.design_capacity, message.percentage}) w.f32(value);
+  w.u8(message.power_supply_status);
+  w.u8(message.power_supply_health);
+  w.u8(message.power_supply_technology);
+  w.u8(message.present ? 1 : 0);
+  encode(w, message.cell_voltage);
+  encode(w, message.cell_temperature);
+  w.str(message.location);
+  w.str(message.serial_number);
+}
+
+void encode(Writer& w, const msgs::srf_msgs::Audio& message) {
+  encode(w, message.header);
+  w.u8(message.channels);
+  w.u32(message.sample_rate);
+  w.str(message.sample_format);
+  w.u32(static_cast<std::uint32_t>(message.data.size()));
+  w.bytes(message.data);
+}
+
 void encode(Writer& w, const msgs::NavSatFix& message) {
   encode(w, message.header);
   w.u8(static_cast<std::uint8_t>(message.status.status));
@@ -605,6 +645,54 @@ std::optional<msgs::Imu> decode_imu(Reader& r) {
   message.linear_acceleration = decode_vector3(r);
   r.f64s(message.linear_acceleration_covariance.data(), message.linear_acceleration_covariance.size());
   return r.ok() ? std::optional<msgs::Imu>(std::move(message)) : std::nullopt;
+}
+
+bool decode_floats(Reader& r, std::vector<float>& out) {
+  const std::uint32_t count = r.u32();
+  if (!r.ok() || count > r.remaining() / sizeof(float)) return false;
+  out.resize(count);
+  r.f32s(out.data(), out.size());
+  return true;
+}
+
+std::optional<msgs::Joy> decode_joy(Reader& r) {
+  msgs::Joy message;
+  message.header = decode_header(r);
+  if (!decode_floats(r, message.axes)) return std::nullopt;
+  const std::uint32_t count = r.u32();
+  if (!r.ok() || count > r.remaining() / 4) return std::nullopt;
+  message.buttons.resize(count);
+  for (auto& button : message.buttons) button = static_cast<std::int32_t>(r.u32());
+  return message;
+}
+
+msgs::JoyFeedback decode_joy_feedback(Reader& r) { return {r.u8(), r.u8(), r.f32()}; }
+
+std::optional<msgs::BatteryState> decode_battery_state(Reader& r) {
+  msgs::BatteryState message;
+  message.header = decode_header(r);
+  for (float* value : {&message.voltage, &message.temperature, &message.current, &message.charge, &message.capacity, &message.design_capacity, &message.percentage}) *value = r.f32();
+  message.power_supply_status = r.u8();
+  message.power_supply_health = r.u8();
+  message.power_supply_technology = r.u8();
+  message.present = r.u8() != 0;
+  if (!decode_floats(r, message.cell_voltage) || !decode_floats(r, message.cell_temperature)) return std::nullopt;
+  message.location = r.str();
+  message.serial_number = r.str();
+  return message;
+}
+
+std::optional<msgs::srf_msgs::Audio> decode_audio(Reader& r) {
+  msgs::srf_msgs::Audio message;
+  message.header = decode_header(r);
+  message.channels = r.u8();
+  message.sample_rate = r.u32();
+  message.sample_format = r.str();
+  const std::uint32_t count = r.u32();
+  if (!r.ok() || r.remaining() < count) return std::nullopt;
+  message.data.assign(r.rest(), r.rest() + count);
+  r.skip(count);
+  return message;
 }
 
 std::optional<msgs::NavSatFix> decode_nav_sat_fix(Reader& r) {
@@ -1187,6 +1275,45 @@ void json(std::string& o, const msgs::Imu& m) {
   json(j.key("linear_acceleration"), m.linear_acceleration);
   jarray(j.key("linear_acceleration_covariance"), m.linear_acceleration_covariance, jnum_item);
 }
+void json(std::string& o, const msgs::Joy& m) {
+  JObject j(o);
+  json(j.key("header"), m.header);
+  jarray(j.key("axes"), m.axes, jnum_item);
+  jarray(j.key("buttons"), m.buttons, [](std::string& out, std::int32_t v) { jint(out, v); });
+}
+void json(std::string& o, const msgs::JoyFeedback& m) {
+  JObject j(o);
+  jint(j.key("type"), m.type);
+  jint(j.key("id"), m.id);
+  jnum(j.key("intensity"), static_cast<double>(m.intensity));
+}
+void json(std::string& o, const msgs::BatteryState& m) {  // 재지 못한 값 (NaN) 은 null
+  JObject j(o);
+  json(j.key("header"), m.header);
+  jnum(j.key("voltage"), static_cast<double>(m.voltage));
+  jnum(j.key("temperature"), static_cast<double>(m.temperature));
+  jnum(j.key("current"), static_cast<double>(m.current));
+  jnum(j.key("charge"), static_cast<double>(m.charge));
+  jnum(j.key("capacity"), static_cast<double>(m.capacity));
+  jnum(j.key("design_capacity"), static_cast<double>(m.design_capacity));
+  jnum(j.key("percentage"), static_cast<double>(m.percentage));
+  jint(j.key("power_supply_status"), m.power_supply_status);
+  jint(j.key("power_supply_health"), m.power_supply_health);
+  jint(j.key("power_supply_technology"), m.power_supply_technology);
+  jbool(j.key("present"), m.present);
+  jarray(j.key("cell_voltage"), m.cell_voltage, jnum_item);
+  jarray(j.key("cell_temperature"), m.cell_temperature, jnum_item);
+  jstr(j.key("location"), m.location);
+  jstr(j.key("serial_number"), m.serial_number);
+}
+void json(std::string& o, const msgs::srf_msgs::Audio& m) {
+  JObject j(o);
+  json(j.key("header"), m.header);
+  jint(j.key("channels"), m.channels);
+  jint(j.key("sample_rate"), m.sample_rate);
+  jstr(j.key("sample_format"), m.sample_format);
+  j.key("data") += json_bytes(m.data.size());
+}
 void json(std::string& o, const msgs::NavSatFix& m) {
   JObject j(o);
   json(j.key("header"), m.header);
@@ -1418,6 +1545,10 @@ struct Registry {
              entry<msgs::srf_msgs::Mesh>(Kind::Mesh, [](Reader& r) { return decode_mesh(r); }),
              entry<msgs::ServiceEvent>(Kind::ServiceEvent, [](Reader& r) { return decode_service_event(r); }),
              entry<msgs::lifecycle_msgs::TransitionEvent>(Kind::TransitionEvent, [](Reader& r) { return decode_transition_event(r); }),
+             entry<msgs::Joy>(Kind::Joy, [](Reader& r) { return decode_joy(r); }),
+             entry<msgs::JoyFeedback>(Kind::JoyFeedback, [](Reader& r) { return decode_joy_feedback(r); }),
+             entry<msgs::BatteryState>(Kind::BatteryState, [](Reader& r) { return decode_battery_state(r); }),
+             entry<msgs::srf_msgs::Audio>(Kind::Audio, [](Reader& r) { return decode_audio(r); }),
          }) {
       add_locked(type);
     }

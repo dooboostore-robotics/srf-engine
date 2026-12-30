@@ -1,6 +1,6 @@
 #pragma once
 
-// 우리 메시지 가운데 면과 거리장. (msgs.hpp 의 srf_msgs/… 와 같은 꾸러미. 칸의 이름은 isaac_ros_nvblox 의 것에서 왔지만 뜻이 다른 칸이 있어 서로 통하지 않는다)
+// 우리 메시지 가운데 면 · 거리장 · 소리. (msgs.hpp 의 srf_msgs/… 와 같은 꾸러미. 칸의 이름은 isaac_ros_nvblox 의 것에서 왔지만 뜻이 다른 칸이 있어 서로 통하지 않는다)
 // Mesh: 색 있는 면을 블록마다. 바뀐 블록만 보낸다.
 //   받는 법: 온 블록은 그 번호의 옛 블록을 통째로 바꾼다. 꼭짓점이 없는 블록은 지운다. clear 면 갖고 있던 것을 다 버리고 받는다.
 #include <array>
@@ -33,6 +33,15 @@ struct Mesh {
   std::uint32_t seq = 0;  // 메시지마다 1 씩 는다. 건너뛰었으면 잃은 것이 있으니 내는 노드의 get_mesh 로 전체를 다시 받는다 — 그 답의 seq 까지가 답에 들어 있다 (0 = 안 쓴다)
 };
 
+// Audio: 소리 한 토막. 칸의 이름은 audio_common_msgs (AudioInfo · AudioDataStamped) 의 것이고, 토막마다 스스로 읽을 수 있게 하나로 묶었다 (Image 의 encoding 처럼).
+struct Audio {
+  Header header;  // stamp = 첫 표본을 잰 시각
+  std::uint8_t channels = 1;
+  std::uint32_t sample_rate = 0;       // Hz
+  std::string sample_format = "S16LE";  // 압축하지 않은 PCM: 부호 있는 16 비트, 작은 끝부터, 채널이 번갈아
+  std::vector<std::uint8_t> data;
+};
+
 // srv/EsdfAndGradients: 상자 안 칸마다 가장 가까운 물체까지의 거리 (m, 물체 속은 음수).
 //   shortcut: 한 프로세스 안에서만 부른다 (네트워크 코덱이 없다), 지도와 계획기를 다른 컴퓨터에 두게 되면 register_rpc_codec
 struct EsdfAndGradientsRequest {
@@ -58,5 +67,6 @@ Mesh make_mesh(const std::vector<std::array<float, 3>>& vertices, const std::vec
 }  // namespace srf_engine::msgs::srf_msgs
 
 SRF_MESSAGE_NAME(srf_engine::msgs::srf_msgs::Mesh, "srf_msgs/Mesh")
+SRF_MESSAGE_NAME(srf_engine::msgs::srf_msgs::Audio, "srf_msgs/Audio")
 SRF_MESSAGE_NAME(srf_engine::msgs::srf_msgs::EsdfAndGradientsRequest, "srf_msgs/srv/EsdfAndGradients_Request")
 SRF_MESSAGE_NAME(srf_engine::msgs::srf_msgs::EsdfAndGradientsResponse, "srf_msgs/srv/EsdfAndGradients_Response")
