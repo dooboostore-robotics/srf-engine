@@ -4,6 +4,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <deque>
 #include <exception>
@@ -126,6 +127,7 @@ class ActionServer {
     if (goal_callback_ && !goal_callback_(goal)) {
       return SendGoalResponse{false};
     }
+    std::lock_guard<std::mutex> lock(mutex_);  // 번호와 줄의 차례가 같게
     auto handle = std::make_shared<Handle>(
         request.goal_id, goal, [this](const std::string& id, const Feedback& feedback) {
           ActionEvent event;
@@ -134,12 +136,9 @@ class ActionServer {
           event.feedback = feedback;
           publish(event);
         },
-        net::detail::handling_origin(), net::detail::handling_node());
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      handles_[request.goal_id] = handle;
-      queue_.push_back(Pending{request.goal_id, goal});
-    }
+        net::detail::handling_origin(), net::detail::handling_node(), ++received_);
+    handles_[request.goal_id] = handle;
+    queue_.push_back(Pending{request.goal_id, goal});
     cv_.notify_one();
     return SendGoalResponse{true, context_.id()};
   }
@@ -227,6 +226,7 @@ class ActionServer {
   std::mutex mutex_;
   std::condition_variable cv_;
   std::deque<Pending> queue_;
+  std::uint64_t received_ = 0;
   std::unordered_map<std::string, std::shared_ptr<Handle>> handles_;
   std::atomic<bool> stopping_{false};
 };

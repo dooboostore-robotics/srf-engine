@@ -748,7 +748,7 @@ stateDiagram-v2
 
 ### 꼭 알아야 할 동작
 
-- **server는 한 번에 goal 하나씩**, 차례대로, 전용 작업 스레드에서 돌린다(생성자의 마지막 인자 `workers`가 동시에 몇 개를 돌릴지 정한다). 새 goal이 와도 지금 것을 멈추지 않고 줄 뒤에서 기다린다(밀어내기 없음). `ActionServer::pending()`은 받아들였지만 아직 시작하지 않은 goal의 수다. 그래서 돌고 있는 `execute`가 새 goal이 기다린다는 것을 알 수 있다.
+- **server는 한 번에 goal 하나씩**, 차례대로, 전용 작업 스레드에서 돌린다(생성자의 마지막 인자 `workers`가 동시에 몇 개를 돌릴지 정한다). 새 goal이 와도 지금 것을 멈추지 않고 줄 뒤에서 기다린다(밀어내기 없음). `ActionServer::pending()`은 받아들였지만 아직 시작하지 않은 goal의 수다. 그래서 돌고 있는 `execute`가 새 goal이 기다린다는 것을 알 수 있다. `workers`가 여럿이면 시작하는 차례가 온 차례와 다를 수 있다. 어느 goal이 나중에 왔는지는 `handle.order()`로 안다.
 - **취소는 서로 도와야 된다.** `cancel_goal`은 표시만 한다. `execute`가 `is_cancel_requested()`를 확인하고 스스로 끝내야 한다. 아직 시작하지 않은 goal을 취소하면 돌리지 않고 `Canceled`로 끝난다. 없는(이미 끝난) goal을 취소하면 `false`다.
 - 취소를 요청받았으면 `execute`가 정상 값을 돌려줘도 상태는 `Canceled`다. 돌려준 값은 result에 들어 있다.
 - 까닭을 담아 실패하려면 `handle.abort()`를 부르고 결과를 돌려준다: 상태는 `Aborted`이고(취소를 부탁받은 뒤여도) 보낸 쪽은 그 결과를 함께 받는다. ROS 2의 `abort(result)`와 같다.

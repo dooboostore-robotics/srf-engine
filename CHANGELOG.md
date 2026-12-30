@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `ServerGoalHandle::order()`: which goal of its server this one was, counted as they came. With several `workers` a later goal can start first.
 - `Node::receive_from(from, topics)` and `TopicRegistry::receive_from`: the Apps a node receives from, changed while it runs. The choice, and the `from` of a subscription, is told to the other Apps, so an App that is not chosen does not send (was: sent and dropped on arrival).
 - `UrdfJoint::effort`: `effort` of `<limit>` (0 = not told).
 - `LifecycleServiceClient::connected()`: whether an App with that node is attached.
