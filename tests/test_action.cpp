@@ -1,4 +1,7 @@
 #include <atomic>
+#include <map>
+#include <mutex>
+#include <string>
 #include <chrono>
 #include <thread>
 #include <vector>
@@ -168,4 +171,24 @@ SRF_TEST(action_aborted_goal_brings_its_result) {
       CHECK(result != nullptr && result->error_code == FollowJointTrajectoryResult::GOAL_TOLERANCE_VIOLATED && result->error_string == "joint2 is 0.1 off");
     }
   }
+}
+
+// workers 가 여럿이어도 어느 goal 이 나중에 왔는지는 order() 가 안다
+SRF_TEST(action_goals_know_the_order_they_came_in) {
+  srf_engine::Context context;
+  std::mutex mutex;
+  std::map<std::string, std::uint64_t> orders;
+  StringServer server(
+      context, "order_test",
+      [&](srf_engine::ServerGoalHandle<srf_engine::msgs::String, srf_engine::msgs::String>& handle) {
+        std::lock_guard<std::mutex> lock(mutex);
+        orders[handle.goal().data] = handle.order();
+        return srf_engine::msgs::String{"ok"};
+      },
+      {}, 4);
+  StringClient client(context, "order_test");
+  std::vector<decltype(client.send_goal(srf_engine::msgs::String{}))> sent;
+  for (int i = 0; i < 50; ++i) sent.push_back(client.send_goal(srf_engine::msgs::String{std::to_string(i)}));
+  for (auto& handle : sent) CHECK(handle->result(5.0).status == srf_engine::GoalStatus::Succeeded);
+  for (int i = 0; i < 50; ++i) CHECK_EQ(static_cast<std::uint64_t>(i + 1), orders[std::to_string(i)]);
 }

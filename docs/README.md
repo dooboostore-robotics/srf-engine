@@ -766,7 +766,7 @@ stateDiagram-v2
 
 ### Behavior you must know
 
-- **A server runs one goal at a time**, in order, on a dedicated worker thread (the last constructor argument, `workers`, sets how many run at once). A new goal does not stop the current one; it waits at the back of the queue (no preemption). `ActionServer::pending()` is the number of accepted goals not started yet, so a running `execute` can see that a newer goal is waiting.
+- **A server runs one goal at a time**, in order, on a dedicated worker thread (the last constructor argument, `workers`, sets how many run at once). A new goal does not stop the current one; it waits at the back of the queue (no preemption). `ActionServer::pending()` is the number of accepted goals not started yet, so a running `execute` can see that a newer goal is waiting. With several `workers`, `handle.order()` tells which goal came later: they may not start in that order.
 - **Cancellation is cooperative.** `cancel_goal` only sets a flag; `execute` must check `is_cancel_requested()` and finish on its own. Canceling a goal that has not started yet ends it as `Canceled` without running it. Canceling a goal that does not exist (already finished) returns `false`.
 - If a cancel was requested, the status is `Canceled` even if `execute` returns a normal value; the returned value is included in the result.
 - To fail with a reason, call `handle.abort()` and return the result: the status is `Aborted` (also after a cancel request) and the client gets the result with it, as with `abort(result)` of ROS 2.
