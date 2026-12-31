@@ -142,7 +142,7 @@ struct PeerNetworkOptions {
   std::size_t max_message_size = 256u * 1024u * 1024u;
 
   // 큰 메시지가 명령을 막지 않게.
-  //   fragment_threshold: 이 크기를 넘는 프레임은 64 KiB 조각으로 나눠 작은 프레임과 번갈아 보낸다 (0 = 끔 — 그래도 한 프레임의 상한 32 MiB 의 반을 넘으면 나눈다).
+  //   fragment_threshold: 이 크기를 넘는 프레임은 32 KiB 조각으로 나눠 작은 프레임과 번갈아 보낸다 (0 = 끔 — 그래도 한 프레임의 상한 32 MiB 의 반을 넘으면 나눈다).
   //   socket_send_buffer: 커널 송신 버퍼 (0 = OS 기본/자동). 작을수록 이미 커널에 쌓인 큰 데이터 뒤에서
   //                       명령이 덜 기다린다. 빠른 유선/loopback에서는 OS 기본이 처리량에 유리하다.
   std::size_t fragment_threshold = 128 * 1024;

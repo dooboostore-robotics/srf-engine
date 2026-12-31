@@ -1,4 +1,5 @@
 // QoS 의 시간: lifespan (지난 메시지는 콜백에 주지 않는다) · deadline (간격을 어기면 알린다) · 네트워크로 온 메시지의 나이 (시계 차이로 고친다)
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <memory>
@@ -11,6 +12,7 @@
 #include "srf_engine/node.hpp"
 #include "srf_engine/time/simulated_time_source.hpp"
 #include "test_framework.hpp"
+#include "test_link.hpp"
 
 using namespace std::chrono_literals;
 using srf_engine::Context;
@@ -267,6 +269,30 @@ SRF_TEST(qos_lifespan_does_not_drop_when_the_age_is_unknown) {
   const auto status = node.diagnostic_status();
   CHECK_EQ(1, static_cast<int>(status.level));
   CHECK(status.message.find("나이를 못 재") != std::string::npos);
+}
+
+SRF_TEST(qos_lifespan_drops_what_is_late_however_uncertain_the_clock_is) {
+  // 오가는 데 1 초 넘게 걸려 시계 차이의 불확실도가 lifespan 보다 크다. 가장 젊게 보아도 지난 것은 버리고, 모르는 것은 받는다
+  Context viz(peer("slow_viz"));
+  SlowLink link(viz.peer_network()->port(), 1'000'000'000);
+  link.delay_ms = 600;
+  auto clock = std::make_shared<ShiftedTime>(0.0);
+  Context robot(peer("slow_robot", {link.port}, clock));
+  std::mutex mutex;
+  std::vector<std::string> got;
+  auto subscription = viz.topics().subscribe<String>("cmd", [&](const String& message) { std::lock_guard<std::mutex> lock(mutex); got.push_back(message.data); }, srf_engine::QOS_KEEP_ALL);
+  const auto last = [&] { std::lock_guard<std::mutex> lock(mutex); return got.empty() ? std::string() : got.back(); };
+  CHECK(eventually([&] { return knows_clock(viz, robot); }, 20s));
+  CHECK(eventually([&] { robot.topics().publish("cmd", String{"warm"}, srf_engine::QOS_KEEP_ALL); std::this_thread::sleep_for(50ms); return last() == "warm"; }, 20s));
+  CHECK(viz.peer_network()->clocks()[0].uncertainty > 0.3);
+  const QoS qos = timed(srf_engine::QOS_KEEP_ALL, 0.3, 0.0);
+  clock->set_shift(-10.0);  // 10 초 전에 보낸 것이 된다
+  robot.topics().publish("cmd", String{"late"}, qos);
+  clock->set_shift(0.0);
+  // 하나씩, 앞의 것이 다 간 뒤에: 몰아 보내면 이 연결에서 서로 밀려 정말 늦는다
+  CHECK(eventually([&] { robot.topics().publish("cmd", String{"unknown"}, qos); std::this_thread::sleep_for(1500ms); return last() == "unknown"; }, 30s));
+  std::lock_guard<std::mutex> lock(mutex);
+  CHECK(std::find(got.begin(), got.end(), "late") == got.end());
 }
 
 SRF_TEST(qos_expired_latched_value_is_not_given_to_a_late_peer) {

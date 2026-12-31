@@ -117,6 +117,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- On a slow link a topic published more often than the send queue emptied never went out: each new message dropped the waiting one and went to the end of the queue. The next message of the topic now takes the place of the dropped one ([docs/peer-network.md](docs/peer-network.md#8-send-scheduling--two-queues-per-peer)). With 60 topics of 2 kB at 20 Hz on a 1 MB/s link, a `cmd_vel` at 20 Hz arrived 32 times in 15 s, before 0. The peer protocol does not change.
+- A command no longer grows old behind what has left the send queue: the write thread takes frames only when the kernel has room, 16 KiB at a time (was up to 256 frames), and the kernel keeps 32 KiB unsent (was 128), large messages go in pieces of 32 KiB (was 64). While 16 MB go over a 4 MB/s link, `cmd_vel` takes 29 ms instead of 61 ms (median).
+- Camera images below `fragment_threshold` no longer starve large messages on a full link: a fragment goes after 128 small frames or 128 KiB of them (was only after 128 frames). With two cameras of 50 kB at 30 Hz on a 1 MB/s link, messages of 1 MB now get 0.27 MB/s, before none arrived in 30 s.
+- A large message no longer starts while an earlier small one of its topic waits in the send queue: it was lost or arrived first, also with `QOS_KEEP_ALL`.
+- A new session no longer waits behind a large service answer, where messages stamped with it went ahead of it.
+- A message whose `lifespan` ran out in the send queue is not sent (except `QOS_KEEP_ALL`), so a late `cmd_vel` stays here also when the receiver cannot tell its age.
+- The clock offset of an App stays known while the link to it is busy for longer than a minute, and a message that is certainly late is dropped also when the offset is less certain than the `lifespan`. Before, such a link let every old `cmd_vel` through ([docs/clock-sync.md](docs/clock-sync.md#how-it-is-measured)).
 - `net::to_string(ClockOffset)` and the diagnostics `network/clock` are English ("simulated time").
 - `AppConfig::packages()` gives whole paths. With `--config configs/app.yaml` they were relative, and the physics engine looked for the meshes of `package://` beside the URDF: the simulator did not make a step.
 - `message_origin().node` in a service handler names the calling node also when it is in the same App (was empty).

@@ -21,9 +21,9 @@ Every 2 s each link exchanges four times, as NTP does ([RFC 5905](https://www.rf
 offset = ((t1 − t0) + (t2 − t3)) / 2        round trip = (t3 − t0) − (t2 − t1)
 ```
 
-The true offset is within offset ± round trip / 2, even when one direction is slower. The ping waits in the same TCP queue as the data, so on a busy link it can be late in one direction; the measurement with the smallest uncertainty of the last minute is used (the clock filter of RFC 5905 §10), and it is trusted 0.1 ms less per second of age. If a new measurement contradicts the old ones, the clock was stepped and the old ones are dropped. For an App behind other Apps the offsets (and uncertainties) of the links are added.
+The true offset is within offset ± round trip / 2, even when one direction is slower. The ping waits in the same TCP queue as the data, so on a busy link it can be late in one direction; each measurement gives a range for the true offset, from t2 − t3 to t1 − t0, and SRF keeps what all of them have in common. The range grows by 0.1 ms at both ends per second of age, so what was measured before a link got busy still helps an hour later. A step of the App's own clock is seen against its monotonic clock and taken into account. If a new range does not touch the kept one, the other clock was stepped and the old one is dropped; a step smaller than the delay of the busy direction is seen only when the link is free again. For an App behind other Apps the offsets (and uncertainties) of the links are added.
 
-Measured on one PC with a shifted clock and an emulated link:
+Measured on one PC with a shifted clock and an emulated link, with the best single measurement (before ranges were combined):
 
 | Link | Error (median) | Shown uncertainty |
 |---|---|---|

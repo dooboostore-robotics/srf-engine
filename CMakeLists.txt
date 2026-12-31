@@ -150,6 +150,7 @@ if(SRF_BUILD_TESTS)
     tests/test_i18n.cpp
     tests/test_net.cpp
     tests/test_large_messages.cpp
+    tests/test_send_order.cpp
     tests/test_srf_msgs.cpp
     tests/test_pack.cpp
     tests/test_noise.cpp

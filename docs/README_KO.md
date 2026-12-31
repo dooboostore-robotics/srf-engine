@@ -289,13 +289,13 @@ auto sub = subscribe<srf_engine::msgs::Twist>("cmd_vel", on_cmd, wanted);
 sub.on_deadline_missed([this](const srf_engine::DeadlineMissed&) { stop(); });   // on the node's queue
 ```
 
-- **lifespan** (내는 쪽): 이보다 오래된 메시지는 콜백에 주지 않고 버린다. 구독자의 큐에서 기다린 시간도, 네트워크에서 걸린 시간도 센다. 너무 오래된 latched 값은 늦게 온 구독자에게 주지 않는다. DDS처럼 구독에 정한 값은 무시한다.
+- **lifespan** (내는 쪽): 이보다 오래된 메시지는 콜백에 주지 않고 버린다. 구독자의 큐에서 기다린 시간도, 네트워크에서 걸린 시간도 센다. 보내기 큐에서 너무 오래된 것은 보내지 않는다(`QOS_KEEP_ALL`은 빼고). 너무 오래된 latched 값은 늦게 온 구독자에게 주지 않는다. DDS처럼 구독에 정한 값은 무시한다.
 - **deadline**: 아무것도 버리지 않는다. 간격이 이보다 길면 세고, 놓친 간격마다 한 번 `on_deadline_missed`로 알린다(`total_count`, `total_count_change`). 첫 메시지부터 세므로 아직 시작 중인 App은 아무 말도 하지 않는다. 실제 주기보다 넉넉하게 준다. 내는 쪽은 `create_publisher`로 만든 핸들만 지켜본다. 한 번 내는 `publish(name, …)`는 값을 실어 보내기만 한다.
 - **맞추기**: deadline이 있는 구독은 ROS 2처럼, 적어도 그만큼 짧은 deadline을 약속하는 쪽만 받아들인다(offered ≤ requested). **구독자만 deadline을 정하면 아무것도 받지 못한다.** 어느 쪽이 내는 것인지, 무엇을 고쳐야 하는지 로그가 말해 준다.
 - **어디서 보나**: `srf topic info -v <topic>`이나 뷰어의 토픽 창이 모든 App의 내는 쪽 · 구독하는 쪽의 실제 QoS와, 구독자마다 버린 것을 보여 준다(코드에서는 `net::topic_detail(context, topic)`). `subscription.stats()`(받음, 버림, 시간 지남, 놓침, 마지막 메시지의 나이), 노드 진단의 `qos/<topic>`(늦거나, 맞지 않거나, 나이를 잴 수 없는데 lifespan이 있으면 WARN), 그리고 모든 뷰어의 토픽 목록에도 나온다.
 - **녹화**에는 두 값이 모두 남고, 재생된 메시지는 새 삶을 시작한다. `srf topic relay`가 넘긴 것도 그렇다.
 
-**PC를 건널 때의 나이.** 프레임마다 낸 시각이 실려 온다. 받는 쪽이 재어 둔 시계 차이로 고치므로([clock-sync.md](clock-sync_KO.md)) 시계가 몇 초씩 어긋나도 lifespan이 듣는다. 확실히 너무 오래된 것, 곧 나이에서 시계 차이의 불확실도를 빼고도 lifespan을 넘는 것만 버린다. 차이를 아직 모르거나, 보낸 쪽이 시뮬레이션 시간을 쓰거나, 불확실도가 lifespan보다 크면 새 메시지와 옛 메시지를 가를 수 없다. 그때는 버리지 않고 도착한 뒤 기다린 시간만 세며, 진단에 나이를 모른다고 나온다.
+**PC를 건널 때의 나이.** 프레임마다 낸 시각이 실려 온다. 받는 쪽이 재어 둔 시계 차이로 고치므로([clock-sync.md](clock-sync_KO.md)) 시계가 몇 초씩 어긋나도 lifespan이 듣는다. 확실히 너무 오래된 것, 곧 나이에서 시계 차이의 불확실도를 빼고도 lifespan을 넘는 것만 버린다. 차이를 아직 모르거나, 보낸 쪽이 시뮬레이션 시간을 쓰거나, 불확실도가 lifespan보다 큰데 아직 늦지 않았을 수도 있으면 새 메시지와 옛 메시지를 가를 수 없다. 그때는 버리지 않고 도착한 뒤 기다린 시간만 세며, 진단에 나이를 모른다고 나온다.
 
 **ROS 2와 다른 점**
 

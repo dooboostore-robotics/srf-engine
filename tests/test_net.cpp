@@ -2169,23 +2169,32 @@ std::optional<srf_engine::net::ClockOffset> clock_of(srf_engine::Context& contex
 SRF_TEST(clock_filter_trusts_the_shortest_round_trip) {
   srf_engine::net::ClockFilter filter;
   CHECK(!filter.best(0.0));
-  const double truth = 1.2;  // 상대 시계가 1.2 초 앞선다
-  const auto exchange = [&](double at, double go, double back) { filter.add(at, at + go + truth, at + go + truth, at + go + back, at); };
-  const auto error = [&](double at) { return std::abs(filter.best(at)->offset - truth); };
+  double truth = 1.2, mine = 0.0;  // 상대 시계가 1.2 초 앞선다. mine: 내 시계 − 단조 시각
+  const auto exchange = [&](double at, double go, double back) { const double t0 = at - go - back + mine; filter.add(t0, t0 + go + truth, t0 + go + truth, at + mine, at); };
+  const auto right = [&](double at) { return std::abs(filter.best(at)->offset - truth) <= filter.best(at)->uncertainty + 1e-9; };
   exchange(100.0, 0.500, 0.002);  // 가는 길만 0.5 초 밀렸다: 차이가 0.25 초 틀리지만 불확실도 안
   CHECK_NEAR(1.449, filter.best(100.0)->offset, 1e-6);
-  CHECK(error(100.0) <= filter.best(100.0)->uncertainty);
-  exchange(102.0, 0.004, 0.002);  // 안 밀린 표본
-  for (int i = 0; i < 29; ++i) exchange(104.0 + 2 * i, 0.300, 0.002);  // 1 분 가까이 밀려도 그 표본을 쓴다 (나이만큼 덜 믿고)
-  CHECK(error(160.0) < 0.0011);
-  CHECK_NEAR(0.003 + 0.0058, filter.best(160.0)->uncertainty, 1e-6);
-  exchange(164.0, 0.100, 0.002);  // 1 분이 지나면 남은 것 가운데서
-  CHECK_NEAR(0.051, filter.best(164.0)->uncertainty, 1e-6);
-  CHECK(error(164.0) <= filter.best(164.0)->uncertainty);
-  filter.add(200.0, 200.001, 200.001, 200.002, 200.0);  // 상대 시계를 맞췄다 (step): 옛 표본을 바로 버린다
-  CHECK_NEAR(0.0, filter.best(200.0)->offset, 1e-6);
-  filter.add(202.0, 202.0, 202.0, 201.0, 202.0);  // 내 시계가 뒤로 뛰었다: 버린다
-  CHECK_NEAR(0.0, filter.best(202.0)->offset, 1e-6);
+  CHECK(right(100.0));
+  exchange(102.0, 0.002, 0.500);  // 이번에는 오는 길만: 두 표본의 안 밀린 쪽끼리 겹친다
+  CHECK_NEAR(0.0021, filter.best(102.0)->uncertainty, 1e-6);
+  for (int i = 0; i < 300; ++i) exchange(104.0 + 2 * i, 3.0, 0.002);  // 10 분을 밀려도 밀리기 전에 잰 것을 쓴다 (나이만큼 덜 믿고)
+  CHECK(right(704.0));
+  CHECK(filter.best(704.0)->uncertainty < 0.035);
+  // 내 시계를 1 초 앞으로 맞췄다. 연결은 아직 밀려 있다
+  mine += 1.0, truth -= 1.0;
+  exchange(706.0, 3.0, 0.002);
+  CHECK(right(706.0));
+  CHECK(filter.best(706.0)->uncertainty < 0.035);
+  // 상대 시계가 뒤로 0.5 초 뛰었다: 안 밀린 쪽의 끝과 어긋난다. 옛것을 버린다
+  truth -= 0.5;
+  exchange(708.0, 0.002, 3.0);
+  CHECK(right(708.0));
+  truth += 0.5;  // 앞으로: 밀린 쪽의 늦음 (3 초) 보다 작아 모르다가, 밀린 것이 풀리면 안다
+  exchange(710.0, 0.002, 0.002);
+  CHECK(right(710.0));
+  CHECK_NEAR(0.002, filter.best(710.0)->uncertainty, 1e-6);
+  filter.add(712.0, 712.0, 712.0, 711.0, 712.0);  // 재는 사이 내 시계가 뒤로 뛰었다: 그 표본은 버린다
+  CHECK(right(712.0));
 }
 
 SRF_TEST(net_clock_offsets_of_direct_and_relayed_apps) {

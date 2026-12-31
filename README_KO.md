@@ -302,7 +302,7 @@ flowchart LR
 - **허브 하나에 로봇 여러 대**: 중앙 서버의 app.yaml에 `relay: {enabled: true, filter: {apps: [viz]}}`라고 적으면 목록의 앱이 보내거나 받는 것만 넘긴다. 한 로봇의 `cmd_vel`이 다른 로봇을 몰지 않는다. `srf app run router --relay-filter viz`는 그런 앱만 따로 띄운다. 앱을 고르는 글은 토픽 · 서비스 · 액션 어디서나 같다: 이름 · `이름#id` · `/regex/`의 목록이고, regex는 앱 이름 **전체**에 맞아야 한다(`"/robot.*/"`, 일부만 맞추려면 `"/.*viz.*/"`). 구독은 앱의 노드 하나만도 고른다: `pak:lidar_front` ([모든 꼴](docs/peer-network_KO.md#app--노드-고르기)). 이 필터는 길을 고르는 것이지 보안이 아니다. 이름은 앱이 스스로 붙인다.
 - **허브가 죽거나 느려지면**: app.yaml의 서버는 이름이 있고, 소식이 없거나 느릴 때 대신 맡을 서버들(`fallback`)을 적을 수 있다. 허브가 자기 로봇들에게 갈 곳을 주소와 열쇠까지 알려 줄 수도 있어서, 로봇은 그 허브 하나만 알면 된다([자세히](docs/peer-network_KO.md#서버가-안-될-때--fallback)).
 - **자동 탐색**: listen 중인 앱은 매초 UDP 9099로 자기 이름과 포트를 알린다(`announce = false`로 끔). `srf app list`가 그 앱들과 그 너머의 앱을 보여 주고, `--server auto`는 하나만 찾은 App 에 붙는다.
-- **큰 메시지와 명령**: 지도 · 면 · 영상은 통째로 한 번 낸다. `fragment_threshold`(128 KiB) 를 넘으면 통신층이 64 KiB 조각으로 나눠 그 사이에 명령을 보내고, 다 합친 뒤 콜백을 한 번 부른다. 4 MB/s 링크에서 16 MB 메시지를 보내는 동안 `cmd_vel` 이 1.8 초 대신 64 ms 만에 온다(가운데 값). `max_message_size`(256 MiB) 를 넘는 메시지는 보내지 않고 로그에 오류를 적는다.
+- **큰 메시지와 명령**: 지도 · 면 · 영상은 통째로 한 번 낸다. `fragment_threshold`(128 KiB) 를 넘으면 통신층이 32 KiB 조각으로 나눠 그 사이에 명령을 보내고, 다 합친 뒤 콜백을 한 번 부른다. 4 MB/s 링크에서 16 MB 메시지를 보내는 동안 `cmd_vel` 이 1.6 초 대신 29 ms 만에 온다(가운데 값). `max_message_size`(256 MiB) 를 넘는 메시지는 보내지 않고 로그에 오류를 적는다.
 - 직접 만든 메시지 타입을 네트워크로 보내고 기록하려면 `srf_engine::net::register_topic_type<T>(kind, encode, decode)`로 한 번 등록한다([예제](https://github.com/dooboostore-robotics/srf/blob/main/docs/bag_KO.md#내가-만든-메시지-타입-녹화하기)).
 
 **peer가 서로를 찾고, 연결하고, 검증하고, 보내고, flooding하는 방식** — 바이트 단위 메시지 구성까지 다이어그램과 함께: [**peer 네트워킹 문서**](docs/peer-network_KO.md).

@@ -576,12 +576,12 @@ flowchart LR
   D -- "yes (fast path)" --> NB["write to the socket right away, non-blocking<br/>(no delay for waking the write thread)"]
   NB -- "socket buffer full, partial write" --> PEND["remaining bytes = pending<br/>(go out first)"]
   D -- "no" --> K{"KEEP_LAST and<br/>depth frames of this topic already waiting?"}
-  K -- "yes" --> DROP["drop the oldest"] --> PUSH
+  K -- "yes" --> DROP["drop the oldest, the next one of the topic<br/>(or this frame) takes its place in the queue"] --> PUSH
   K -- "no" --> PUSH{"size > fragment_threshold<br/>or this topic already in bulk?"}
   PUSH -- "small" --> SMALL["small queue (queue)"]
   PUSH -- "large" --> BULK["large queue (bulk)"]
   subgraph write thread loop
-    W1["1. pending"] --> W2["2. all of the small queue (up to 256, one sendmsg)"] --> W3["3. one 64 KiB fragment from the large queue"]
+    W1["1. wait until the kernel has room,<br/>then pending"] --> W2["2. up to 16 KiB of the small queue (one sendmsg)<br/>without what outlived its lifespan"] --> W3["3. when the small queue is empty, or after 128 small frames or 128 KiB of them:<br/>one 32 KiB fragment from the large queue"]
   end
   SMALL --> W2
   BULK --> W3
@@ -593,6 +593,11 @@ The rules, one by one:
 | Rule | Why |
 |---|---|
 | **KEEP_LAST topics wait only up to the publisher's depth** — beyond that the oldest is dropped | Velocity commands (`QOS_COMMAND`, depth 1) send **only the latest**. Stale commands don't pile up on a slow link |
+| **The place in the queue stays**: when the oldest is dropped, the next one of the topic moves to its place, also when another node of the App published it (when there is none, the new frame itself), and the new frame goes to the back. The order inside a topic does not change: with security on, its stamps are numbered per topic, and a message overtaken for longer than a second would be refused | A topic published more often than the queue empties would always be back at the end and never go out. Only one frame of each topic holds a place, so a service call behind them waits for one of each topic, not for `depth` of each. A frame can now go out before a call or a message of another topic that was sent earlier |
+| **Small latched messages of one node keep the order they were published in**: they move up together, and the new one takes the last of their places. When they would overtake the same topic of another node, they keep their places and the new one goes to the back | Who sees the name of an E-STOP press has seen its level before |
+| **A frame leaves the queue as late as possible**: the write thread first waits until the kernel has room, takes at most 16 KiB of small frames, and the kernel keeps about 32 KiB unsent (`TCP_NOTSENT_LOWAT`, Linux and macOS) | What has left the queue cannot be replaced by a newer one or dropped. With 60 topics on a 100 kB/s link a command was up to 3.4 s old on arrival, now 1.5 s, of which 0.9 s is the test link itself |
+| **A KEEP_LAST frame that outlived its `lifespan` in the queue is not sent** | The sender knows its age exactly. A late `cmd_vel` does not leave, also when the receiver cannot tell its age |
+| A frame never moves in front of the name of its node or of a new session | The receiver could not read it |
 | **Counted per topic and sending App**, and per node when the depth is over 1 or the topic is latched | On a relay, `tf` of one robot doesn't push out that of another, and a node that sends much doesn't push out another node. A command (depth 1) stays one per App: only the latest of that App may move a robot |
 | **Whole-queue cap of 4096 frames · 64 MiB** — when full, droppable frames (KEEP_LAST) go first, large queue first | Memory doesn't grow without bound when the peer is slow |
 | **Control frames (names, subscriptions, services) always get a place** | They go out once, when something changes. One that is lost would hide a service or a subscription for good. When 4096 of them (or 16 MiB) wait, the other side does not read: the connection is closed, and a new one starts with the full lists |
@@ -600,8 +605,8 @@ The rules, one by one:
 | **Small frames are batched into one `sendmsg`** (only headers are gathered; payloads aren't copied) | Fewer system calls |
 | **Fast path**: if the queue is empty, the publishing thread writes directly, non-blocking. But within 20 µs of the last direct write, it goes to the queue (a burst is in progress) | Minimal latency for a single message, batching during bursts |
 | **Latched messages waiting to go out are never dropped for lack of room**, only replaced by a newer one of the same topic and node (also half sent); their bytes are not counted in the cap, since at most `depth` of each wait (nodes after the first 16384 of an App count as one) | A map, mesh or `robot_description` missed once does not come again |
-| **Fragmenting large frames**: anything over `fragment_threshold` is split into 64 KiB fragments; each loop does "all small frames → one fragment", and the kernel keeps at most 128 KiB unsent (`TCP_NOTSENT_LOWAT`, Linux) | Even while a 1 MiB camera image is being sent, `cmd_vel` waits for about 200 KiB of the link instead of the whole image: with a 4 MB message on a 1 MB/s link 0.24 s, before 1.6 s (median) |
-| If the same topic is already in the large queue, it lines up behind it | Order within a topic is preserved |
+| **Fragmenting large frames**: anything over `fragment_threshold` is split into 32 KiB fragments; a fragment goes when the small queue is empty, or after 128 small frames or 128 KiB of them | Even while a 1 MiB camera image is being sent, `cmd_vel` waits for about 100 KiB of the link instead of the whole image: with a 4 MB message on a 1 MB/s link 0.11 s, whole 1.6 s (median). And the other way: camera images below the threshold wait in the small queue, and a map, a mesh or a large answer still gets about a fifth of a full link |
+| If the same topic is already in the large queue, it lines up behind it. A large message starts only when no earlier one of its topic is left in the small queue, nor a name of a node or a session that was there when it lined up. It does not wait for later ones (with security on, a session frame goes out every 2 s), and a newer message that takes its place does not begin to wait again | Order within a topic is preserved, and a small message of the topic between two fragments would make the receiver drop the large one |
 | `TCP_NODELAY` · 1 s send timeout · `socket_send_buffer` (optional) | Nagle doesn't hold back small commands. A smaller kernel buffer means less waiting behind large data |
 
 Slow-link measurement (100 Mbps, camera at 10 fps): with fragmenting + a small socket buffer, command round-trip **p99 drops from 87 ms to 30 ms** (but the median goes from 0.15 to 19 ms).
@@ -952,7 +957,7 @@ srf_engine::ActionServer<Goal, Feedback, Result> action(node, "sign_in", execute
 | Action goal/cancel | like services | | | routed | — |
 | Action feedback/result | subscribed peers | nobody waits: feedback is dropped when the queue is full, a result only when it is twice as full (8192 frames or 128 MB). The queue goes when the peer does | if the peer is slow | yes (once each via origin·seq) | — |
 | Control (`__hello` …) | that peer | never dropped | | no | sent again on reconnect |
-| Large frame (`> fragment_threshold`) | | large queue, 64 KiB fragments | if KEEP_LAST, large ones dropped first (latched: never, only replaced) | yes | |
+| Large frame (`> fragment_threshold`) | | large queue, 32 KiB fragments | if KEEP_LAST, large ones dropped first (latched: never, only replaced) | yes | |
 
 ## 12. Validation — what is checked and dropped
 
@@ -1015,7 +1020,7 @@ flowchart TB
 | `trust_known_apps` | `false` | for an App that attaches in order to see and command (viewers, detectors): exchange topics with the Apps whose public key it has (`servers`, `apps`), also when they are not in its `clients`. Off, their topics reach only subscriptions that name the App, and this App's topics go only to its `clients`. Calling this App always needs `clients` |
 | `compression_level` | `1` (0 = off) | lossless compression of each topic body and each service request or answer on the link, as a zstd level ([6.2b](#62b-compressed-peer-topic-type-9)). A link where either side has 0 is not compressed in either direction |
 | `compression_min_size` | `1024` | topic, request and answer bodies smaller than this (bytes) are not compressed |
-| `fragment_threshold` | `128 * 1024` | frames larger than this are split into 64 KiB fragments. `0` = only what does not fit in one frame |
+| `fragment_threshold` | `128 * 1024` | frames larger than this are split into 32 KiB fragments. `0` = only what does not fit in one frame |
 | `max_message_size` | 256 MiB | largest message sent or received, before packing. A larger one is not sent, with an error in the log and in `network/lost` on `diagnostics` |
 | `socket_send_buffer` | `0` (OS default) | kernel send buffer (e.g. `128 * 1024`; enable together with fragmenting) |
 | `clock_warn_sec` | `0.05` | another App's clock is reported as off beyond this many seconds ([clock-sync.md](clock-sync.md)) |
