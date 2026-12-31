@@ -66,6 +66,30 @@ SRF_TEST(teardown_node_waits_for_a_callback_longer_than_two_seconds) {
   CHECK(console.text().find("'work'") != std::string::npos);  // 어느 콜백을 기다리는지
 }
 
+SRF_TEST(teardown_subscription_without_a_node_waits_for_its_callback) {
+  Context context(threads(2));
+  for (const bool wait : {false, true}) {
+    std::atomic<bool> in{false}, done{false};
+    auto s = context.topics().subscribe<String>("work", [&](const String&) { in = true, std::this_thread::sleep_for(200ms), done = true; });
+    context.topics().publish("work", String{"x"});
+    wait_for(in);
+    if (wait) s.cancel_and_wait();
+    else s.cancel();
+    CHECK_EQ(wait, done.load());
+    wait_for(done);
+    std::this_thread::sleep_for(20ms);
+  }
+  // inside its own callback: not for itself
+  std::atomic<bool> done{false};
+  std::atomic<int> calls{0};
+  std::shared_ptr<detail::SubscriptionBase> own;
+  own = context.topics().subscribe<String>("own", [&](const String&) { ++calls, own->cancel_and_wait(), done = true; }).base();
+  context.topics().publish("own", String{"x"}), context.topics().publish("own", String{"y"});
+  wait_for(done);
+  own->cancel_and_wait();
+  CHECK_EQ(1, calls.load());
+}
+
 SRF_TEST(teardown_node_waits_for_a_running_service_handler) {
   Context context;
   std::atomic<bool> in{false}, done{false};

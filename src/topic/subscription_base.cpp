@@ -147,8 +147,26 @@ void SubscriptionBase::schedule() {
   }
 }
 
+void SubscriptionBase::run() {
+  const auto self = std::this_thread::get_id();
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    running_.push_back(self);
+  }
+  struct End {  // 던져도: 남으면 cancel_and_wait 가 끝없이 기다린다
+    SubscriptionBase& subscription;
+    std::thread::id thread;
+    ~End() {
+      std::lock_guard<std::mutex> lock(subscription.mutex_);
+      subscription.running_.erase(std::find(subscription.running_.begin(), subscription.running_.end(), thread));
+      subscription.ended_.notify_all();
+    }
+  } end{*this, self};
+  drain();
+}
+
 void SubscriptionBase::post_drain() {
-  auto task = [self = shared_from_this()] { self->drain(); };
+  auto task = [self = shared_from_this()] { self->run(); };
   if (strand_) {
     strand_->post(std::move(task), &topic_);
   } else {
@@ -160,7 +178,7 @@ bool SubscriptionBase::yield() {
   if (!(strand_ ? strand_->waiting() : executor_.waiting())) {
     return false;  // 혼자면 할당 없이 이어서 한다
   }
-  auto task = [self = shared_from_this()] { self->drain(); };
+  auto task = [self = shared_from_this()] { self->run(); };
   if (!strand_) {
     return executor_.yield(std::move(task));
   }
@@ -211,6 +229,12 @@ void SubscriptionBase::cancel() {
   if (subscription_hook) {
     subscription_hook();
   }
+}
+
+void SubscriptionBase::cancel_and_wait() {
+  cancel();
+  std::unique_lock<std::mutex> lock(mutex_);
+  ended_.wait(lock, [this] { return std::all_of(running_.begin(), running_.end(), [](const auto& id) { return id == std::this_thread::get_id(); }); });
 }
 
 }  // namespace srf_engine::detail

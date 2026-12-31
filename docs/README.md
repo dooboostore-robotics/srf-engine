@@ -226,7 +226,7 @@ flowchart LR
 - **A topic's type is fixed by the first type used.** Publishing or subscribing with a different type throws `"topic 'x' is A, got B"`.
 - Messages for one subscription are processed **in order** (no thread per subscription; only a single drain task is queued).
 - If a callback throws, the exception is printed to stderr and the next message is processed.
-- `Subscription<T>` handle: `cancel()`, `dropped()` (messages discarded on overflow), `delivered()`, `stats()`, `on_deadline_missed()`, `topic()`, `valid()`.
+- `Subscription<T>` handle: `cancel()` (does not wait for a callback that runs), `cancel_and_wait()` (does: after it, what the callback uses may be destroyed; do not hold a lock that the callback takes), `dropped()` (messages discarded on overflow), `delivered()`, `stats()`, `on_deadline_missed()`, `topic()`, `valid()`.
 
 ### QoS
 

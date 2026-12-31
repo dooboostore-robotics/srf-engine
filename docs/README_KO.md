@@ -226,7 +226,7 @@ flowchart LR
 - **토픽의 타입은 처음 쓴 타입으로 정해진다.** 다른 타입으로 내거나 구독하면 `"topic 'x' is A, got B"` 예외가 난다.
 - 구독 하나의 메시지는 **차례대로** 처리된다(구독마다 스레드를 두지 않고, 큐를 비우는 일 하나만 줄에 선다).
 - 콜백이 예외를 던지면 stderr에 찍고 다음 메시지를 처리한다.
-- `Subscription<T>` 핸들: `cancel()`, `dropped()`(넘쳐서 버린 메시지 수), `delivered()`, `stats()`, `on_deadline_missed()`, `topic()`, `valid()`.
+- `Subscription<T>` 핸들: `cancel()`(도는 콜백을 기다리지 않는다), `cancel_and_wait()`(기다린다: 그 뒤에는 콜백이 쓰는 것을 지워도 된다. 콜백이 잡는 잠금을 쥔 채로 부르지 않는다), `dropped()`(넘쳐서 버린 메시지 수), `delivered()`, `stats()`, `on_deadline_missed()`, `topic()`, `valid()`.
 
 ### QoS
 

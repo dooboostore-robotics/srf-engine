@@ -26,6 +26,14 @@ class Subscription {
     }
   }
 
+  // 도는 콜백까지 기다린다 (SubscriptionBase::cancel_and_wait): 노드 없이 구독한 것은 콜백이 잡은 것을 지우기 전에 이것으로 끊는다
+  void cancel_and_wait() {
+    if (impl_) {
+      impl_->cancel_and_wait();
+      impl_.reset();
+    }
+  }
+
   [[nodiscard]] bool valid() const { return impl_ && !impl_->closed(); }
   [[nodiscard]] std::uint64_t dropped() const { return impl_ ? impl_->dropped() : 0; }
   [[nodiscard]] std::uint64_t delivered() const { return impl_ ? impl_->delivered() : 0; }

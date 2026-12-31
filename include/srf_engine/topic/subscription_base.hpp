@@ -1,10 +1,13 @@
 #pragma once
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
+#include <vector>
 
 #include "srf_engine/executor/executor.hpp"
 #include "srf_engine/executor/strand.hpp"
@@ -57,7 +60,10 @@ class SubscriptionBase : public std::enable_shared_from_this<SubscriptionBase> {
   virtual void origin_back(std::uint64_t origin) = 0;    // 그 App 이 다시 붙었다: 남은 것은 다시 그 App 의 몫이다
 
   void start();
-  void cancel();
+  void cancel();  // 도는 콜백은 기다리지 않는다
+  // cancel() 하고 지금 도는 콜백이 끝나기를 기다린다: 돌아온 뒤에는 콜백이 잡은 것을 지워도 된다 (on_deadline_missed 의 콜백은 기다리지 않는다).
+  //   콜백이 잡는 잠금을 쥔 채로도, 콜백이 기다리는 스레드에서도 부르지 않는다 (교착). 이 구독의 콜백 안에서 부르면 자신은 기다리지 않는다
+  void cancel_and_wait();
   void close();
 
  protected:
@@ -69,6 +75,7 @@ class SubscriptionBase : public std::enable_shared_from_this<SubscriptionBase> {
   // 콜백에 줘도 되나: 큐에서 기다리는 사이 lifespan 이 지났으면 세고 false
   bool deliver(const Delivery& delivery);
   void schedule();
+  void run();         // drain() 을 돌리고, 도는 동안 어느 스레드인지 적어 둔다 (cancel_and_wait)
   void post_drain();  // strand가 있으면 그 줄로, 없으면 Executor로 drain을 올린다
   bool yield();       // drain 이 콜백 하나를 끝낼 때마다: 기다리는 다른 일이 있으면 drain 을 줄 끝에 다시 세우고 true (느린 구독이 같은 노드의 타이머 · 서비스를 굶기지 않게)
 
@@ -82,6 +89,8 @@ class SubscriptionBase : public std::enable_shared_from_this<SubscriptionBase> {
   NodeCell node_;  // mutex_
   net::AppFilter asked_, chosen_;  // mutex_
   bool scheduled_ = false;
+  std::vector<std::thread::id> running_;  // mutex_ · run() 안에 있는 스레드. 넘겨주는 순간 (yield) 에는 둘일 수 있다
+  std::condition_variable ended_;
   int paused_ = 1;  // 만든 쪽의 start() 를 기다린다
   std::atomic<bool> closed_{false};
   std::atomic<std::uint64_t> dropped_{0};
