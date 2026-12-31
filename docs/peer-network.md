@@ -16,7 +16,7 @@ network.add_server("192.168.0.12", 9000);   // and connect to this robot
 srf_engine::App app(create_nodes, network);    // done. topics, services and actions now cross the network
 ```
 
-This document follows the code directly ([`net_peer.cpp`](../src/net/net_peer.cpp), [`net_protocol.hpp`](../include/srf_engine/net/net_protocol.hpp),
+This document follows the code directly ([`net_peer.cpp`](../src/net/net_peer.cpp), [`send_queue.hpp`](../src/net/send/send_queue.hpp), [`net_protocol.hpp`](../include/srf_engine/net/net_protocol.hpp),
 [`rpc.cpp`](../src/net/rpc.cpp), [`topic_codec.hpp`](../include/srf_engine/net/topic_codec.hpp)).
 Every number (queue sizes, timeouts, …) is a constant from the code.
 
@@ -567,6 +567,7 @@ flowchart TD
 ## 8. Send scheduling — two queues per peer
 
 Each peer has **one read thread, one write thread**, and two send queues.
+The rules are in one class, [`SendQueue`](../src/net/send/send_queue.hpp), which knows no socket and no lock: `Peer` asks it for a place (`offer`) and for what goes next (`next`). Tests: [`test_send_queue.cpp`](../tests/test_send_queue.cpp) without a connection, [`test_send_order.cpp`](../tests/test_send_order.cpp) with one.
 
 ```mermaid
 flowchart LR

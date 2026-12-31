@@ -16,7 +16,7 @@ network.add_server("192.168.0.12", 9000);   // and connect to this robot
 srf_engine::App app(create_nodes, network);    // done. topics, services and actions now cross the network
 ```
 
-이 문서는 코드를 그대로 따라간다([`net_peer.cpp`](../src/net/net_peer.cpp), [`net_protocol.hpp`](../include/srf_engine/net/net_protocol.hpp),
+이 문서는 코드를 그대로 따라간다([`net_peer.cpp`](../src/net/net_peer.cpp), [`send_queue.hpp`](../src/net/send/send_queue.hpp), [`net_protocol.hpp`](../include/srf_engine/net/net_protocol.hpp),
 [`rpc.cpp`](../src/net/rpc.cpp), [`topic_codec.hpp`](../include/srf_engine/net/topic_codec.hpp)).
 모든 숫자(큐 크기, 제한 시간 …)는 코드에 있는 상수다.
 
@@ -567,6 +567,7 @@ flowchart TD
 ## 8. 보내는 차례 — peer마다 큐 둘
 
 peer마다 **읽기 스레드 하나, 쓰기 스레드 하나**, 그리고 보내기 큐가 둘 있다.
+규칙은 클래스 하나, [`SendQueue`](../src/net/send/send_queue.hpp) 에 모여 있다. 소켓도 잠금도 모르고, `Peer` 가 자리를 묻고 (`offer`) 다음에 나갈 것을 받는다 (`next`). 테스트: 연결 없이 [`test_send_queue.cpp`](../tests/test_send_queue.cpp), 연결까지 [`test_send_order.cpp`](../tests/test_send_order.cpp).
 
 ```mermaid
 flowchart LR

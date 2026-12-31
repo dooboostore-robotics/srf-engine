@@ -46,7 +46,9 @@
 #include "srf_engine/net/rpc.hpp"
 #include "srf_engine/msgs.hpp"
 #include "srf_engine/util/json.hpp"
+#include "frame_header.hpp"
 #include "pack.hpp"
+#include "send/send_queue.hpp"
 #include "session.hpp"
 
 #ifndef MSG_NOSIGNAL
@@ -57,12 +59,6 @@ namespace srf_engine::net {
 
 namespace {
 
-// 피어 토픽 프레임. payload = [u16 depth (0 = KEEP_ALL)][u8 durability][u64 origin][u32 seq][f64 sent][f64 lifespan][f64 deadline][메시지].
-//   sent: 처음 발행한 App 의 시각 (Context::now — 받는 쪽이 시계 차이로 고쳐 나이를 잰다). lifespan · deadline: 발행자의 QoS (초, 0 = 없음)
-//   depth·durability: 발행자의 QoS를 그대로 실어 보내, 받는 쪽이 토픽 이름으로 QoS를 추측하지 않게 한다.
-//   origin·seq: 처음 발행한 프로세스(PeerNetwork)의 무작위 ID와 그 안의 순번. 받은 토픽은 다른 피어에게
-//     중계되므로(사슬·별 구성에서 전체로 퍼진다) 고리(A–B–C–A)에서 같은 메시지가 계속 돌 수 있다 →
-//     이미 본 (origin, seq)와 자기 origin 이 되돌아온 것은 버린다. 중계할 때는 원래 origin·seq 를 그대로.
 constexpr std::uint8_t kPeerTopic = kFramePeerTopic;
 constexpr std::uint8_t kPeerTopicPacked = kFramePeerTopicPacked;
 constexpr std::size_t kSeenPerOrigin = 4096;  // origin 마다 기억하는 최근 순번 수 (그보다 늦게 도는 중복은 없다고 본다)
@@ -99,27 +95,14 @@ constexpr const char* kSessionTopic = "srf/session";       // 모든 App 이 구
 constexpr const char* kLockedTopic = "srf/session/locked";  // clients 를 둔 App 이 같이 싣는 이름: 목록에 없는 App 이 왜 조용한지 알려 주려고 (이것을 믿고 무엇을 허락하지는 않는다)
 constexpr const char* kAppsTopic = "srf/apps";           // App 마다 kAppsEvery 마다 내는 자기 소개 (가볍게: 토픽 · 서비스 목록 빼고) — 살아 있는지
 constexpr auto kAppsEvery = std::chrono::seconds(2);  // 이만큼 조용한 origin 의 중복 기록은 지운다 (앱을 다시 켜면 새 origin)
-// 피어 하나의 보내기 큐 상한. 넘치면 KEEP_LAST 토픽 프레임부터 버리고,
-// 버릴 수 없는 프레임(KEEP_ALL 토픽, RPC, 제어)은 자리가 날 때까지 발행자를 잠깐 기다리게 한다.
-constexpr std::size_t kMaxQueue = 4096;
-constexpr std::size_t kMaxQueueBytes = 64u * 1024u * 1024u;
-constexpr std::size_t kMaxControlBytes = 16u * 1024u * 1024u;  // 밀린 제어 프레임: 이만큼 (또는 kMaxQueue 개) 밀리면 읽지 않는 상대다
 // 핸드셰이크 전 연결 막기 (붙어 놓고 아무것도 안 하는 연결이 스레드 · 메모리를 쥐지 않게). 확인하지 않는 App 은 hello 한 번에 ready 라 걸리지 않는다
 constexpr std::uint32_t kMaxHandshakeFrame = 4096;            // 인증 전 프레임 상한 (hello · auth 는 수백 바이트)
 constexpr auto kHandshakeTimeout = std::chrono::seconds(5);   // 이 안에 ready 가 안 되면 끊는다
 constexpr std::size_t kMaxPendingPeers = 16;                  // 핸드셰이크 중인 들어온 연결 수 상한
 constexpr auto kBackpressureTimeout = std::chrono::seconds(2);
-constexpr std::size_t kWriteBatch = 256;
-// 줄에서 한 번에 꺼내는 양과, 커널이 아직 내보내지 않은 채 쥐는 양 (TCP_NOTSENT_LOWAT): 꺼낸 것은 늦어도 버리거나 새것으로 바꿀 수 없으니 작게 둔다
-constexpr std::size_t kWriteTurn = 16u * 1024u;
+// 커널이 아직 내보내지 않은 채 쥐는 양 (TCP_NOTSENT_LOWAT): 줄에서 꺼낸 것은 늦어도 버리거나 새것으로 바꿀 수 없으니 작게 둔다 (SendQueue::next 도 조금씩 꺼낸다)
 constexpr int kUnsent = 32 * 1024;
-constexpr auto kProgressEvery = std::chrono::milliseconds(200);  // 큰 RPC 가 가는 동안 기다리는 쪽에 알리는 간격 (rpc_timeout_sec 보다 훨씬 짧게)
-constexpr std::size_t kAlwaysFragment = kMaxFrame / 2;  // fragment_threshold 를 꺼도 이보다 크면 조각으로 (프레임 하나의 상한을 넘지 않게)
-// 큰 프레임(PeerNetworkOptions::fragment_threshold 초과)은 32 KiB 조각으로 나눠, 작은 줄이 빌 때 (아니면 작은 것이 kSmallPerFragment 개나 kSmallBytesPerFragment 나갈 때마다) 하나씩 보낸다.
-// 그래서 1 MiB 이미지를 보내는 중에도 명령(cmd_vel 등)은 조각 하나만큼만 기다린다.
 constexpr std::uint8_t kPeerFragment = kFramePeerFragment;
-constexpr std::size_t kFragmentSize = 32u * 1024u;
-constexpr std::size_t kSmallPerFragment = 128, kSmallBytesPerFragment = 128u * 1024u;  // 바이트도 센다: 작은 줄에는 큰 것보다 조금 작은 카메라 영상도 선다
 // 큐가 비어 있으면 이 크기 이하 프레임은 발행 스레드가 논블로킹으로 직접 보낸다 (쓰기 스레드를 깨우는 지연 제거).
 constexpr std::size_t kDirectWriteMax = 64u * 1024u;
 // 직전 직접 쓰기 후 이 시간 안에 다음 프레임이 오면 몰아 보내는 중이다: 큐에 넣어 쓰기 스레드가 묶어 보내게 한다.
@@ -308,48 +291,6 @@ std::string join_lines(const std::vector<std::string>& lines) {
   return out;
 }
 
-void write_qos(RpcWriter& writer, QoS qos, std::uint64_t origin, std::uint32_t seq, double sent, std::uint32_t node) {
-  const std::size_t depth = qos.depth.value_or(0);
-  writer.u16(static_cast<std::uint16_t>(depth > 0xFFFFu ? 0xFFFFu : depth));
-  writer.u8(qos.latched() ? 1U : 0U);
-  writer.u32(static_cast<std::uint32_t>(origin & 0xFFFFFFFFu));
-  writer.u32(static_cast<std::uint32_t>(origin >> 32));
-  writer.u32(seq);
-  writer.f64(sent);
-  writer.f64(qos.lifespan);
-  writer.f64(qos.deadline);
-  writer.u32(node);
-}
-
-// 헤더의 origin·seq (little endian, write_qos 와 같은 순서)
-std::pair<std::uint64_t, std::uint32_t> read_origin(const Frame& frame) {
-  const auto u32 = [&](std::size_t at) {
-    std::uint32_t value = 0;
-    for (int i = 0; i < 4; ++i) value |= static_cast<std::uint32_t>(frame.payload[at + static_cast<std::size_t>(i)]) << (8 * i);
-    return value;
-  };
-  return {static_cast<std::uint64_t>(u32(3)) | (static_cast<std::uint64_t>(u32(7)) << 32), u32(11)};
-}
-
-QoS read_qos(const Frame& frame) {
-  RpcReader reader(frame.payload);
-  const std::uint16_t depth = reader.u16();
-  const bool latched = reader.u8() != 0;
-  QoS qos{depth == 0 ? std::nullopt : std::optional<std::size_t>(depth), latched ? Durability::TransientLocal : Durability::Volatile};
-  (void)reader.u32(), (void)reader.u32(), (void)reader.u32();  // origin · seq (read_origin)
-  (void)reader.f64();                                          // sent (read_sent)
-  const auto seconds = [](double value) { return std::isfinite(value) && value > 0.0 ? value : 0.0; };
-  qos.lifespan = seconds(reader.f64());
-  qos.deadline = seconds(reader.f64());
-  return qos;
-}
-
-double read_sent(const Frame& frame) {
-  RpcReader reader(frame.payload.data() + 15, sizeof(double));
-  return reader.f64();
-}
-
-// 낸 노드의 번호 (보낸 App 이 붙인 것 — __nodes). 0 = 노드 없이 냈다
 // 광고 (__subscribe · __services) 한 줄의 거리. 0 은 알린 App 자신의 것 (own) 뿐이고 이어 알린 것은 1 부터다: 그래서 바로 붙은 App 이 늘 먼저다 —
 //   음수나 "내가 그 App 이다" 로 남의 토픽 · 서비스가 가는 길을 가로채지 못하게, 아니면 그 줄을 버린다
 std::optional<int> read_hops(std::string_view text, bool own) {
@@ -359,26 +300,6 @@ std::optional<int> read_hops(std::string_view text, bool own) {
   return hops;
 }
 
-std::uint32_t read_node(const Frame& frame) {
-  RpcReader reader(frame.payload.data() + kQosHeaderSize - sizeof(std::uint32_t), sizeof(std::uint32_t));
-  return reader.u32();
-}
-
-bool is_topic(const Frame& frame) { return (frame.type == kPeerTopic || frame.type == kPeerTopicPacked) && frame.payload.size() >= kQosHeaderSize; }
-
-// 보내기 큐에 같은 토픽을 몇 개까지 둘지 = 발행자 depth (KEEP_LAST). 0이면 제한 없음.
-std::size_t queue_keep(const Frame& frame) {
-  if (!is_topic(frame)) return 0;
-  return static_cast<std::size_t>(frame.payload[0]) | (static_cast<std::size_t>(frame.payload[1]) << 8);
-}
-
-// 기다리는 latched (KEEP_LAST): 새 것이 옛 것을 대신할 때만 버린다. 한 번 놓치면 다시 오지 않는다 (지도 · 면 · robot_description).
-//   큐의 바이트 상한에 넣지 않는다 — 토픽 · 낸 노드마다 depth 개까지라 느린 상대에게도 그만큼만 쌓이고, 본문은 latched 에 둔 것을 같이 가리킨다
-bool must_arrive(const Frame& frame) { return queue_keep(frame) > 0 && frame.payload[2] != 0; }
-
-bool is_rpc(const Frame& frame) { return frame.type == kFrameRpcRequest || frame.type == kFrameRpcResponse; }
-// 큐의 바이트 상한에 세는가. RPC 도 뺀다: 지도 파일 하나 (수십 MB) 가 가는 동안 명령이 "큐가 가득" 으로 버려지지 않게 (부르는 쪽 수만큼만 쌓인다)
-bool counts(const Frame& frame) { return !must_arrive(frame) && !is_rpc(frame); }
 std::uint32_t rpc_id(const Frame& frame) { return RpcReader(frame.payload.data(), frame.payload.size()).u32(); }  // 봉투의 첫 칸
 bool rpc_packed(const Frame& frame) { return frame.payload.size() > 5 && frame.payload[5] != 0; }  // 번호 (4) · 상태 (1) 다음 칸
 constexpr const char* kBrokenRpc = "압축을 풀 수 없다 (깨졌거나, 푼 크기가 max_message_size 를 넘는다)";
@@ -388,59 +309,10 @@ std::shared_ptr<const Frame> rpc_progress(std::uint32_t id) {
   return std::make_shared<const Frame>(Frame{kFrameRpcResponse, {}, Kind::Rpc, encode_rpc_envelope(envelope)});
 }
 
-// 받는 App 을 적은 토픽 프레임: topic = "토픽\0" + App 마다 id (8 바이트) + App 마다 도장 (kSealSize). 가운데 App 은 적힌 App 쪽으로만 넘긴다 (받을 수 없는 App 에게 새지 않게).
-//   본문 밖에 두므로 압축과 상관없다. 도장의 번호가 0 이면 도장 없이 받는 App 만 적은 것이다
-//   노드까지 골랐으면 토픽 뒤에 고른 글이 붙는다: "토픽\1글" (detail::wire_text). 도장이 덮고 큐의 열쇠에도 들며, 가운데 App 은 그대로 넘기고 받는 App 이 자기 노드의 구독에만 준다
-using Address = std::vector<std::pair<std::uint64_t, Seal>>;
-std::string addressed_topic(const std::string& topic, const Address& to) {
-  RpcWriter writer;
-  for (const auto& [app, seal] : to) writer.u64(app);
-  for (const auto& [app, seal] : to) write_seal(writer, seal);
-  return topic + '\0' + std::string(writer.data.begin(), writer.data.end());
-}
-std::optional<std::pair<std::string, Address>> read_address(const std::string& text) {
-  const auto nul = text.find('\0');
-  if (nul == std::string::npos) return std::nullopt;
-  RpcReader reader(reinterpret_cast<const std::uint8_t*>(text.data()) + nul + 1, text.size() - nul - 1);
-  Address to(reader.remaining() / (8 + kSealSize));
-  for (auto& [app, seal] : to) app = reader.u64();
-  for (auto& [app, seal] : to) seal = read_seal(reader);
-  return std::pair{text.substr(0, nul), std::move(to)};
-}
-// 토픽의 맨이름: 고른 노드 · 받는 App 을 뗀 것
-std::string bare_topic(const std::string& topic) { return topic.substr(0, topic.find_first_of(std::string_view("\0\1", 2))); }
-// 보내기 큐에서 같은 토픽인가를 볼 때의 이름: 받는 App 까지 (App 마다 다른 명령이 서로 밀어내지 않게), 매번 다른 도장은 빼고
-std::string queue_topic(const std::string& topic) {
-  const auto nul = topic.find('\0');
-  return nul == std::string::npos ? topic : topic.substr(0, nul + 1 + (topic.size() - nul - 1) / (8 + kSealSize) * 8);
-}
 // 머리 (종류 · 토픽 · 낸 App · 순번 · 시각) 만 도장이 덮는 큰 센서 토픽: 3.7 MB 구름 30 Hz 를 지금의 SHA-256 으로 해시하면 코어 하나를 넘는다
 //   shortcut: 남의 이름으로 지어내지는 못해도 길 가운데 App 이 내용은 바꿀 수 있다 — 빠른 해시를 정하면 (libsodium · CPU 의 SHA 명령) 여기를 없앤다
 bool sealed_by_head(const Frame& frame) { return frame.type != kFrameActionEvent && (frame.kind == Kind::Image || frame.kind == Kind::PointCloud); }
-// 서비스 · 액션이 불린 것을 알리는 프레임인가
-bool tells_calls(const Frame& frame) { return frame.type == kFrameActionEvent || bare_topic(frame.topic).ends_with(SERVICE_EVENT_SUFFIX); }
 std::string_view view(const std::vector<std::uint8_t>& data) { return {reinterpret_cast<const char*>(data.data()), data.size()}; }
-
-// KEEP_LAST 를 세는 열쇠 = 토픽 + 낸 App (origin, 헤더는 압축해도 그대로): 중계하는 App 이 여러 로봇의 같은 latched 토픽 (slam_status …) 을
-//   한 큐에 넣어도 서로 밀어내지 않게 — 토픽만 보면 나중에 붙은 App 이 로봇 하나 것만 받았다
-//   그 App 의 노드마다 센다 (ROS 의 depth 는 발행자마다): 한 App 의 노드가 모두 내는 토픽 (diagnostics · latched) 에서 서로 밀어내지 않게. counts_by_node 와 같은 규칙 —
-//   depth 1 인 명령만 App 마다다. 노드 이름 대신 프레임의 번호로 가린다: 이름표가 늦게 와도 넣을 때와 뺄 때의 열쇠가 같다
-//   번호는 상대가 주는 것이라 묶는다: 그 뒤의 노드들은 하나로 센다 (latched 는 큐의 상한에 들지 않는다)
-constexpr std::uint32_t kMaxKnownNodes = 16384;
-std::string keep_key(const Frame& frame) {
-  return queue_topic(frame.topic) + '\0' + std::to_string(read_origin(frame).first) + (must_arrive(frame) || queue_keep(frame) > 1 ? ":" + std::to_string(std::min(read_node(frame), kMaxKnownNodes)) : "");
-}
-// 한 App 의 같은 토픽인가 (노드는 달라도): 도장의 번호를 함께 쓰니 서로 앞지르면 안 된다 — 받는 쪽은 번호가 밀린 것을 잠깐만 기다리고 버린다 (Sessions::verify)
-bool same_channel(const Frame& a, const Frame& b) { return is_topic(a) && is_topic(b) && read_origin(a).first == read_origin(b).first && queue_topic(a.topic) == queue_topic(b.topic); }
-// 이것이 먼저 닿아야 뒤의 토픽을 읽는다: 노드 이름표 · 새 세션
-bool introduces(const Frame& frame) { return frame.type == kFrameSession || (frame.type == kPeerControl && frame.topic == "__nodes"); }
-// 같은 토픽의 두 프레임이 같은 이름표 · 같은 세션으로 읽히나
-bool introduced_alike(const Frame& a, const Frame& b) {
-  if (read_node(a) != read_node(b)) return false;
-  const auto one = read_address(a.topic), other = read_address(b.topic);
-  return !one || !other || std::equal(one->second.begin(), one->second.end(), other->second.begin(), other->second.end(), [](const auto& x, const auto& y) { return x.second.session == y.second.session; });
-}
-bool newer(std::uint32_t a, std::uint32_t b) { return static_cast<std::int32_t>(a - b) > 0; }  // 순번이 한 바퀴 돌아도
 
 }  // namespace
 
@@ -461,8 +333,7 @@ struct Wanted {
 };
 
 struct Peer : public std::enable_shared_from_this<Peer> {
-  Peer(PeerNetwork::Impl& owner_value, int fd_value, std::string endpoint_value, bool keyed_value, std::optional<Key> server_public_key_value = {})
-      : owner(owner_value), fd(fd_value), endpoint(std::move(endpoint_value)), keyed(keyed_value), server_public_key(server_public_key_value) {}
+  Peer(PeerNetwork::Impl& owner_value, int fd_value, std::string endpoint_value, bool keyed_value, std::optional<Key> server_public_key_value = {});
   // fd는 읽기·쓰기 스레드가 모두 끝난 뒤(마지막 참조가 사라질 때) 닫는다.
   // close()는 shutdown만 해서, 아직 쓰는 중인 스레드가 재사용된 fd 번호에 쓰는 일이 없게 한다.
   ~Peer() {
@@ -474,8 +345,7 @@ struct Peer : public std::enable_shared_from_this<Peer> {
   void start();
   void join_threads();  // 읽기·쓰기 스레드를 기다린다 (start와 겹쳐도 안전)
   void send(const Frame& frame);
-  // 큐가 버릴 수 없는 프레임으로 가득일 때: 자리를 기다린다 (2 초까지) · 버리고 센다 · 상한을 넘겨 줄을 세운다 (액션의 결과: 부른 쪽이 기다리는 하나)
-  enum class WhenFull { wait, drop, queue };
+  using WhenFull = SendQueue::WhenFull;
   void send(std::shared_ptr<const Frame> frame, WhenFull when_full = WhenFull::wait);
   void close();
   void stop_sending();  // 더 보내지 않는다. 이미 온 것은 읽기 스레드가 마저 처리하고, 상대가 닫으면 닫는다
@@ -499,21 +369,7 @@ struct Peer : public std::enable_shared_from_this<Peer> {
   std::mutex queue_mutex;
   std::condition_variable queue_cv;   // 쓰기 스레드: 보낼 것이 생겼다
   std::condition_variable space_cv;   // 발행자: 큐에 자리가 났다
-  // 줄의 한 자리. 번호는 자리의 것이라, 프레임이 앞자리로 옮겨 가도 줄의 번호는 늘 커지는 차례다
-  struct Place {
-    std::shared_ptr<const Frame> frame;
-    std::uint64_t number = 0;  // 작은 줄: 설 때마다 1 씩 는다. 큰 줄: 작은 줄에서 이 번호까지 나간 뒤에 시작한다 (after_locked)
-    const Frame& operator*() const { return *frame; }
-    const Frame* operator->() const { return frame.get(); }
-  };
-  std::deque<Place> queue;  // 작은 프레임 (먼저 나간다)
-  std::deque<Place> bulk;   // 큰 프레임 (조각으로 나간다)
-  std::uint64_t last_number = 0;
-  std::unordered_map<std::string, std::size_t> bulk_per_topic;  // bulk(+보내는 중)에 있는 토픽별 수: 같은 토픽은 순서를 지키려고 뒤에 선다
-  std::shared_ptr<const Frame> sending;  // 지금 조각으로 보내는 큰 프레임
-  std::size_t sending_offset = 0;
-  std::uint32_t sending_id = 0;
-  std::uint32_t next_fragment_id = 1;
+  SendQueue queue;                    // queue_mutex
   struct Assembly {
     Frame frame;
     std::size_t total = 0;
@@ -526,15 +382,7 @@ struct Peer : public std::enable_shared_from_this<Peer> {
     std::lock_guard<std::mutex> lock(incoming_mutex);
     incoming.reset();
   }
-  std::set<std::string> replaced;  // 보내다 새 것으로 갈아탄 토픽 (keep_key): 하나를 끝까지 보낼 때까지 또 갈아타지 않는다 — 느린 연결에서 자주 바뀌는 지도가 영영 안 가지 않게 (queue_mutex)
-  std::uint64_t events_lost = 0;   // lost 가운데 서비스 · 액션이 불린 것을 알리는 것 (queue_mutex): 녹화가 몇 개를 못 받았는지 적는다
-  std::uint64_t lost = 0;          // 버리면 안 되는데 못 보낸 것 (queue_mutex): dropped 와 달리 KEEP_LAST 로 새 것에 밀린 것은 세지 않는다
-  std::size_t queued_bytes = 0;
-  std::size_t queued_control = 0, queued_control_bytes = 0;  // 그중 제어 프레임
-  std::unordered_map<std::string, std::size_t> queued_per_topic;  // KEEP_LAST 대기 프레임 수 (keep_key: 토픽 + 낸 App)
-  std::chrono::steady_clock::time_point told_progress{};  // 쓰기 스레드만
-  std::uint64_t dropped = 0;
-  std::atomic<std::uint64_t> tx_bytes{0};  // 보내려고 큐에 넣은 바이트 (뒤에 KEEP_LAST 로 밀려 버린 것도 셈 — dropped 참고) — srf app graph
+  std::atomic<std::uint64_t> tx_bytes{0};  // 보내려고 큐에 넣은 바이트 (뒤에 KEEP_LAST 로 밀려 버린 것도 셈 — SendQueue::Stats::dropped 참고) — srf app graph
   std::atomic<std::uint64_t> rx_bytes{0};  // 받은 바이트
   // srf/apps: 2 초마다 잰다 (reap 스레드가 쓰고 아무 스레드나 읽는다). rtt 는 데이터와 같은 큐를 탄다 — 밀려 있으면 그만큼 크다
   std::atomic<double> rtt_ms{-1.0};       // 왕복 지연 (EWMA, -1 = 아직 모름)
@@ -553,27 +401,13 @@ struct Peer : public std::enable_shared_from_this<Peer> {
   std::chrono::steady_clock::time_point last_direct_write{};
   std::vector<std::uint8_t> pending;    // 직접 쓰기에서 소켓 버퍼가 차 못 보낸 나머지 (가장 먼저 보낸다)
 
-  // queue_mutex를 잡은 채로 부른다.
-  using Lane = std::deque<Place>;
-  void erase_locked(Lane& from, Lane::iterator it);
-  [[nodiscard]] bool replace_locked(Lane& lane, Lane::iterator oldest, const std::shared_ptr<const Frame>& frame);  // true: frame 이 그 자리에 섰다 (아직 세지 않았다)
-  [[nodiscard]] bool bulky_locked(const Frame& frame) const;  // 큰 줄에 설 것인가
-  void count_locked(const Frame& frame, bool in_bulk);
-  void uncount_locked(const Frame& frame, bool in_bulk);
-  void push_locked(std::shared_ptr<const Frame> frame);
-  void finished_locked(const Frame& frame);  // 큐에서 빠진 프레임의 집계를 내린다
-  [[nodiscard]] std::uint64_t after_locked(const Frame& large) const;  // 지금 작은 줄에 있는, large 보다 먼저 가야 할 마지막 것의 번호 (없으면 0)
-  [[nodiscard]] bool late_locked(const Frame& frame);  // 보낼 차례가 왔지만 lifespan 이 이미 지났다: 버리고 센다
-  [[nodiscard]] bool full_locked(std::size_t times = 1) const {
-    return queue.size() + bulk.size() >= times * kMaxQueue || queued_bytes >= times * kMaxQueueBytes;
-  }
   // 보낼 것이 하나도 안 남았나
   [[nodiscard]] bool sent_all() {
     std::lock_guard<std::mutex> lock(queue_mutex);
     return !has_work_locked() && !writing;
   }
   [[nodiscard]] bool has_work_locked() const {
-    return !queue.empty() || !bulk.empty() || !pending.empty() || sending != nullptr;
+    return !queue.empty() || !pending.empty();
   }
   std::mutex subscription_mutex;
   std::set<std::string> subscriptions;              // 이 peer 가 원하는 토픽 (보낼지 볼 때)
@@ -853,11 +687,12 @@ struct PeerNetwork::Impl {
         link["rx_bytes"] = static_cast<double>(peer->rx_bytes.load(std::memory_order_relaxed));
         {
           std::lock_guard<std::mutex> queue_lock(peer->queue_mutex);
-          link["queued"] = static_cast<double>(peer->queue.size() + peer->bulk.size());
-          link["queued_bytes"] = static_cast<double>(peer->queued_bytes);
-          link["dropped"] = static_cast<double>(peer->dropped);
-          link["lost"] = static_cast<double>(peer->lost);
-          link["events_lost"] = static_cast<double>(peer->events_lost);
+          const auto stats = peer->queue.stats();
+          link["queued"] = static_cast<double>(stats.frames);
+          link["queued_bytes"] = static_cast<double>(stats.bytes);
+          link["dropped"] = static_cast<double>(stats.dropped);
+          link["lost"] = static_cast<double>(stats.lost);
+          link["events_lost"] = static_cast<double>(stats.events_lost);
         }
         links.push(link);
       }
@@ -2743,9 +2578,10 @@ struct PeerNetwork::Impl {
       std::lock_guard<std::mutex> lock(peers_mutex);
       for (const auto& peer : peers) {
         std::lock_guard<std::mutex> queue_lock(peer->queue_mutex);
-        if (peer->lost == 0) continue;
-        total += peer->lost;
-        status.values.push_back({app_tag(peer->remote_name, peer->remote_id), std::to_string(peer->lost)});
+        const auto lost = peer->queue.stats().lost;
+        if (lost == 0) continue;
+        total += lost;
+        status.values.push_back({app_tag(peer->remote_name, peer->remote_id), std::to_string(lost)});
       }
     }
     if (total > 0) {
@@ -3838,7 +3674,7 @@ struct PeerNetwork::Impl {
     auto shared = std::make_shared<const Frame>(std::move(frame));
     if (is_latched) {
       if (options.compression_level > 0) shared = pack_frame(shared, options.compression_level, options.compression_min_size);  // 눌린 채 든다: 늦은 구독자마다 다시 누르지 않고, 읽기 스레드를 붙잡지 않는다
-      const std::size_t keep = qos.depth.value_or(kMaxQueue);
+      const std::size_t keep = qos.depth.value_or(SendQueue::kMaxQueue);
       const std::string chosen = to_string(to);  // depth 는 낸 노드와 고른 대상마다: 다른 노드 · 다른 App 에게 남긴 값을 밀어내지 않는다
       const std::string node = delivery.node ? delivery.node->node : std::string();
       const auto same = [&](const Kept& entry) { return entry.node == node && to_string(entry.to) == chosen; };
@@ -4244,6 +4080,10 @@ struct PeerNetwork::Impl {
   }
 };
 
+Peer::Peer(PeerNetwork::Impl& owner_value, int fd_value, std::string endpoint_value, bool keyed_value, std::optional<Key> server_public_key_value)
+    : owner(owner_value), fd(fd_value), endpoint(std::move(endpoint_value)), keyed(keyed_value), server_public_key(server_public_key_value),
+      queue(owner_value.options.fragment_threshold, [this](const Frame& frame) { return owner.expired(frame); }) {}
+
 void Peer::start() {
   // 두 스레드가 실제로 시작되기 전에 카운트한다. shutdown이 먼저 0을 보고
   // Impl을 지우는 경쟁을 막는다.
@@ -4282,97 +4122,6 @@ void Peer::send(const Frame& frame) {
   send(std::make_shared<const Frame>(frame));
 }
 
-void Peer::count_locked(const Frame& frame, bool in_bulk) {
-  if (counts(frame)) queued_bytes += frame.payload.size();
-  if (frame.type == kPeerControl) ++queued_control, queued_control_bytes += frame.payload.size();
-  if (queue_keep(frame) > 0) ++queued_per_topic[keep_key(frame)];
-  if (in_bulk) ++bulk_per_topic[queue_topic(frame.topic)];
-}
-
-bool Peer::bulky_locked(const Frame& frame) const {
-  const std::size_t threshold = owner.options.fragment_threshold > 0 ? std::min(owner.options.fragment_threshold, kAlwaysFragment) : kAlwaysFragment;
-  if (introduces(frame)) return false;  // 커도 앞 줄로: 뒤따르는 작은 토픽이 앞지르지 않게. 세션은 큰 답과 토픽 (빈 글) 이 같아 그 뒤에 섰다
-  // RPC 는 저마다 번호가 있어 차례가 없다: 큰 답 하나가 작은 답들을 세우지 않게 작은 것은 늘 앞 줄로
-  return frame.payload.size() > threshold || (!is_rpc(frame) && bulk_per_topic.contains(queue_topic(frame.topic)));
-}
-
-// 큰 것이 첫 조각을 내면 같은 토픽의 작은 것보다 앞서거나, 조각 사이에 그것이 닿아 받는 쪽이 모으던 것을 버린다 (on_frame). 이름표 · 세션도 먼저 가야 한다
-//   줄에 설 때 한 번 본다: 같은 토픽의 새것은 큰 줄에 서고 (bulky_locked), 나중에 온 이름표 · 세션까지 기다리면 끝이 없다 (보안을 켜면 구독 목록이 2 초마다 세션으로 나간다)
-std::uint64_t Peer::after_locked(const Frame& large) const {
-  const auto topic = queue_topic(large.topic);
-  const auto last = std::find_if(queue.rbegin(), queue.rend(), [&](const auto& queued) { return introduces(*queued) || (!is_rpc(large) && !is_rpc(*queued) && queue_topic(queued->topic) == topic); });
-  return last == queue.rend() ? 0 : last->number;
-}
-
-void Peer::push_locked(std::shared_ptr<const Frame> frame) {
-  const bool in_bulk = bulky_locked(*frame);
-  count_locked(*frame, in_bulk);
-  const auto number = in_bulk ? after_locked(*frame) : ++last_number;
-  (in_bulk ? bulk : queue).push_back({std::move(frame), number});
-}
-
-void Peer::finished_locked(const Frame& frame) {
-  if (counts(frame)) queued_bytes -= frame.payload.size();
-  if (frame.type == kPeerControl) --queued_control, queued_control_bytes -= frame.payload.size();
-  if (queue_keep(frame) > 0) {
-    if (auto count = queued_per_topic.find(keep_key(frame)); count != queued_per_topic.end() && --count->second == 0) {
-      queued_per_topic.erase(count);
-    }
-  }
-}
-
-void Peer::uncount_locked(const Frame& frame, bool in_bulk) {
-  finished_locked(frame);
-  if (!in_bulk) return;
-  if (auto count = bulk_per_topic.find(queue_topic(frame.topic)); count != bulk_per_topic.end() && --count->second == 0) bulk_per_topic.erase(count);
-}
-
-void Peer::erase_locked(Lane& from, Lane::iterator it) {
-  uncount_locked(**it, &from == &bulk);
-  from.erase(it);
-}
-
-// KEEP_LAST 의 가장 옛것 (oldest) 이 빠지고, 줄에서의 그 자리는 다음 것이 잇는다. 새것이 늘 맨 뒤로만 가면, 줄이 빠지는 것보다 자주 내는 토픽은 제 차례가 오기 전에 매번 다시 맨 뒤라 영영 가지 못한다.
-//   잇는 자리는 토픽마다 하나 (맨 앞의 것) 뿐이다: 기다리는 것이 다 제자리를 지키면 그 뒤에 선 서비스 (E-STOP …) 가 depth 배만큼 더 기다린다
-bool Peer::replace_locked(Lane& lane, Lane::iterator oldest, const std::shared_ptr<const Frame>& frame) {
-  const bool state = must_arrive(*frame) && &lane == &queue;
-  const auto origin = read_origin(*frame).first;
-  const auto same_node = [&](const auto& queued) { return must_arrive(*queued) && read_origin(*queued).first == origin && read_node(*queued) == read_node(*frame); };
-  // 앞의 자리로 갈 것: 토픽의 다음 것. 다른 노드가 낸 것이라도 그것이 먼저다. 없으면 frame
-  const auto next = state ? lane.end() : std::find_if(oldest + 1, lane.end(), [&](const auto& queued) { return same_channel(*queued, *frame); });
-  const bool alike = introduced_alike(**oldest, next == lane.end() ? *frame : **next);
-  bool stays = (state || !alike) && std::any_of(oldest, lane.end(), [](const auto& queued) { return introduces(*queued); });  // 이름표 · 세션보다 앞에 서면 받는 쪽이 읽지 못한다
-  if (state) {  // 당기는 것마다, 다른 노드가 낸 같은 토픽을 앞지르나
-    const Frame* moving = frame.get();
-    for (auto it = lane.end() - 1; !stays && it != oldest; --it) {
-      if (same_node(*it)) moving = it->frame.get();
-      else stays = same_channel(**it, *moving);
-    }
-  }
-  if (stays) {
-    erase_locked(lane, oldest);
-    return false;
-  }
-  uncount_locked(**oldest, &lane == &bulk);
-  if (state) {
-    // 한 노드의 작은 latched 들은 낸 차례를 지킨다 (E-STOP 의 세기는 누른 이름보다 먼저다): 뒤의 것들이 한 자리씩 당기고 새것이 그 마지막 자리에
-    for (auto it = std::find_if(oldest + 1, lane.end(), same_node); it != lane.end(); it = std::find_if(it + 1, lane.end(), same_node)) oldest->frame = std::move(it->frame), oldest = it;
-  } else if (next != lane.end()) {
-    // 큰 줄의 자리는 처음 적은 번호를 지킨다: 갈릴 때마다 새로 적으면, 자주 내는 큰 토픽은 그 사이 줄 선 세션을 끝없이 기다린다. 노드나 세션이 다를 때만 제 것을 기다린다
-    if (&lane == &bulk && !alike) oldest->number = next->number;
-    oldest->frame = std::move(next->frame);
-    lane.erase(next);
-    return false;
-  }
-  if (bulky_locked(*frame) != (&lane == &bulk)) {
-    lane.erase(oldest);
-    return false;
-  }
-  if (&lane == &bulk && !alike) oldest->number = after_locked(*frame);
-  oldest->frame = frame;
-  return true;
-}
-
 void Peer::send(std::shared_ptr<const Frame> frame, WhenFull when_full) {
   if (!frame || !alive.load()) {
     return;
@@ -4400,89 +4149,37 @@ void Peer::send(std::shared_ptr<const Frame> frame, WhenFull when_full) {
       if (!why.empty()) peer.owner.complain("lost " + peer.endpoint + topic, "'" + bare_topic(topic) + "' 을 " + peer.endpoint + " 에 보내지 못하고 버렸다: " + why);
     }
   } say{*this, {}, {}};
-  const auto lose_locked = [&](const Frame& gone, const char* why) {
-    ++dropped, ++lost, events_lost += tells_calls(gone) ? 1 : 0;
-    say.topic = gone.topic, say.why = why;
-  };
   {
     std::unique_lock<std::mutex> lock(queue_mutex);
     if (!alive.load() || muted) {
       return;
     }
     if (frame->payload.size() > owner.options.max_message_size) {  // 중계 · RPC (이 App 의 토픽은 발행할 때 보았다)
-      lose_locked(*frame, "max_message_size 를 넘는다");
+      queue.lose(*frame);
+      say.topic = frame->topic, say.why = "max_message_size 를 넘는다";
       return;
     }
-    if (must_arrive(*frame) && (sending == frame || std::any_of(bulk.begin(), bulk.end(), [&](const auto& queued) { return queued.frame == frame; }))) return;  // 구독과 발행이 겹쳐 같은 것이 두 길로 왔다
-    const std::size_t keep = queue_keep(*frame);
-    // 남긴 것을 다시 주는 사이 새것이 먼저 줄을 섰다: 옛것이 새것을 밀어내지 않고 둘 다 간다 (2 × depth 개까지). 옛것은 받는 App 이 버린다 (first_latched) —
-    //   여기서 버리면, 남의 이름으로 큰 순번을 지어 보낸 것이 진짜를 막는다 (중계는 도장을 확인하지 못한다)
-    const auto passed = [&](const Frame& waiting) { return must_arrive(*frame) && newer(read_origin(waiting).second, read_origin(*frame).second); };
-    // 보내고 있던 옛 지도: 새 것이 왔으면 나머지를 보내지 않는다 (받는 쪽은 새 것이 오면 모으던 것을 버린다)
-    if (sending != nullptr && must_arrive(*frame) && queue_keep(*sending) > 0 && keep_key(*sending) == keep_key(*frame) && !passed(*sending) &&
-        queued_per_topic[keep_key(*frame)] >= keep && replaced.insert(keep_key(*frame)).second) {
-      finished_locked(*sending);
-      if (auto count = bulk_per_topic.find(queue_topic(sending->topic)); count != bulk_per_topic.end() && --count->second == 0) bulk_per_topic.erase(count);
-      sending.reset();
-      ++dropped;
-    }
-    // KEEP_LAST: 아직 안 나간 같은 토픽 프레임이 발행자 depth만큼 있으면 가장 오래된 것을 버린다.
-    bool placed = false;
-    auto* lane = &queue;  // 한 토픽이 두 줄에 있으면 (다른 노드가 큰 것을 냈다) 앞 줄의 것이 더 오래됐다
-    if (keep > 0) {
-      const auto key = keep_key(*frame);
-      const auto count = queued_per_topic.find(key);
-      if (count != queued_per_topic.end() && count->second >= keep) {
-        const auto same = [&](const auto& queued) {
-          return queue_keep(*queued) > 0 && keep_key(*queued) == key;
-        };
-        auto oldest = std::find_if(queue.begin(), queue.end(), same);
-        if (oldest == queue.end()) lane = &bulk, oldest = std::find_if(bulk.begin(), bulk.end(), same);
-        if (oldest != lane->end() && (!passed(**oldest) || count->second >= 2 * keep)) {
-          placed = replace_locked(*lane, oldest, frame);
-          ++dropped;
-        }
-      }
-    }
-    // 제어 프레임 (구독 · 서비스 · 이름 광고) 은 버리지 않는다: 바뀔 때만 한 번 가므로 하나를 잃으면 상대는 끝내 모른다.
-    //   끝없이 밀리면 끊는다: 읽지 않고 묻기만 하는 상대 (__ping → __pong) 가 메모리를 채우지 못하게. 다시 붙으면 광고를 새로 준다
-    if (frame->type == kPeerControl && (queued_control >= kMaxQueue || queued_control_bytes >= kMaxControlBytes)) {
+    const auto [answer, lost] = queue.offer(frame, when_full);
+    if (lost != nullptr) say.topic = lost->topic, say.why = "상대가 느려 보내기 큐가 가득하다";
+    if (answer == SendQueue::Answer::repeated || answer == SendQueue::Answer::refused) return;
+    if (answer == SendQueue::Answer::unread) {
       lock.unlock();
       close();
       system_log(LogLevel::Warn, "srf.net", "%s 가 읽지 않아 연결을 끊는다: 알릴 것 (구독 · 서비스 · 이름) 이 너무 많이 밀렸다", endpoint.c_str());
       return;
     }
-    // WhenFull::queue 는 한도의 두 배까지 선다: 읽지 않는 상대가 메모리를 채우지 못하게
-    const std::size_t times = when_full == WhenFull::queue ? 2 : 1;
-    if ((placed ? queued_bytes >= times * kMaxQueueBytes : full_locked(times)) && !must_arrive(*frame) && frame->type != kPeerControl) {
-      // 버릴 수 있는 프레임(KEEP_LAST 토픽, latched 는 빼고)을 오래된 것부터 버린다.
-      const auto droppable = [&](const auto& queued) { return queued.frame != frame && queue_keep(*queued) > 0 && !must_arrive(*queued); };
-      auto victim = std::find_if(bulk.begin(), bulk.end(), droppable);  // 큰 것부터 버린다
-      auto* from = &bulk;
-      if (victim == bulk.end()) {
-        victim = std::find_if(queue.begin(), queue.end(), droppable);
-        from = &queue;
-      }
-      if (victim != from->end()) {
-        lose_locked(**victim, "상대가 느려 보내기 큐가 가득하다");
-        erase_locked(*from, victim);
-      } else if (placed) {  // 옛것의 자리에 섰다: 줄이 길어지지 않는다
-      } else if (keep > 0 || when_full != WhenFull::wait) {
-        lose_locked(*frame, "상대가 느려 보내기 큐가 가득하다");  // 큐가 버릴 수 없는 프레임으로만 찼다: 새 KEEP_LAST 프레임 · 기다리지 않는 (중계) 프레임을 버린다
-        return;
-      } else if (!space_cv.wait_for(lock, kBackpressureTimeout, [&] { return !alive.load() || muted || !full_locked(); })) {
-        // ROS의 reliable KEEP_ALL처럼 발행자를 기다리게 했지만 상대가 너무 느리다.
-        lose_locked(*frame, "상대가 느려 보내기 큐가 가득하다 (자리를 기다렸다)");
-        return;
-      }
-      if (!alive.load() || muted) {
-        return;
-      }
+    if (answer == SendQueue::Answer::wait && !space_cv.wait_for(lock, kBackpressureTimeout, [&] { return !alive.load() || muted || !queue.full(); })) {
+      // ROS의 reliable KEEP_ALL처럼 발행자를 기다리게 했지만 상대가 너무 느리다.
+      queue.lose(*frame);
+      say.topic = frame->topic, say.why = "상대가 느려 보내기 큐가 가득하다 (자리를 기다렸다)";
+      return;
+    }
+    if (!alive.load() || muted) {
+      return;
     }
     tx_bytes.fetch_add(frame->payload.size() + frame->topic.size(), std::memory_order_relaxed);
     const auto now = std::chrono::steady_clock::now();
-    if (placed) {
-      count_locked(*frame, lane == &bulk);
+    if (answer == SendQueue::Answer::placed) {  // 이미 섰다
     } else if (!has_work_locked() && !writing && frame->payload.size() <= kDirectWriteMax &&
         now - last_direct_write >= kDirectWriteGap) {
       writing = true;
@@ -4505,7 +4202,7 @@ void Peer::send(std::shared_ptr<const Frame> frame, WhenFull when_full) {
         return;
       }
     } else {
-      push_locked(std::move(frame));
+      queue.put(std::move(frame));
     }
   }
   queue_cv.notify_one();
@@ -4561,25 +4258,11 @@ void Peer::read_loop() {
   owner.retire(shared_from_this());
 }
 
-bool Peer::late_locked(const Frame& frame) {
-  if (queue_keep(frame) == 0 || !owner.expired(frame)) return false;
-  ++dropped;
-  return true;
-}
-
 void Peer::write_loop() {
-  std::size_t small_sent = 0, small_bytes = 0;  // 지난 조각 뒤로 나간 작은 프레임
-  std::vector<std::shared_ptr<const Frame>> batch;
   std::vector<std::uint8_t> rest;
-  batch.reserve(kWriteBatch);
   while (alive.load()) {
-    batch.clear();
-    std::shared_ptr<const Frame> fragment_of;
-    std::size_t fragment_offset = 0;
-    std::size_t fragment_size = 0;
-    std::uint32_t fragment_id = 0;
+    SendQueue::Turn turn;
     CipherState* cipher = nullptr;
-    std::vector<std::shared_ptr<const Frame>> moving;  // 가고 있거나 그 뒤에서 기다리는 큰 RPC: 기다리는 쪽에 알린다
     {
       std::unique_lock<std::mutex> lock(queue_mutex);
       queue_cv.wait(lock, [this] { return !alive.load() || (has_work_locked() && !writing); });
@@ -4594,56 +4277,14 @@ void Peer::write_loop() {
       if (writing || !has_work_locked()) continue;
       rest = std::move(pending);
       pending.clear();
-      for (std::size_t bytes = 0; !queue.empty() && batch.size() < kWriteBatch && bytes < kWriteTurn;) {
-        const auto frame = std::move(queue.front().frame);
-        queue.pop_front();
-        finished_locked(*frame);
-        if (late_locked(*frame)) continue;
-        bytes += frame->payload.size();
-        batch.push_back(frame);
-      }
-      small_sent += batch.size();
-      for (const auto& frame : batch) small_bytes += frame->payload.size();
-      while (sending == nullptr && !bulk.empty()) {
-        if (late_locked(*bulk.front())) {
-          erase_locked(bulk, bulk.begin());
-          continue;
-        }
-        if (!queue.empty() && queue.front().number <= bulk.front().number) break;
-        sending = std::move(bulk.front().frame);
-        bulk.pop_front();
-        sending_offset = 0;
-        sending_id = next_fragment_id++;
-      }
-      if (const auto now = std::chrono::steady_clock::now(); (sending != nullptr || !bulk.empty()) && now - told_progress > kProgressEvery) {
-        told_progress = now;
-        if (sending != nullptr && is_rpc(*sending)) moving.push_back(sending);
-        for (const auto& waiting : bulk) if (is_rpc(*waiting)) moving.push_back(waiting.frame);
-      }
-      // 큰 프레임은 작은 줄이 빌 때, 아니면 작은 것이 정한 만큼 나갈 때마다 조각 하나.
-      if (sending != nullptr && (queue.empty() || small_sent >= kSmallPerFragment || small_bytes >= kSmallBytesPerFragment)) {
-        small_sent = small_bytes = 0;
-        fragment_of = sending;
-        fragment_offset = sending_offset;
-        fragment_size = std::min(kFragmentSize, sending->payload.size() - sending_offset);
-        fragment_id = sending_id;
-        sending_offset += fragment_size;
-        if (sending_offset >= sending->payload.size()) {
-          finished_locked(*sending);
-          if (!replaced.empty() && queue_keep(*sending) > 0) replaced.erase(keep_key(*sending));
-          if (auto count = bulk_per_topic.find(queue_topic(sending->topic)); count != bulk_per_topic.end() && --count->second == 0) {
-            bulk_per_topic.erase(count);
-          }
-          sending.reset();
-        }
-      }
+      turn = queue.next();
       writing = true;
       cipher = sealing ? &*seal : nullptr;
     }
     space_cv.notify_all();
-    const bool ok = write_bytes(fd, rest) && (batch.empty() || write_frames(fd, batch, cipher)) &&
-                    (fragment_of == nullptr ||
-                     write_fragment(fd, kPeerFragment, *fragment_of, fragment_id, fragment_offset, fragment_size, cipher));
+    const bool ok = write_bytes(fd, rest) && (turn.small.empty() || write_frames(fd, turn.small, cipher)) &&
+                    (turn.fragment.of == nullptr ||
+                     write_fragment(fd, kPeerFragment, *turn.fragment.of, turn.fragment.id, turn.fragment.offset, turn.fragment.size, cipher));
     {
       std::lock_guard<std::mutex> lock(queue_mutex);
       writing = false;
@@ -4652,7 +4293,7 @@ void Peer::write_loop() {
       stop_sending();
       return;
     }
-    for (const auto& rpc : moving) {
+    for (const auto& rpc : turn.moving) {
       if (rpc->type == kFrameRpcRequest) owner.rpc_moving(*this, rpc_id(*rpc));
       else send(rpc_progress(rpc_id(*rpc)), WhenFull::drop);
     }

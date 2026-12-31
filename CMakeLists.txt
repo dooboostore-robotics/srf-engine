@@ -49,6 +49,8 @@ add_library(srf_engine STATIC
   src/net/topic_detail.cpp
   src/net/net_protocol.cpp
   src/net/net_peer.cpp
+  src/net/frame_header.cpp
+  src/net/send/send_queue.cpp
   src/net/pack.cpp
   src/net/keys.cpp
   src/net/noise.cpp
@@ -151,6 +153,7 @@ if(SRF_BUILD_TESTS)
     tests/test_net.cpp
     tests/test_large_messages.cpp
     tests/test_send_order.cpp
+    tests/test_send_queue.cpp
     tests/test_srf_msgs.cpp
     tests/test_pack.cpp
     tests/test_noise.cpp
