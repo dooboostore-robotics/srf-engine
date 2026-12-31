@@ -58,7 +58,7 @@ and one line in its CMakeLists.txt, after the library: `srf_engine_translations(
 - Every text takes one line, in double quotes. A translation may change the order of the values with `%2$s`. One that takes other values is not used; the English text appears.
 - Values print by their own type, so `%d` prints every integer and a wrong letter cannot read wrong memory. The compiler does not know the texts any more: `tools/check_translations.py` counts the values, as a test of the build. `printf(tr("key"), value)` gets a warning from the compiler; use `text("key", value)`.
 - For texts in a `constexpr` table write `tr_later("key")` there and `tr(row.text)` where it is shown.
-- A text that goes to another App, or is also a name, is sent as `english("key")`. `tr(received)` finds the translation of an English original too.
+- A text that goes to another App, or is also a name, is sent as `english("key")`. `tr(text)` finds the translation of an English original too. A text with values goes as `english("key") + ": " + name`, and `received(text)` translates it piece by piece where it is shown (the pieces end at `: `, ` (`, `)`, ` → `, ` / ` and a new line).
 - A gateway that answers people in different languages makes an `InLanguage in("ko");` for the answer: until it goes away, this thread uses that language.
 - `throw Error(…)` is a `std::runtime_error`. For another type: `throw ErrorOf<std::invalid_argument>("key", …)`. Everyone who caught that type still catches it.
 - Looking up a text takes no lock.

@@ -221,6 +221,22 @@ const char* tr(const char* key) {
   return found == nullptr ? key : found;
 }
 
+std::string received(std::string_view text) {
+  constexpr std::string_view kBetween[] = {": ", " (", ")", "\n", " → ", " / "};
+  if (const std::string whole(text), local = tr(whole.c_str()); local != whole) return local;
+  std::string out;
+  for (;;) {
+    std::size_t end = std::string_view::npos;
+    std::string_view between;
+    for (const auto one : kBetween)
+      if (const auto at = text.find(one); at < end) end = at, between = one;
+    out += tr(std::string(text.substr(0, end)).c_str());
+    if (end == std::string_view::npos) return out;
+    out += between;
+    text.remove_prefix(end + between.size());
+  }
+}
+
 const char* english(const char* key) {
   if (t_reading) return key;
   const char* found = find(all().at("en"), key);

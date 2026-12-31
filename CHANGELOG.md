@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `i18n::received(text)`: a text of another App in this language, piece by piece, also when it comes with values (`english("….no_job") + ": " + name`).
 - `Subscription::cancel_and_wait()`: ends a subscription and waits for its callback that runs. A subscription made without a node (`TopicRegistry::subscribe`, `TopicType::subscribe`) is not waited for by any `Node::shutdown()`, so `cancel()` alone lets the callback use what is destroyed next.
 - Messages: `sensor_msgs/Joy`, `JoyFeedback` and `BatteryState`, and `srf_msgs/Audio` (a piece of PCM sound), wire Kinds 27–30. The peer protocol stays 20: an App without them ignores such a topic.
 - `ServerGoalHandle::order()`: which goal of its server this one was, counted as they came. With several `workers` a later goal can start first.

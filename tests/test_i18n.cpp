@@ -73,6 +73,14 @@ SRF_TEST(i18n_fills_in_the_values) {
   CHECK_EQ(std::string("(null)"), i18n::fill("%s", {static_cast<const char*>(nullptr)}));
 }
 
+SRF_TEST(i18n_received_text_is_translated_piece_by_piece) {
+  CHECK_EQ(std::string("Paused: arm (Only in English)"), i18n::received("Paused: arm (Only in English)"));
+  const Korean korean;
+  CHECK_EQ(std::string("멈춤"), i18n::received("Paused"));
+  CHECK_EQ(std::string("멈춤: 팔 → 멈춤 (멈춤: 3.0)\nPaused by hand"), i18n::received("Paused: 팔 → Paused (Paused: 3.0)\nPaused by hand"));
+  CHECK_EQ(std::string(), i18n::received(""));
+}
+
 SRF_TEST(i18n_placeholders) {
   CHECK(i18n::same_placeholders("%d of %s", "%2$s / %1$d"));
   CHECK(i18n::same_placeholders("100%% %-8.2f", "%.1f 100%%"));

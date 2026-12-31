@@ -23,6 +23,9 @@ namespace srf_engine::i18n {
 [[nodiscard]] const char* english(const char* key);
 constexpr const char* tr_later(const char* key) { return key; }  // 이 프로그램의 표 (배열 · constexpr) 에 적어 두고 나중에 tr 할 키: 검사기가 찾게
 
+// 다른 App 이 보낸 글을 이 언어로. 글과 값을 ": " · " (" · ")" · 줄바꿈 · " → " · " / " 로 이어 보낸 것도 조각마다 옮긴다 (english("….no_job") + ": " + 이름). 표에 없는 조각은 그대로
+[[nodiscard]] std::string received(std::string_view text);
+
 // 글에 넣는 값 하나
 struct Value {
   enum class Kind { Signed, Unsigned, Real, Text, Pointer } kind;
