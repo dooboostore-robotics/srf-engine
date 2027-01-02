@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """한 레포의 글 검사: check_translations.py [--korean] 레포 [키의 앞머리]   (앞머리는 보통 레포 폴더의 이름, --korean: 소스의 한국어는 세기만 한다)
-artifacts/lang/*.yaml 과 소스 (C++ · js · ts) 를 맞춰 본다: 없는 키, 안 쓰는 키, 빠진 번역, 다른 자리표, 값의 개수, 키가 아닌 글, 소스에 남은 한국어."""
+configs/lang/*.yaml 과 소스 (C++ · js · ts) 를 맞춰 본다: 없는 키, 안 쓰는 키, 빠진 번역, 다른 자리표, 값의 개수, 키가 아닌 글, 소스에 남은 한국어."""
 import json
 import pathlib
 import re
@@ -86,7 +86,7 @@ def main():
     repo = pathlib.Path(args[0]).resolve()
     name = args[1] if len(args) > 1 else repo.name
     problems, korean, used = [], [], set()
-    folder = repo / "artifacts/lang"
+    folder = repo / "configs/lang"
     original = table(folder / "default.yaml", problems)
     key_form = re.compile(r"[\"'`](" + re.escape(name) + r"\.[a-z0-9_]+\.[a-z0-9_]+)[\"'`]")
     any_key = re.compile(r"[\"'`][a-z0-9_-]+\.[a-z0-9_]+\.[a-z0-9_]+[\"'`]")

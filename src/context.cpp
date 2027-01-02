@@ -6,6 +6,7 @@
 #include "srf_engine/net/rpc.hpp"
 #include "srf_engine/device/device_manager.hpp"
 #include "srf_engine/util/hash.hpp"
+#include "srf_engine/util/i18n/table.hpp"
 
 #include <memory>
 #include <stdexcept>
@@ -55,6 +56,7 @@ Context::Context(Options options, std::uint64_t id)
       parameters_(std::make_unique<ParameterManager>(std::move(options.parameters))),
       devices_(std::make_unique<device::DeviceManager>(*time_source_)) {
   net::check_app_name(name_);
+  if (!options.lang.empty()) i18n::add_folder(options.lang);
   for (const auto& rule : remappings_) {
     if (rule.from.empty() || rule.to.empty()) throw i18n::ErrorOf<std::invalid_argument>("srf-engine.context.remappings_both_from_and_to", rule.from.c_str(), rule.to.c_str());
   }

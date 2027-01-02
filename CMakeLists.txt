@@ -60,7 +60,6 @@ add_library(srf_engine STATIC
   src/net/origin.cpp
   src/net/codecs/basic.cpp
   src/net/codecs/parameters.cpp
-  src/net/codecs/control.cpp
   src/net/codecs/actions.cpp
   src/net/codecs/lifecycle.cpp
   src/node.cpp

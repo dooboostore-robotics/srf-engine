@@ -42,6 +42,8 @@ class Context {
     std::string artifacts_directory;
     // package:// 를 푸는 표: 패키지 이름 → 그 패키지 폴더 (보통 App 이 AppConfig::packages() 로 넣는다). 비우면 package:// 메시를 못 찾는다
     std::map<std::string, std::string> packages;
+    // 이 App 의 글이 있는 폴더 (default.yaml · ko.yaml …, 보통 AppConfig::lang()). 라이브러리의 글 위에 더한다 (i18n::add_folder). 비우면 라이브러리의 것만
+    std::string lang;
     // 노드의 토픽 · 서비스 · 액션 이름 바꾸기. 적은 차례로 보아 처음 맞는 규칙 하나만 쓴다 (바뀐 이름을 다시 바꾸지 않는다).
     // 노드 규칙이 먼저가 아니라 앞에 적은 것이 먼저다: 노드 규칙을 전체 규칙 앞에 적는다
     std::vector<Remapping> remappings;

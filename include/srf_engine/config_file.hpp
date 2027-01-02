@@ -30,7 +30,7 @@ class ConfigNode {
   [[nodiscard]] ConfigNode over(const ConfigNode& base) const;             // base 위에 이 맵을 덮은 것. 칸마다 어디서 왔는지도 같이 합친다
   [[nodiscard]] const Json& value() const { return value_; }
   template <class... Values>
-  [[noreturn]] void fail(const std::string& key, const char* why, const Values&... values) const {  // i18n::Error: 까닭은 글의 키 (artifacts/lang)
+  [[noreturn]] void fail(const std::string& key, const char* why, const Values&... values) const {  // i18n::Error: 까닭은 글의 키 (configs/lang)
     fail(key, i18n::Error(why, values...));
   }
   [[noreturn]] void fail(const std::string& key, const std::string& why) const { fail(key, "%s", why.c_str()); }  // 이미 만든 글 (번역 없이)

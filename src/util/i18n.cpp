@@ -8,9 +8,15 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <map>
+#include <mutex>
 #include <set>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 #include "srf_engine/util/env.hpp"
 #include "srf_engine/util/json.hpp"
@@ -29,9 +35,9 @@ struct Table {
   std::unordered_map<std::string, std::string, Hash, std::equal_to<>> texts;
 };
 
-// main 앞의 정적 초기화에서 쌓인다
-std::map<std::string, yaml::Texts>& files() {  // 레포 → (레포/파일 → 글)
-  static std::map<std::string, yaml::Texts> all;
+// 실행 파일에 든 것 (main 앞의 정적 초기화) 다음에 폴더에서 읽은 것 (add_folder). 같은 키는 뒤의 것이 이긴다
+std::vector<std::pair<std::string, yaml::Texts>>& files() {  // 레포나 폴더 → (레포/파일 → 글)
+  static std::vector<std::pair<std::string, yaml::Texts>> all;
   return all;
 }
 std::atomic<const Table*> g_table{nullptr};  // nullptr = 영어
@@ -89,7 +95,7 @@ std::map<Language, Table> read_all() {
     Table& table = out[language];
     table.language = language;
     for (const auto& [repo, texts] : files()) {
-      for (auto& [key, value] : read(repo, texts, language)) table.texts.emplace(std::move(key), std::move(value));
+      for (auto& [key, value] : read(repo, texts, language)) table.texts.insert_or_assign(std::move(key), std::move(value));
     }
   }
   for (auto& [language, table] : out) {
@@ -110,9 +116,14 @@ std::map<Language, Table> read_all() {
   return out;
 }
 
-const std::map<Language, Table>& all() {  // 한 번 읽고 지우지 않는다: tr 이 준 글이 끝까지 산다
-  static const auto* const out = new std::map<Language, Table>(read_all());
-  return *out;
+std::mutex g_reading;  // files() · g_all · g_wanted 를 바꾸는 동안
+Language g_wanted;     // set_language 가 받은 것. 아직 글이 없으면 영어로 가다가, add_folder 로 들어오면 그 언어가 된다
+std::atomic<const std::map<Language, Table>*> g_all{nullptr};
+const std::map<Language, Table>& all() {  // 지우지 않는다: tr 이 준 글이 끝까지 산다
+  if (const auto* out = g_all.load(std::memory_order_acquire)) return *out;
+  const std::lock_guard lock(g_reading);
+  if (g_all.load(std::memory_order_acquire) == nullptr) g_all.store(new std::map<Language, Table>(read_all()), std::memory_order_release);
+  return *g_all.load(std::memory_order_acquire);
 }
 const Table* table_of(const Language& language) {
   const auto found = all().find(language);
@@ -191,24 +202,21 @@ std::vector<Language> languages() {
 }
 
 Language choose_language(std::string_view flag, std::string_view chosen) {
-  const auto known = [](std::string_view name) { return all().count(Language(name)) > 0; };
-  if (!flag.empty()) {
-    if (known(flag)) return Language(flag);
-    std::string names;
-    for (const auto& name : languages()) names += (names.empty() ? "" : ", ") + name;
-    throw std::invalid_argument("--lang takes one of " + names + ", got " + std::string(flag));
-  }
-  if (!chosen.empty()) return known(chosen) ? Language(chosen) : "en";
+  if (!flag.empty()) return Language(flag);
+  if (!chosen.empty()) return Language(chosen);
   for (const char* name : {"LC_ALL", "LC_MESSAGES", "LANG"}) {
     const std::string value = env::get(name, "");  // ko_KR.UTF-8
-    if (value.empty()) continue;
-    const std::string language = value.substr(0, value.find_first_of("_.@"));
-    return known(language) ? language : "en";
+    if (!value.empty()) return value.substr(0, value.find_first_of("_.@"));
   }
   return "en";
 }
 
-void set_language(const Language& language) { g_table.store(table_of(language), std::memory_order_release); }
+void set_language(const Language& language) {
+  (void)all();  // 잠그기 전에: 처음이면 여기서 읽는다
+  const std::lock_guard lock(g_reading);
+  g_wanted = language;
+  g_table.store(table_of(language), std::memory_order_release);
+}
 
 Language language() { return current()->language; }
 
@@ -254,8 +262,34 @@ bool same_placeholders(std::string_view a, std::string_view b) {
 }
 
 bool add_file(const char* repo, const char* file, const char* yaml) {
-  files()[repo].emplace(std::string(repo) + "/" + file, yaml);
+  auto& all = files();
+  auto found = std::find_if(all.begin(), all.end(), [&](const auto& one) { return one.first == repo; });
+  if (found == all.end()) found = all.insert(all.end(), {repo, {}});
+  found->second.emplace(std::string(repo) + "/" + file, yaml);
   return true;
+}
+
+void add_folder(const std::string& path) {
+  const std::string folder = (std::filesystem::path(path) / "").lexically_normal().parent_path().string();  // 같은 폴더는 한 이름으로, extends 도 이 이름으로 찾는다
+  yaml::Texts texts;
+  std::error_code none;
+  for (const auto& entry : std::filesystem::directory_iterator(folder, none)) {
+    if (entry.path().extension() != ".yaml") continue;
+    std::ifstream file(entry.path());
+    texts.emplace(folder + "/" + entry.path().filename().string(), std::string(std::istreambuf_iterator<char>(file), {}));
+  }
+  if (texts.count(folder + "/default.yaml") == 0) {
+    std::fprintf(stderr, "no texts, there is no default.yaml in %s\n", folder.c_str());
+    return;
+  }
+  const std::lock_guard lock(g_reading);
+  auto& all = files();
+  if (std::any_of(all.begin(), all.end(), [&](const auto& one) { return one.first == folder; })) return;
+  all.emplace_back(folder, std::move(texts));
+  if (g_all.load(std::memory_order_acquire) == nullptr) return;  // 아직 아무도 읽지 않았다
+  const auto* fresh = new std::map<Language, Table>(read_all());  // shortcut: 폴더마다 모두 다시 읽고 옛 표는 남는다 (켜질 때 몇 번). 도는 중에 자주 더하게 되면 더한 것만 합친다
+  g_all.store(fresh, std::memory_order_release);
+  if (!g_wanted.empty()) g_table.store(table_of(g_wanted), std::memory_order_release);
 }
 
 std::string table_json(const Language& language) {

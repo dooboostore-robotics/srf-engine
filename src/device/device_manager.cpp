@@ -48,7 +48,10 @@ bool DeviceManager::remove(const std::string& name) {
   return true;
 }
 
-void DeviceManager::set_control_hook(ControlHook hook, double period) { controls_->set_hook(std::move(hook), period); }
+bool DeviceManager::add_sensor_hook(Hook hook, const std::string& name, double period) { return sensors_->add_hook({.call = std::move(hook), .name = name, .period = period}); }
+bool DeviceManager::add_control_hook(Hook hook, const std::string& name, double period) { return controls_->add_hook({.call = std::move(hook), .name = name, .period = period}); }
+bool DeviceManager::remove_sensor_hook(const std::string& name) { return sensors_->remove_hook(name); }
+bool DeviceManager::remove_control_hook(const std::string& name) { return controls_->remove_hook(name); }
 
 bool DeviceManager::start(bool run_loop) {
   if (!sensors_->start(run_loop)) return false;  // 시뮬레이션 시간의 차례도 이것으로 정해진다: 센서가 먼저 돈다

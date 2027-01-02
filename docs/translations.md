@@ -2,11 +2,13 @@ English · [한국어](translations_KO.md)
 
 # Texts in the language of the reader
 
-The source holds keys. The texts are in `artifacts/lang/` of each repository, one YAML file per language, and the terminal, the Qt viewer and the web viewer all read them. A program picks the language when it starts, and may change it later; robots started by systemd have no `LANG`, so they print English.
+The source holds keys. The texts are in `configs/lang/` of each repository, one YAML file per language, and the terminal, the Qt viewer and the web viewer all read them. A program picks the language when it starts, and may change it later; robots started by systemd have no `LANG`, so they print English.
 
 ```mermaid
 flowchart LR
-  T["artifacts/lang/*.yaml<br/>of each repo"] -- "srf_engine_translations()" --> A["the program"]
+  T["configs/lang/*.yaml<br/>of each viewer plugin"] -- "host.add_lang(folder)" --> A["the program"]
+  P["configs/lang/*.yaml<br/>of the project"] -- "lang: in app.yaml" --> A
+  B["configs/lang/*.yaml<br/>of libraries without a screen"] -- "built in" --> A
   L["--lang, else the choice of the app,<br/>else LC_ALL · LC_MESSAGES · LANG"] --> A
   A -- "tr()" --> S["terminal · screen<br/>in the language of the reader"]
   A --> R["logs · rosout · recordings · service answers<br/>always English"]
@@ -31,7 +33,7 @@ int main(int argc, char** argv) {
 The files of the repository. The name of a file is its language, so a new language is one more file (`ja.yaml`):
 
 ```yaml
-# artifacts/lang/default.yaml   the English original. A text that a language lacks comes from here
+# configs/lang/default.yaml   the English original. A text that a language lacks comes from here
 translation:
   "my_repo.files.found": "Files: %d"
   "my_repo.files.cannot_open": "cannot open: %s"
@@ -39,12 +41,12 @@ translation:
 ```
 
 ```yaml
-# artifacts/lang/en.yaml
+# configs/lang/en.yaml
 extends: ./default.yaml
 ```
 
 ```yaml
-# artifacts/lang/ko.yaml
+# configs/lang/ko.yaml
 extends: ./default.yaml
 translation:
   "my_repo.files.found": "파일: %d개"
@@ -52,7 +54,15 @@ translation:
   "my_repo.player.resume": "이어서 재생"
 ```
 
-and one line in its CMakeLists.txt, after the library: `srf_engine_translations(my_library)`. Apps that link the library get its texts without doing anything.
+How a program gets them:
+
+| Whose texts | How |
+|---|---|
+| A project | `lang: ./lang` in its `app.yaml`, and `options.lang = config.lang();` where the App is made (as `packages`). Nothing in CMake |
+| A viewer plugin | The plugin gives its folder first of all: `host.add_lang(MY_REPO_LANG)` in `configure()` (web) or `initialize()` (Qt), `app.add_lang(MY_REPO_LANG)` in `install()` (terminal). Who registers the plugin does nothing |
+| A library that also speaks without a screen (robots, command lines) | `srf_engine_translations(my_library)` in its CMakeLists.txt puts them into the program, so an error can be read on a machine that has only the program |
+
+They all end in `i18n::add_folder(folder)` (`util/i18n/table.hpp`), which reads the folder while the program runs: a changed text needs a restart and no build. Where two folders have the same key the later one wins, so a project can reword a library or bring one more language. A language nobody has texts for shows the English ones; when a folder with it comes later, it is that language from then on.
 
 - A key is `<repository>.<where>.<what>`. It starts with the name of the repository because the tables of all repositories become one in a program.
 - Every text takes one line, in double quotes. A translation may change the order of the values with `%2$s`. One that takes other values is not used; the English text appears.

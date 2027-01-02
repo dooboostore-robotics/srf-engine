@@ -77,7 +77,6 @@ class ActionServer {
         (void)id;
         handle->request_cancel();
       }
-      queue_.clear();
     }
     cv_.notify_all();
     for (auto& worker : workers_) {
@@ -128,6 +127,7 @@ class ActionServer {
       return SendGoalResponse{false};
     }
     std::lock_guard<std::mutex> lock(mutex_);  // 번호와 줄의 차례가 같게
+    if (stopping_.load()) return SendGoalResponse{false};
     auto handle = std::make_shared<Handle>(
         request.goal_id, goal, [this](const std::string& id, const Feedback& feedback) {
           ActionEvent event;
@@ -162,9 +162,7 @@ class ActionServer {
       {
         std::unique_lock<std::mutex> lock(mutex_);
         cv_.wait(lock, [this] { return stopping_.load() || !queue_.empty(); });
-        if (stopping_.load()) {
-          return;
-        }
+        if (queue_.empty()) return;  // 멈출 때도 기다리던 목표는 취소로 끝낸다: 보낸 쪽이 답을 기다린다
         pending = std::move(queue_.front());
         queue_.pop_front();
         auto it = handles_.find(pending.goal_id);

@@ -119,6 +119,7 @@ int main() {
 | `artifacts_directory` | `""` | Root folder for files the App keeps (maps, recordings, …). The App uses `<root>/<App name>/`, created on construction, so several Apps on one PC don't collide. Empty = no folder (`artifacts_directory()` returns `""`) |
 | `remappings` | `{}` | [Name remapping](#remapping-names) rules `{from, to, node}` |
 | `packages` | `{}` | Package name → folder, for `package://` paths in a URDF ([App settings](#app-settings-appconfig-usually-configsappyaml)) |
+| `lang` | empty | Folder with the texts of this App ([translations](translations.md)) |
 | `network` | off | [PeerNetwork](peer-network.md) settings |
 
 `context.now()` is the current time (seconds, `double`); `context.node_names()` returns the registered node names. **Node names must be unique within a Context** (a duplicate throws: "if you create several instances of the same class, give each its own name").
@@ -472,7 +473,7 @@ What runs at a period derives from `device::Device` ([`device/device.hpp`](../in
 
 The driver node registers its devices and takes them out with `remove(name)` before it is destroyed. Your App calls `context.devices().start()` once, after creating the nodes, and `context.devices().stop()` before it destroys them. A `start()` that returns `false` has stopped what it had started.
 
-There are two loops, so a slow sensor does not hold up control: one reads the sensors, the other does every `read`, the function given to `set_control_hook` (the controllers of srf-control), and every `write`. A period that was missed is counted, not made up for (`sensor_counts()`, `control_counts()`). Under simulated time both run on the thread that moves the clock, sensors first.
+There are two loops, so a slow sensor does not hold up control: one does every `read` of the sensors and then the functions given to `add_sensor_hook`, the other every `read` of the controls, the functions given to `add_control_hook` (each controller of srf-control gives its own), and every `write`. Functions run in the order they were added, each at its own period, and can be added and removed (`remove_control_hook(name)`) at any time. A period that was missed is counted, not made up for (`sensor_counts()`, `control_counts()`). Under simulated time both run on the thread that moves the clock, sensors first.
 
 The hardware itself (open, close, reconnect) derives from [`hardware::Hardware`](../include/srf_engine/hardware/hardware.hpp). A device with motors also implements its E-STOP: `e_stop(level)` (`EStop::ReleaseTorque`, or `EStop::HoldTorque` to stop with the torque on), `e_stop_reset()` and `e_stop_level()`.
 
@@ -546,6 +547,7 @@ configs:
   realsense: ./realsense.yaml            # name → file
 packages:
   srf_recycling_ws_description: /home/pi/...   # name → path, for package:// (relative paths: from this app.yaml)
+lang: ./lang                                   # the texts of this App, one file per language
 network:
   security: true                               # off when not written. false: anyone may attach and the keys below are not used
   secret_key_file: ../secrets/robot.key        # this App's secret key (srf key new), the only secret here
@@ -570,6 +572,7 @@ network:
 
 - `app.config("realsense")` returns that file read with `yaml::load`, as a `Json`. It is `std::nullopt` when the name is not listed, and it throws when the file is listed but cannot be read. The file is re-read on every call.
 - `app.packages()` returns the table as name → path. The App passes it on explicitly as `Context::Options::packages`; nodes and viz read it back with `context.packages()` and resolve a URDF mesh with `srf_engine::resolve_package_uri(packages, uri)` (`package://<pkg>/<rest>` → `packages[<pkg>]/<rest>`, `file://x` → `x`, a plain path stays as it is, an unknown package → `std::nullopt`).
+- `app.lang()` returns the folder of the texts, empty when not written. The App passes it on as `Context::Options::lang`.
 - `app.add_network(options.network)` puts the `network` section into the network options: `security` (a value given as the second argument wins, usually `net::security_argument(args)`), the secret key when none is set yet (so `--secret-key-file` wins; not read with security off), the clients, the servers and the Apps. `app.add_tool_network(options, opens, security)` does the same for a program that may only attach: with `opens = false` security is on when a key was given or any of those fields is written. `app.clients()` and `app.servers()` give them separately. Unknown keys in this section, a missing `public_key` in `clients`, a key file others can read, and any of `secret_key_file`, `clients`, `apps`, `encrypt` (even empty) or a server's `public_key` without a `security` line are errors. An App with none of this is open to everyone on the network ([how to make a key](peer-network.md#keys-one-pair-per-app)).
 - Nothing is passed to nodes automatically. The App takes values out and hands them to the nodes it creates. Command-line and environment values should win over the file, and the file wins over defaults in code.
 - `srf_engine::load_parameters(path)` reads a file as the parameters of one node (`to_parameters(json)` does it for a `Json`): nested maps become names with dots, `matcher: {tracking_device: cpu}` → `matcher.tracking_device`.
@@ -827,7 +830,6 @@ SRF messages are plain C++ value types (`struct`s with defaults) that use **the 
 | std_srvs | `SetBoolRequest/Response`, `TriggerRequest/Response` |
 | SRF-specific | `MapMarker`, `MapZone`, `MapMarkers` ([map_marker](https://github.com/dooboostore-robotics/srf-map/blob/main/docs/map_marker.md)) |
 | control_msgs | [`msgs/control_msgs.hpp`](../include/srf_engine/msgs/control_msgs.hpp) (`follow_joint_trajectory`) |
-| controller_manager_msgs | [`msgs/controller_manager_msgs.hpp`](../include/srf_engine/msgs/controller_manager_msgs.hpp): list / load / configure / switch controller services, answered by the `ControllerManagerNode` of [srf-control](https://github.com/dooboostore-robotics/srf-control) |
 | nav2 / moveit | not in the engine: [srf-nav](https://github.com/dooboostore-robotics/srf-nav) (`srf_nav/msgs.hpp`), [srf-map](https://github.com/dooboostore-robotics/srf-map) (`srf_map/map_srv.hpp`) and [srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation) (`srf_manipulation/msgs.hpp`) own them and register their wire codecs |
 
 ### Point clouds (`cloud_io.hpp`)

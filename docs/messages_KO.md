@@ -74,7 +74,7 @@ classDiagram
 | 30 | `srf_msgs::Audio` | | | | |
 | 8 | `OccupancyGrid` | 17 | `Image` | 64–255 | 내가 만든 타입 ([방법](README_KO.md#타입-이름-message_type_name)) |
 
-16은 서비스와 액션 프레임의 표시다. 그 밖의 타입은 한 프로세스 안에서만 토픽으로 쓸 수 있다. 네트워크를 건너는 서비스와 액션은 [파라미터 서비스](#rcl_interfaces), `SetBool`, `Trigger`, [controller manager 서비스](#controller_manager_msgs), `follow_joint_trajectory`다. `String`, `Bool`, `Empty`, `MapMarkers`, `Mesh`는 서비스의 요청이나 응답으로도 쓸 수 있다.
+16은 서비스와 액션 프레임의 표시다. 그 밖의 타입은 한 프로세스 안에서만 토픽으로 쓸 수 있다. 네트워크를 건너는 서비스와 액션은 [파라미터 서비스](#rcl_interfaces), `SetBool`, `Trigger`, `follow_joint_trajectory`다. `String`, `Bool`, `Empty`, `MapMarkers`, `Mesh`는 서비스의 요청이나 응답으로도 쓸 수 있다.
 
 ## ROS 2와 같은 것
 
@@ -185,17 +185,6 @@ classDiagram
 | `JointTrajectoryPoint` | `positions` [rad], `velocities`, `accelerations`, `effort`, `time_from_start` [s] |
 
 `error_code`: 0 성공 · −1 잘못된 goal · −2 잘못된 관절 · −3 header 시각이 오래됨 · −4 경로 허용치 · −5 goal 허용치는 ROS 2와 같고, −6 잘못된 궤적은 우리가 더한 것이다. 자유도가 여럿인 관절용 필드는 없다. `JointTrajectoryControllerState`의 필드는 feedback과 같다(ROS 2에서는 이제 `reference`, `feedback`, `error`, `output`이라고 부른다).
-
-## controller_manager_msgs
-
-[`msgs/controller_manager_msgs.hpp`](../include/srf_engine/msgs/controller_manager_msgs.hpp): ROS 2 서비스를 줄인 것이다. [srf-control](https://github.com/dooboostore-robotics/srf-control)의 `ControllerManagerNode`가 답한다.
-
-| 서비스 | 요청 | 응답 |
-|---|---|---|
-| `ListControllers` | | `name[]`, `type[]`, `state[]`가 나란히 (ROS 2: `ControllerState`의 목록) |
-| `ListControllerTypes` | | `types[]`, `base_classes[]` |
-| `LoadController`, `ConfigureController` | `name` | `ok`, `message` |
-| `SwitchController` | `start_controllers[]`, `stop_controllers[]`, `strictness` (0 되는 만큼 · 1 엄격). `start_asap`과 `timeout` [s]은 아직 쓰지 않는다. ROS 2: `activate_controllers`, `deactivate_controllers`, `strictness` 1 · 2 | `ok`, `message` |
 
 ## 액션
 

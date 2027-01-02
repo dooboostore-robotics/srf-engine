@@ -2,11 +2,13 @@
 
 # 읽는 사람의 언어로 보이는 글
 
-소스에는 키를 쓴다. 글은 저장소마다 `artifacts/lang/`에 언어 하나에 YAML 파일 하나로 두고, 터미널 · Qt 뷰어 · 웹 뷰어가 모두 그것을 읽는다. 프로그램은 켜질 때 언어를 고르고, 도중에 바꿀 수도 있다. systemd가 켠 로봇에는 `LANG`이 없어서 영어로 찍는다.
+소스에는 키를 쓴다. 글은 저장소마다 `configs/lang/`에 언어 하나에 YAML 파일 하나로 두고, 터미널 · Qt 뷰어 · 웹 뷰어가 모두 그것을 읽는다. 프로그램은 켜질 때 언어를 고르고, 도중에 바꿀 수도 있다. systemd가 켠 로봇에는 `LANG`이 없어서 영어로 찍는다.
 
 ```mermaid
 flowchart LR
-  T["저장소마다<br/>artifacts/lang/*.yaml"] -- "srf_engine_translations()" --> A["프로그램"]
+  T["뷰어 플러그인의<br/>configs/lang/*.yaml"] -- "host.add_lang(폴더)" --> A["프로그램"]
+  P["프로젝트의<br/>configs/lang/*.yaml"] -- "app.yaml의 lang:" --> A
+  B["화면 없는 라이브러리의<br/>configs/lang/*.yaml"] -- "실행 파일에 넣음" --> A
   L["--lang, 없으면 앱이 기억한 것,<br/>없으면 LC_ALL · LC_MESSAGES · LANG"] --> A
   A -- "tr()" --> S["터미널 · 화면<br/>읽는 사람의 언어"]
   A --> R["로그 · rosout · 녹화 · 서비스의 답<br/>늘 영어"]
@@ -31,7 +33,7 @@ int main(int argc, char** argv) {
 저장소의 파일들이다. 파일 이름이 언어라서, 새 언어는 파일 하나를 더 두면 된다(`ja.yaml`):
 
 ```yaml
-# artifacts/lang/default.yaml   영어 원문. 어느 언어에 빠진 글은 여기 것이 나온다
+# configs/lang/default.yaml   영어 원문. 어느 언어에 빠진 글은 여기 것이 나온다
 translation:
   "my_repo.files.found": "Files: %d"
   "my_repo.files.cannot_open": "cannot open: %s"
@@ -39,12 +41,12 @@ translation:
 ```
 
 ```yaml
-# artifacts/lang/en.yaml
+# configs/lang/en.yaml
 extends: ./default.yaml
 ```
 
 ```yaml
-# artifacts/lang/ko.yaml
+# configs/lang/ko.yaml
 extends: ./default.yaml
 translation:
   "my_repo.files.found": "파일: %d개"
@@ -52,7 +54,15 @@ translation:
   "my_repo.player.resume": "이어서 재생"
 ```
 
-그리고 CMakeLists.txt에서 라이브러리 다음에 한 줄: `srf_engine_translations(my_library)`. 그 라이브러리를 쓰는 앱은 아무것도 하지 않아도 글이 따라온다.
+프로그램이 글을 받는 길:
+
+| 누구의 글 | 어떻게 |
+|---|---|
+| 프로젝트 | `app.yaml`에 `lang: ./lang`, App을 만드는 곳에서 `options.lang = config.lang();`(`packages`와 같다). CMake에는 아무것도 적지 않는다 |
+| 뷰어 플러그인 | 플러그인이 맨 먼저 제 폴더를 건넨다: 웹은 `configure()`, Qt는 `initialize()`에서 `host.add_lang(MY_REPO_LANG)`, 터미널은 `install()`에서 `app.add_lang(MY_REPO_LANG)`. 플러그인을 등록하는 쪽은 할 일이 없다 |
+| 화면 없이도 말하는 라이브러리(로봇, 명령줄) | CMakeLists.txt의 `srf_engine_translations(my_library)`가 실행 파일에 넣는다. 그래서 프로그램만 있는 기계에서도 오류를 읽을 수 있다 |
+
+모두 `i18n::add_folder(폴더)`(`util/i18n/table.hpp`)로 모인다. 도는 중에 폴더를 읽으므로, 글을 고치면 다시 켜기만 하면 되고 빌드는 필요 없다. 같은 키가 두 폴더에 있으면 나중 것이 이긴다. 그래서 프로젝트가 라이브러리의 글을 바꾸거나 언어를 더할 수 있다. 글이 없는 언어를 고르면 영어가 나오고, 그 언어의 폴더가 나중에 들어오면 그때부터 그 언어다.
 
 - 키는 `<저장소>.<자리>.<무엇>`이다. 한 프로그램에서 모든 저장소의 표가 하나로 합쳐지므로 저장소 이름이 앞에 온다.
 - 글 하나는 큰따옴표로 한 줄에 쓴다. 번역에서는 `%2$s`로 값의 차례를 바꿀 수 있다. 받는 값이 다른 번역은 쓰지 않고 영어를 보인다.

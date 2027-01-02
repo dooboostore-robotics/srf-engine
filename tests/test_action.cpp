@@ -192,3 +192,17 @@ SRF_TEST(action_goals_know_the_order_they_came_in) {
   for (auto& handle : sent) CHECK(handle->result(5.0).status == srf_engine::GoalStatus::Succeeded);
   for (int i = 0; i < 50; ++i) CHECK_EQ(static_cast<std::uint64_t>(i + 1), orders[std::to_string(i)]);
 }
+
+// 서버가 없어질 때: 도는 goal 도, 줄에서 기다리던 goal 도 취소로 끝난다 (예전에는 기다리던 것이 답을 못 받았다)
+SRF_TEST(action_goals_that_wait_are_canceled_when_the_server_goes_away) {
+  srf_engine::Context context;
+  auto server = std::make_unique<StringServer>(context, "away_test", [&](srf_engine::ServerGoalHandle<srf_engine::msgs::String, srf_engine::msgs::String>& handle) {
+    while (!handle.is_cancel_requested()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    return srf_engine::msgs::String{"stopped"};
+  });
+  StringClient client(context, "away_test");
+  const auto running = client.send_goal(srf_engine::msgs::String{"1"}), waiting = client.send_goal(srf_engine::msgs::String{"2"});
+  server.reset();
+  CHECK(running->result(2.0).status == srf_engine::GoalStatus::Canceled);
+  CHECK(waiting->result(2.0).status == srf_engine::GoalStatus::Canceled);
+}

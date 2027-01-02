@@ -74,7 +74,7 @@ A topic type has a number (`Kind`, [`net/net_protocol.hpp`](../include/srf_engin
 | 30 | `srf_msgs::Audio` | | | | |
 | 8 | `OccupancyGrid` | 17 | `Image` | 64–255 | your own ([how](README.md#type-names-message_type_name)) |
 
-16 marks service and action frames. Any other type works as a topic only inside one process. Services and actions that cross the network: the [parameter services](#rcl_interfaces), `SetBool`, `Trigger`, the [controller manager services](#controller_manager_msgs) and `follow_joint_trajectory`. `String`, `Bool`, `Empty`, `MapMarkers` and `Mesh` can be a service request or answer too.
+16 marks service and action frames. Any other type works as a topic only inside one process. Services and actions that cross the network: the [parameter services](#rcl_interfaces), `SetBool`, `Trigger` and `follow_joint_trajectory`. `String`, `Bool`, `Empty`, `MapMarkers` and `Mesh` can be a service request or answer too.
 
 ## Same as ROS 2
 
@@ -185,17 +185,6 @@ Zone kinds with a meaning: `keepout` and `speed` (property `speed_limit` [m/s]).
 | `JointTrajectoryPoint` | `positions` [rad], `velocities`, `accelerations`, `effort`, `time_from_start` [s] |
 
 `error_code`: 0 successful · −1 invalid goal · −2 invalid joints · −3 old header timestamp · −4 path tolerance · −5 goal tolerance, as in ROS 2, and −6 invalid trajectory (ours). The fields for joints with several degrees of freedom are not there. `JointTrajectoryControllerState` has the fields of the feedback (ROS 2 now calls them `reference`, `feedback`, `error`, `output`).
-
-## controller_manager_msgs
-
-[`msgs/controller_manager_msgs.hpp`](../include/srf_engine/msgs/controller_manager_msgs.hpp): shorter forms of the ROS 2 services. The `ControllerManagerNode` of [srf-control](https://github.com/dooboostore-robotics/srf-control) answers them.
-
-| Service | Request | Response |
-|---|---|---|
-| `ListControllers` | | `name[]`, `type[]`, `state[]` side by side (ROS 2: a list of `ControllerState`) |
-| `ListControllerTypes` | | `types[]`, `base_classes[]` |
-| `LoadController`, `ConfigureController` | `name` | `ok`, `message` |
-| `SwitchController` | `start_controllers[]`, `stop_controllers[]`, `strictness` (0 best effort · 1 strict); `start_asap` and `timeout` [s] are not used yet. ROS 2: `activate_controllers`, `deactivate_controllers`, `strictness` 1 · 2 | `ok`, `message` |
 
 ## Actions
 

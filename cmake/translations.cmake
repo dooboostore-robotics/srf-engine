@@ -1,13 +1,13 @@
-# srf_engine_translations(<타깃> [타깃 ...]): 이 레포의 artifacts/lang/*.yaml 을 그 타깃들에 넣는다 (없는 타깃은 건너뛴다). 쓰는 앱은 아무것도 안 해도 된다.
+# srf_engine_translations(<타깃> [타깃 ...]): 이 레포의 configs/lang/*.yaml 을 그 타깃들에 넣는다 (없는 타깃은 건너뛴다). 쓰는 앱은 아무것도 안 해도 된다.
 # 그 폴더는 부른 폴더나 그 위 폴더에서 찾는다 (viz/ 만 따로 더하는 앱이 있다). 여러 번 불러도 표는 하나다.
 # 정적 라이브러리에서는 아무도 부르지 않는 목적 파일이 빠진다: 그래서 OBJECT 로 만들어 쓰는 쪽에 바로 건넨다.
 function(srf_engine_translations)
   set(repo "${CMAKE_CURRENT_SOURCE_DIR}")
-  if(NOT EXISTS "${repo}/artifacts/lang/default.yaml")
+  if(NOT EXISTS "${repo}/configs/lang/default.yaml")
     cmake_path(GET repo PARENT_PATH repo)
   endif()
-  if(NOT EXISTS "${repo}/artifacts/lang/default.yaml")
-    message(FATAL_ERROR "srf_engine_translations: no artifacts/lang/default.yaml in ${CMAKE_CURRENT_SOURCE_DIR} or above it")
+  if(NOT EXISTS "${repo}/configs/lang/default.yaml")
+    message(FATAL_ERROR "srf_engine_translations: no configs/lang/default.yaml in ${CMAKE_CURRENT_SOURCE_DIR} or above it")
   endif()
   cmake_path(GET repo FILENAME name)
   set(repo_name "${name}")
@@ -18,7 +18,7 @@ function(srf_engine_translations)
     endif()
     if(NOT TARGET ${name})
       set(SRF_SOURCE "#include \"srf_engine/util/i18n/table.hpp\"\n")
-      file(GLOB tables CONFIGURE_DEPENDS "${repo}/artifacts/lang/*.yaml")
+      file(GLOB tables CONFIGURE_DEPENDS "${repo}/configs/lang/*.yaml")
       foreach(table IN LISTS tables)
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${table}")
         get_filename_component(language "${table}" NAME_WE)

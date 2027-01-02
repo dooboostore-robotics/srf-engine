@@ -9,6 +9,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Breaking
 
+- `DeviceManager::set_control_hook(hook, period)` is `add_control_hook(hook, name, period)`: as many as you like, in the order they were added, each at its own period, also while the loop runs. `remove_control_hook(name)` takes one out; afterwards it is not called any more.
+- `msgs::controller_manager_msgs`, its codecs and `device::ControlRegistry` are gone: srf-control has no controller manager any more.
+- The texts are in `configs/lang/` of each repository (were in `artifacts/lang/`): `srf_engine_translations()` and `tools/check_translations.py` look there.
 - Every App with a network has the node `app` (was: only with `network.security` on), so a node of your own cannot have that name. With security off it serves only `app/add_server`: anyone who reaches the App may ask it to connect to one more App.
 - `nvblox_msgs` is `srf_msgs`: `msgs::srf_msgs::Mesh`, `EsdfAndGradientsRequest` and `EsdfAndGradientsResponse` in `srf_engine/msgs/srf_msgs.hpp`, on the wire `srf_msgs/Mesh`. It has fields of our own and never was the message of isaac_ros_nvblox. `Float32MultiArray` is in `msgs.hpp`. Recordings with the old name still play.
 - One header per class. `topic.hpp`, `service.hpp`, `action.hpp`, `action_types.hpp`, `parameter.hpp`, `executor.hpp`, `time/time.hpp`, `net/origin.hpp` and `util/i18n.hpp` are gone: include the class you use, for example `srf_engine/action/action_client.hpp`, `srf_engine/action/action_server.hpp`, `srf_engine/time/simulated_time_source.hpp`, `srf_engine/util/i18n/text.hpp`. `srf_engine/node.hpp` and `srf_engine/context.hpp` still bring what they need, so most nodes need no other line. Names and behavior are the same.
@@ -22,6 +25,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `DeviceManager::add_sensor_hook` and `remove_sensor_hook`: as the control hooks, after the reads of the sensors.
+- `i18n::add_folder(folder)` reads texts while the program runs: `lang:` in app.yaml (`AppConfig::lang()`, `Context::Options::lang`) for a project, `add_lang` of the viewers for a plugin. `--lang` with a language nobody has texts for shows English (was: an error).
 - `i18n::received(text)`: a text of another App in this language, piece by piece, also when it comes with values (`english("….no_job") + ": " + name`).
 - `Subscription::cancel_and_wait()`: ends a subscription and waits for its callback that runs. A subscription made without a node (`TopicRegistry::subscribe`, `TopicType::subscribe`) is not waited for by any `Node::shutdown()`, so `cancel()` alone lets the callback use what is destroyed next.
 - Messages: `sensor_msgs/Joy`, `JoyFeedback` and `BatteryState`, and `srf_msgs/Audio` (a piece of PCM sound), wire Kinds 27–30. The peer protocol stays 20: an App without them ignores such a topic.
@@ -119,6 +124,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- An `ActionServer` that goes away ends the goals that still wait as canceled. Their clients used to wait for ever.
 - On a slow link a topic published more often than the send queue emptied never went out: each new message dropped the waiting one and went to the end of the queue. The next message of the topic now takes the place of the dropped one ([docs/peer-network.md](docs/peer-network.md#8-send-scheduling--two-queues-per-peer)). With 60 topics of 2 kB at 20 Hz on a 1 MB/s link, a `cmd_vel` at 20 Hz arrived 32 times in 15 s, before 0. The peer protocol does not change.
 - A command no longer grows old behind what has left the send queue: the write thread takes frames only when the kernel has room, 16 KiB at a time (was up to 256 frames), and the kernel keeps 32 KiB unsent (was 128), large messages go in pieces of 32 KiB (was 64). While 16 MB go over a 4 MB/s link, `cmd_vel` takes 29 ms instead of 61 ms (median).
 - Camera images below `fragment_threshold` no longer starve large messages on a full link: a fragment goes after 128 small frames or 128 KiB of them (was only after 128 frames). With two cameras of 50 kB at 30 Hz on a 1 MB/s link, messages of 1 MB now get 0.27 MB/s, before none arrived in 30 s.

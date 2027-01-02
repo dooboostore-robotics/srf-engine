@@ -127,10 +127,10 @@ SRF_TEST(device_manager_control_read_hook_write_order) {
   CHECK(!devices.add(control, "negative", 0.1, -1.0));
   CHECK(devices.add(other, "read_only", 0.1, 0.0));  // 쓰기 주기 0: write 는 불리지 않는다
 
-  devices.set_control_hook([&](double, double period) {
+  CHECK(devices.add_control_hook([&](double, double period) {
     CHECK_NEAR(0.2, period, 1e-9);
     log.push_back("hook");
-  }, 0.2);
+  }, "hook", 0.2));
   CHECK(devices.start(false));
 
   CHECK_EQ(0u, devices.poll(0.0));
@@ -150,6 +150,59 @@ SRF_TEST(device_manager_control_read_hook_write_order) {
   control.fail_write = true;
   CHECK_EQ(1u, devices.poll(0.5));
   CHECK_EQ(1u, devices.control_counts().write_failures);
+  devices.stop();
+}
+
+SRF_TEST(device_manager_runs_every_hook_in_order_each_at_its_own_period) {
+  srf_engine::Context context;
+  Events log;
+  FakeControl control(&log);
+  DeviceManager& devices = context.devices();
+  CHECK(devices.add(control, "control", 0.1, 0.1));
+  CHECK(devices.add_control_hook([&](double, double) { log.push_back("walk"); }, "walk", 0.1));
+  CHECK(devices.add_control_hook([&](double, double) { log.push_back("lights"); throw std::runtime_error("broken"); }, "lights", 0.2));
+  CHECK(!devices.add_control_hook([](double, double) {}, "walk", 0.1));     // 같은 이름
+  CHECK(!devices.add_control_hook([](double, double) {}, "never", 0.0));
+  CHECK(!devices.add_control_hook(DeviceManager::Hook{}, "empty", 0.1));
+  CHECK(devices.start(false));
+
+  CHECK_EQ(1u, devices.poll(0.0));  // 하나가 던져도 나머지와 쓰기는 돈다
+  CHECK(log == Events({"read", "walk", "lights", "write"}));
+  CHECK_EQ(1u, devices.control_counts().hook_failures);
+  log.clear();
+  CHECK_EQ(0u, devices.poll(0.1));
+  CHECK(log == Events({"read", "walk", "write"}));
+
+  log.clear();
+  CHECK(devices.remove_control_hook("walk"));
+  CHECK(!devices.remove_control_hook("walk"));
+  int late = 0;
+  CHECK(devices.add_control_hook([&](double, double) { ++late; }, "walk", 0.1));  // 도는 중에도 붙고, 뗀 이름은 다시 쓴다
+  CHECK_EQ(1u, devices.poll(0.2));
+  CHECK(log == Events({"read", "lights", "write"}));
+  CHECK_EQ(1, late);
+  devices.stop();
+}
+
+SRF_TEST(device_manager_sensor_hook_runs_after_the_sensors_and_apart_from_control) {
+  srf_engine::Context context;
+  Events log;
+  FakeSensor sensor(context, &log);
+  FakeControl control(&log);
+  DeviceManager& devices = context.devices();
+  CHECK(devices.add(sensor, "sensor", 0.1));
+  CHECK(devices.add(control, "control", 0.1, 0.1));
+  CHECK(devices.add_sensor_hook([&](double, double) { log.push_back("fuse"); }, "hook", 0.1));
+  CHECK(devices.add_control_hook([&](double, double) { log.push_back("walk"); }, "hook", 0.1));  // 두 루프는 따로다: 같은 이름도 된다
+  CHECK(devices.start(false));
+  CHECK_EQ(0u, devices.poll(0.0));
+  CHECK(std::find(log.begin(), log.end(), "walk") > std::find(log.begin(), log.end(), "fuse"));
+  CHECK(std::find(log.begin(), log.end(), "fuse") > log.begin());  // 센서를 읽은 뒤
+  CHECK(devices.remove_sensor_hook("hook"));
+  log.clear();
+  CHECK_EQ(0u, devices.poll(0.1));
+  CHECK_EQ(0, static_cast<int>(std::count(log.begin(), log.end(), "fuse")));
+  CHECK_EQ(1, static_cast<int>(std::count(log.begin(), log.end(), "walk")));
   devices.stop();
 }
 
@@ -208,7 +261,7 @@ SRF_TEST(device_manager_goes_on_without_a_sensor_that_does_not_start) {
   FakeControl arm;
   int hooks = 0;
   DeviceManager& devices = context.devices();
-  devices.set_control_hook([&](double, double) { ++hooks; }, 0.1);
+  CHECK(devices.add_control_hook([&](double, double) { ++hooks; }, "hook", 0.1));
   CHECK(devices.add(broken, "broken", 0.1));
   CHECK(devices.add(arm, "arm", 0.1, 0.1));
   CHECK(devices.start(false));

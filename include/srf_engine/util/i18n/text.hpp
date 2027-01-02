@@ -1,6 +1,6 @@
 #pragma once
 
-// 사람에게 보이는 글. 코드에는 키를 쓰고, 글은 레포마다 artifacts/lang/ 에 둔다 (파일 이름 = 언어):
+// 사람에게 보이는 글. 코드에는 키를 쓰고, 글은 레포마다 configs/lang/ 에 둔다 (파일 이름 = 언어):
 //   default.yaml   translation: {"srf.bag.recorded": "Recorded %d messages"}                       원문 (영어)
 //   en.yaml        extends: ./default.yaml
 //   ko.yaml        extends: ./default.yaml, translation: {"srf.bag.recorded": "메시지 %d개를 녹화했다"}      빠진 글은 원문으로 나온다

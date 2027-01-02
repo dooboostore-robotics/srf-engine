@@ -6,7 +6,6 @@
 #include "srf_engine/device/command_interface.hpp"
 #include "srf_engine/device/device.hpp"
 #include "srf_engine/device/state_interface.hpp"
-#include "srf_engine/plugin/plugin_registry.hpp"
 
 namespace srf_engine::device {
 
@@ -20,7 +19,5 @@ class Control : public Device {
 
   virtual bool write(double time, double period) = 0;
 };
-
-using ControlRegistry = srf_engine::PluginRegistry<Control>;
 
 }  // namespace srf_engine::device

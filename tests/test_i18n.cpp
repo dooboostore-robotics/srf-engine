@@ -1,7 +1,11 @@
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <random>
 #include <string>
 #include <thread>
 
+#include "srf_engine/app_config.hpp"
 #include "srf_engine/context.hpp"
 #include "srf_engine/node.hpp"
 #include "srf_engine/util/i18n/in_language.hpp"
@@ -18,6 +22,7 @@ translation:
   "test.paused": "Paused"
   "test.not_translated": "Only in English"
   "test.count": "%d of %s"
+  "test.changed": "the library"
   "test.bad": "bad %d"
   "test.cannot_open": "cannot open: %s"
 )") && i18n::add_file("test", "ko.yaml", R"(
@@ -35,6 +40,28 @@ struct Korean {  // 다른 시험은 영어로 돈다
 };
 
 }  // namespace
+
+SRF_TEST(i18n_reads_a_folder_while_it_runs) {
+  const auto folder = std::filesystem::temp_directory_path() / ("srf_i18n_" + std::to_string(std::random_device{}()));
+  std::filesystem::create_directories(folder / "viz");
+  std::ofstream(folder / "default.yaml") << "translation:\n  \"folder.hello\": \"Hello\"\n  \"test.changed\": \"the project\"\n";
+  std::ofstream(folder / "ko.yaml") << "extends: ./default.yaml\ntranslation:\n  \"folder.hello\": \"안녕\"\n";
+  const Korean korean;
+  const char* before = i18n::tr("test.paused");
+  CHECK_EQ(std::string("folder.hello"), std::string(i18n::tr("folder.hello")));
+  i18n::add_folder((folder / "viz/../").string());  // as a plugin gives it
+  i18n::add_folder(folder.string());                // the same one
+  CHECK_EQ(std::string("안녕"), std::string(i18n::tr("folder.hello")));  // still in the language that was chosen
+  CHECK_EQ(std::string("안녕"), std::string(i18n::tr("Hello")));
+  CHECK_EQ(std::string("멈춤"), std::string(before));  // what it gave before is still good
+  CHECK_EQ(std::string("the project"), std::string(i18n::tr("test.changed")));  // what comes later wins
+  i18n::add_folder((folder / "viz").string());  // no default.yaml: it says so and goes on
+  CHECK_EQ(std::string("안녕"), std::string(i18n::tr("folder.hello")));
+  std::ofstream(folder / "app.yaml") << "lang: ./\n";
+  CHECK_EQ(folder.lexically_normal().string() + "/", AppConfig::load((folder / "app.yaml").string()).lang());
+  CHECK_EQ(std::string(), AppConfig().lang());
+  std::filesystem::remove_all(folder);
+}
 
 SRF_TEST(i18n_translates_and_falls_back_to_english) {
   CHECK(kTable);
@@ -121,14 +148,25 @@ SRF_TEST(i18n_chooses_the_language) {
   set("", "en_US.UTF-8", "ko_KR.UTF-8");
   CHECK(i18n::choose_language() == "en");
   set("C", "ko_KR", "ko_KR");
-  CHECK(i18n::choose_language() == "en");
+  CHECK(i18n::choose_language() == "C");  // no texts of it: English
   set("", "", "");  // systemd 의 로봇
   CHECK(i18n::choose_language() == "en");
-  CHECK_THROWS_AS(i18n::choose_language("fr"), std::invalid_argument);
   set("", "", "ja_JP.UTF-8");
   CHECK(i18n::choose_language() == "ja");
   set("", "", "fr_FR.UTF-8");
-  CHECK(i18n::choose_language() == "en");
+  CHECK(i18n::choose_language() == "fr");
+  i18n::set_language("fr");  // nobody has it
+  CHECK_EQ(std::string("en"), i18n::language());
+  CHECK_EQ(std::string("Paused"), std::string(i18n::tr("test.paused")));
+  const auto folder = std::filesystem::temp_directory_path() / ("srf_i18n_" + std::to_string(std::random_device{}()));
+  std::filesystem::create_directories(folder);
+  std::ofstream(folder / "default.yaml") << "translation:\n  \"folder.yes\": \"Yes\"\n";
+  std::ofstream(folder / "fr.yaml") << "extends: ./default.yaml\ntranslation:\n  \"folder.yes\": \"Oui\"\n";
+  i18n::add_folder(folder.string());  // the project brings it
+  CHECK_EQ(std::string("Oui"), std::string(i18n::tr("folder.yes")));
+  CHECK_EQ(std::string("Paused"), std::string(i18n::tr("test.paused")));
+  i18n::set_language("en");
+  std::filesystem::remove_all(folder);
   set(all.c_str(), messages.c_str(), lang.c_str());
 }
 

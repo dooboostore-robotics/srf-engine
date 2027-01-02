@@ -119,6 +119,7 @@ int main() {
 | `artifacts_directory` | `""` | App이 남기는 파일(지도, 녹화 …)의 뿌리 폴더. App은 `<root>/<App name>/`을 쓰고 만들 때 생긴다. 그래서 한 PC의 여러 App이 부딪히지 않는다. 비우면 폴더 없음 (`artifacts_directory()`가 `""`) |
 | `remappings` | `{}` | [이름 바꾸기](#이름-바꾸기-remapping) 규칙 `{from, to, node}` |
 | `packages` | `{}` | 패키지 이름 → 폴더, URDF의 `package://` 경로용 ([App 설정](#app-설정-appconfig-보통-configsappyaml)) |
+| `lang` | 빈 글 | 이 App의 글이 있는 폴더([번역](translations_KO.md)) |
 | `network` | 끔 | [PeerNetwork](peer-network_KO.md) 설정 |
 
 `context.now()`는 지금 시각(초, `double`), `context.node_names()`는 등록된 노드 이름이다. **노드 이름은 한 Context 안에서 하나뿐이어야 한다** (겹치면 예외: 같은 클래스를 여러 개 만들면 저마다 이름을 주라고 알려 준다).
@@ -472,7 +473,7 @@ clock->advance(0.01);                 // timers that came due run right here
 
 드라이버 노드가 자기 장치를 등록하고, 사라지기 전에 `remove(name)`으로 뺀다. App은 노드를 다 만든 뒤 `context.devices().start()`를 한 번 부르고, 노드를 없애기 전에 `context.devices().stop()`을 부른다. `start()`가 `false`를 돌려주면 이미 켠 것은 도로 꺼져 있다.
 
-루프는 둘이라 느린 센서가 제어를 늦추지 않는다. 하나는 센서를 읽고, 다른 하나는 모든 `read`, `set_control_hook`에 준 함수(srf-control의 컨트롤러), 모든 `write`를 차례로 돈다. 놓친 주기는 몰아서 돌지 않고 센다(`sensor_counts()`, `control_counts()`). 시뮬레이션 시간에서는 둘 다 시계를 움직이는 스레드에서 센서부터 돈다.
+루프는 둘이라 느린 센서가 제어를 늦추지 않는다. 하나는 센서의 모든 `read`와 `add_sensor_hook`에 준 함수를, 다른 하나는 제어의 모든 `read`, `add_control_hook`에 준 함수(srf-control의 컨트롤러가 저마다 준다), 모든 `write`를 차례로 돈다. 함수는 붙인 차례대로, 저마다의 주기로 돌고, 언제든 붙이고 뗄 수 있다(`remove_control_hook(이름)`). 놓친 주기는 몰아서 돌지 않고 센다(`sensor_counts()`, `control_counts()`). 시뮬레이션 시간에서는 둘 다 시계를 움직이는 스레드에서 센서부터 돈다.
 
 하드웨어 자체(열기, 닫기, 다시 붙기)는 [`hardware::Hardware`](../include/srf_engine/hardware/hardware.hpp)를 상속한다. 모터가 있는 장치는 비상 정지도 구현한다: `e_stop(level)` (`EStop::ReleaseTorque`, 토크를 쥔 채 멈추려면 `EStop::HoldTorque`), `e_stop_reset()`, `e_stop_level()`.
 
@@ -546,6 +547,7 @@ configs:
   realsense: ./realsense.yaml            # name → file
 packages:
   srf_recycling_ws_description: /home/pi/...   # name → path, for package:// (relative paths: from this app.yaml)
+lang: ./lang                                   # 이 App의 글, 언어마다 파일 하나
 network:
   security: true                               # off when not written. false: anyone may attach and the keys below are not used
   secret_key_file: ../secrets/robot.key        # this App's secret key (srf key new), the only secret here
@@ -570,6 +572,7 @@ network:
 
 - `app.config("realsense")`는 그 파일을 `yaml::load`로 읽어 `Json`으로 준다. 목록에 없는 이름이면 `std::nullopt`, 목록에 있는데 읽지 못하면 예외다. 부를 때마다 다시 읽는다.
 - `app.packages()`는 그 표를 이름 → 경로로 준다. App이 `Context::Options::packages`로 직접 넘긴다. 노드와 viz는 `context.packages()`로 읽고, URDF의 메시는 `srf_engine::resolve_package_uri(packages, uri)`로 찾는다(`package://<pkg>/<rest>` → `packages[<pkg>]/<rest>`, `file://x` → `x`, 그냥 경로는 그대로, 모르는 패키지 → `std::nullopt`).
+- `app.lang()`은 글의 폴더를 준다. 안 적었으면 빈 글이다. App이 `Context::Options::lang`으로 넘긴다.
 - `app.add_network(options.network)`는 `network` 칸을 네트워크 옵션에 넣는다: `security`(두 번째 인자로 준 값이 이긴다. 보통 `net::security_argument(args)`), 아직 비밀 열쇠가 없을 때의 비밀 열쇠(그래서 `--secret-key-file`이 이긴다. 보안을 끄면 읽지 않는다), client들, server들, App들. `app.add_tool_network(options, opens, security)`는 붙기만 하는 프로그램에 같은 일을 한다: `opens = false`면 열쇠를 받았거나 이 칸을 하나라도 적었을 때 보안이 켜진다. `app.clients()`와 `app.servers()`는 따로 준다. 이 칸의 모르는 키, `clients`에 빠진 `public_key`, 남이 읽을 수 있는 열쇠 파일, `security` 줄 없이 적은 `secret_key_file`, `clients`, `apps`, `encrypt`(비어도)나 서버의 `public_key`는 오류다. 아무것도 적지 않은 App은 네트워크의 누구에게나 열려 있다([열쇠 만드는 법](peer-network_KO.md#열쇠-app마다-한-쌍)).
 - 노드에 저절로 넘어가는 것은 없다. App이 값을 꺼내 자기가 만드는 노드에 건넨다. 명령줄과 환경 변수가 파일을 이기고, 파일이 코드의 기본값을 이기게 한다.
 - `srf_engine::load_parameters(path)`는 파일을 노드 하나의 파라미터로 읽는다(`Json`이면 `to_parameters(json)`): 안쪽 맵은 점이 붙은 이름이 된다, `matcher: {tracking_device: cpu}` → `matcher.tracking_device`.
@@ -809,7 +812,6 @@ SRF 메시지는 ROS 메시지와 **이름과 필드가 같은** 평범한 C++ �
 | std_srvs | `SetBoolRequest/Response`, `TriggerRequest/Response` |
 | SRF 전용 | `MapMarker`, `MapZone`, `MapMarkers` ([map_marker](https://github.com/dooboostore-robotics/srf-map/blob/main/docs/map_marker_KO.md)) |
 | control_msgs | [`msgs/control_msgs.hpp`](../include/srf_engine/msgs/control_msgs.hpp) (`follow_joint_trajectory`) |
-| controller_manager_msgs | [`msgs/controller_manager_msgs.hpp`](../include/srf_engine/msgs/controller_manager_msgs.hpp): controller list / load / configure / switch 서비스. [srf-control](https://github.com/dooboostore-robotics/srf-control)의 `ControllerManagerNode`가 답한다 |
 | nav2 / moveit | 엔진에 없다: [srf-nav](https://github.com/dooboostore-robotics/srf-nav) (`srf_nav/msgs.hpp`), [srf-map](https://github.com/dooboostore-robotics/srf-map) (`srf_map/map_srv.hpp`), [srf-manipulation](https://github.com/dooboostore-robotics/srf-manipulation) (`srf_manipulation/msgs.hpp`)이 갖고 있고 네트워크용 codec도 등록한다 |
 
 ### point cloud (`cloud_io.hpp`)

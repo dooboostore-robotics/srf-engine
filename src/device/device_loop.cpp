@@ -50,11 +50,17 @@ bool DeviceLoop::remove(const std::string& name) {
   return true;
 }
 
-void DeviceLoop::set_hook(DeviceManager::ControlHook hook, double period) {
+bool DeviceLoop::add_hook(Hook hook) {
+  if (!hook.call || hook.name.empty() || !(hook.period > 0.0)) return false;
   std::lock_guard<std::mutex> lock(entries_mutex_);
-  if (started_ || !(period > 0.0)) return;
-  hook_ = std::move(hook);
-  hook_period_ = period;
+  if (std::any_of(hooks_.begin(), hooks_.end(), [&](const Hook& other) { return other.name == hook.name; })) return false;
+  hooks_.push_back(std::move(hook));
+  return true;
+}
+
+bool DeviceLoop::remove_hook(const std::string& name) {
+  std::lock_guard<std::mutex> lock(entries_mutex_);
+  return std::erase_if(hooks_, [&](const Hook& hook) { return hook.name == name; }) > 0;
 }
 
 bool DeviceLoop::start(bool run_loop) {
@@ -69,7 +75,7 @@ bool DeviceLoop::start(bool run_loop) {
       entries_[i].next_read = 0.0;
       entries_[i].next_write = 0.0;
     }
-    next_hook_ = 0.0;
+    for (auto& hook : hooks_) hook.next = 0.0;
     started_ = true;
   }
   if (run_loop && !time_source_.realtime()) {
@@ -127,14 +133,15 @@ std::size_t DeviceLoop::poll(double time) {
     advance(entry.next_read, entry.read_period, time);
   }
 
-  if (hook_ && is_due(next_hook_, time)) {
+  for (auto& hook : hooks_) {
+    if (!is_due(hook.next, time)) continue;
     try {
-      hook_(time, hook_period_);
+      hook.call(time, hook.period);
     } catch (...) {
       ++counts_.hook_failures;
       ++failures;
     }
-    advance(next_hook_, hook_period_, time);
+    advance(hook.next, hook.period, time);
   }
 
   for (auto& entry : entries_) {
@@ -181,7 +188,8 @@ void DeviceLoop::loop() {
 
 double DeviceLoop::next_due() const {
   std::lock_guard<std::mutex> lock(entries_mutex_);
-  double due = hook_ ? next_hook_ : std::numeric_limits<double>::infinity();
+  double due = std::numeric_limits<double>::infinity();
+  for (const auto& hook : hooks_) due = std::min(due, hook.next);
   for (const auto& entry : entries_) {
     due = std::min(due, entry.next_read);
     if (entry.write_period > 0.0) due = std::min(due, entry.next_write);

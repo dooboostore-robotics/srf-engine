@@ -14,7 +14,7 @@ namespace srf_engine::device {
 
 class Device;
 
-// 루프 하나: 제 스레드 (또는 시뮬레이션 시간) 에서 모든 read → hook → 모든 write 를 저마다의 주기로 돌린다.
+// 루프 하나: 제 스레드 (또는 시뮬레이션 시간) 에서 모든 read → 모든 hook → 모든 write 를 저마다의 주기로 돌린다.
 class DeviceLoop {
  public:
   struct Entry {
@@ -27,6 +27,13 @@ class DeviceLoop {
     double next_write = 0.0;
   };
 
+  struct Hook {
+    DeviceManager::Hook call;
+    std::string name;
+    double period = 0.0;
+    double next = 0.0;
+  };
+
   explicit DeviceLoop(TimeSource& time_source) : time_source_(time_source) {}
   ~DeviceLoop() { stop(); }
 
@@ -35,7 +42,8 @@ class DeviceLoop {
 
   bool add(Entry entry);
   bool remove(const std::string& name);
-  void set_hook(DeviceManager::ControlHook hook, double period);
+  bool add_hook(Hook hook);
+  bool remove_hook(const std::string& name);
 
   bool start(bool run_loop);
   void stop();
@@ -51,15 +59,13 @@ class DeviceLoop {
 
   TimeSource& time_source_;
   std::vector<Entry> entries_;
-  DeviceManager::ControlHook hook_;
-  double hook_period_ = 0.0;
-  double next_hook_ = 0.0;
+  std::vector<Hook> hooks_;
   DeviceManager::Counts counts_;
   bool started_ = false;
   bool running_ = false;
   std::shared_ptr<TimeHook> time_hook_;
   std::thread thread_;
-  mutable std::mutex entries_mutex_;  // entries_ · counts_ · started_
+  mutable std::mutex entries_mutex_;  // entries_ · hooks_ · counts_ · started_
   std::mutex mutex_;                  // running_
   std::condition_variable cv_;
 };

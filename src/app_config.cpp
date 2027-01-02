@@ -227,6 +227,11 @@ std::map<std::string, std::string> AppConfig::packages() const {
   return out;
 }
 
+std::string AppConfig::lang() const {
+  const Json& value = root_["lang"];
+  return value.is_null() ? std::string() : std::filesystem::absolute(resolve(path_, value, path_.string() + ": lang", paths())).lexically_normal().string();
+}
+
 namespace {
 
 void flatten(const Json& value, const std::string& name, std::map<std::string, ParamValue>& out) {
